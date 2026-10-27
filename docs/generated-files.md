@@ -32,6 +32,12 @@ single-quoted so it is passed as data. They are not marked executable; run them 
 `bash scripts/<name>.sh`, as the instruction block says. Containers you start with `lab-up.sh`
 are adopted, not owned (see [label-scoped teardown](safety.md)).
 
+The four newer components document their own files:
+[External Integrations](components/external-integrations.md),
+[Operational Interfaces](components/operational-interfaces.md),
+[Context Management](components/context-management.md) and
+[Deterministic Tools](components/deterministic-tools.md).
+
 ## Under `<repo>/.work/` (evidence and state, excluded from git)
 
 | Path                                 | Written by                                                                          |
@@ -39,6 +45,8 @@ are adopted, not owned (see [label-scoped teardown](safety.md)).
 | `.work/harness-studio.json`          | Confirm: a human-readable mirror of the config. Never read back to drive execution. |
 | `.work/setup-record.md`              | Apply creates it if absent; evaluate overwrites it with the labeled evidence.       |
 | `.work/results/<component>.json`     | Evaluate: the result record.                                                        |
+| `.work/evidence/<component>.md`      | Evaluate: the labeled evidence for every component except Local Validation.         |
+| `.work/evaluation-YYYY-MM-DD.md`     | Evaluate all: the state table, tuple, top gap and baseline line.                    |
 | `.work/jobs/<id>.json`               | Job runner: job state, rewritten after each event.                                  |
 | `.work/compose-override.<runId>.yml` | Lab start: the override that adds the run label to every service.                   |
 

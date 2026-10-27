@@ -1,11 +1,11 @@
 # Harness Studio
 
 A local web app that generates Claude harness components into a target repo and then checks
-each component (currently only Local Validation) with a live probe that reports what it
-observed, not a claim of completion.
+each component with a live probe that reports what it observed, not a claim of completion.
 
-**Status:** pre-release, local-only. Plan 1 of 3 is implemented: the component framework and
-the Local Validation component, exposed as a JSON API. There is no UI yet.
+**Status:** pre-release, local-only. The component framework, five components and a desktop
+browser UI are implemented. The agent runner, the preserved baseline and the six components
+that need an agent are not built yet (see [Roadmap](#roadmap)).
 
 **Author:** Jackie Singh, Web3 Studios LLC. **License:** [MIT](LICENSE). Based on the
 _Harness Engineering for Vulnerability Research_ workshop by Graham Helton and Ryan Basden
@@ -38,10 +38,9 @@ How someone uses it:
 
 A precise "blocked, here is why" is a good result: it shows exactly where things stand.
 
-It is not a finished product. It is early software that runs only on your own computer, with
-no screens; a developer drives it through an API, meaning commands sent from another program.
-Only the first of three planned stages is built, and it does one job: checking that the app is
-really ready.
+It is not a finished product. It is early software that runs only on your own computer, used
+from a desktop browser or driven through its API. Five of the eleven planned components are
+built; the six that need an AI agent to run their checks are not.
 
 ## Contents
 
@@ -50,6 +49,8 @@ really ready.
 - [Readiness outcomes](#readiness-outcomes)
 - [Requirements](#requirements)
 - [Install and run](#install-and-run)
+- [Using the UI](#using-the-ui)
+- [Components](#components)
 - [Quick start: a first evaluate in four calls](#quick-start-a-first-evaluate-in-four-calls)
 - [Using it with your own target](#using-it-with-your-own-target)
 - [What gets generated](#what-gets-generated)
@@ -136,11 +137,16 @@ All dependencies are pinned to exact versions.
 default). Use `http://127.0.0.1:3000`, not `http://localhost:3000`: `localhost` can resolve to
 `::1`, where nothing listens, even though the auth layer accepts a `localhost` Host header.
 
-On startup the server prints a per-launch token (64 hex characters) to the terminal:
+On startup the server prints a per-launch token (64 hex characters) and a link to the UI that
+carries it:
 
 ```text
 harness-studio token: <64 hex characters>
+harness-studio UI: http://127.0.0.1:3000/#token=<64 hex characters>
 ```
+
+The link reads the port from `PORT` and assumes 3000 otherwise; if `pnpm dev` picked another
+port, change it in the link.
 
 The token changes every time the server starts. Every write or run call must send it in the
 `x-harness-token` header, and every POST must send `Content-Type: application/json`. Set two
@@ -150,6 +156,43 @@ shell variables, replacing the placeholder with the token from your terminal:
 export HS=http://127.0.0.1:3000
 export TOKEN='paste-token-here'
 ```
+
+## Using the UI
+
+Open the `harness-studio UI:` link from the terminal in a desktop browser. The page stores the
+token for that browser tab only and removes it from the address bar. Without the token the UI
+is read only; paste the token into the field at the top to generate or run checks.
+
+1. **Targets.** The start page lists stored targets. Under **Onboard a repo**, enter the repo's
+   absolute path and choose **Detect settings**. Detection only reads the repo. Edit the
+   draft (fill in `task` and the readiness probes) and choose **Save target**.
+2. **Dashboard.** A target's page opens with the single gap to fix first, then every
+   component's state, its gap and its last check. **Evaluate all** runs the live check of
+   every built component in dependency order and writes `.work/evaluation-YYYY-MM-DD.md`.
+   **Lab** checks, starts or stops the runtime.
+3. **Component panel.** Each component has four tabs. **Learn** says what it solves and what
+   is missing. **Generate** edits the component's settings, previews every file change as a
+   diff, and writes the files only when you choose **Write**. **Evaluate** runs the live check
+   and shows Observed, Interpreted and Open questions as separate sections, plus the limit.
+   **Evidence** opens the files the check wrote under `.work/`.
+
+Everything the UI shows is read from the app-owned config and the target's `.work/` files, so
+the same facts are available without the app.
+
+## Components
+
+| Component              | What its live check proves                                                                  | Details                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Local Validation       | The app answers, a needed tool works, and a harmless operation travels the dependency chain | [generated files](docs/generated-files.md)                          |
+| External Integrations  | A bounded GitHub request answers the stated question for this repo, identity first          | [external-integrations](docs/components/external-integrations.md)   |
+| Operational Interfaces | Named recipes match what was approved, the status view agrees with `.work/`, safe ones run  | [operational-interfaces](docs/components/operational-interfaces.md) |
+| Context Management     | Each filter makes a noisy command's output smaller and still contains the answer            | [context-management](docs/components/context-management.md)         |
+| Deterministic Tools    | A Semgrep rule passes its regression cases and scans every expected file                    | [deterministic-tools](docs/components/deterministic-tools.md)       |
+
+Operational Interfaces depends on Local Validation: while Local Validation is not established,
+the dashboard marks Operational Interfaces' result as resting on an unproven dependency.
+Settings for the four newer components live under `components` in the target config; the
+Generate tab edits them, and plan answers a missing entry with a 400 that shows an example.
 
 ## Quick start: a first evaluate in four calls
 
@@ -220,6 +263,10 @@ result record. Status codes and refusal shapes are in the [API reference](docs/a
 | 5    | `POST /api/lab`                           | run        | `start`, `status` or `stop` the target runtime |
 | 6    | `POST /api/evaluate`                      | run        | Run the component's live check                 |
 | 7    | `GET /api/jobs/:id`, `POST /api/jobs/:id` | read / run | Stream a job; request cancel                   |
+
+The UI also uses `POST /api/evaluate-all` (run tier) and three read-tier views,
+`GET /api/targets`, `GET /api/targets/:id` and `GET /api/targets/:id/file?path=.work/...`;
+see the [API reference](docs/api.md).
 
 **1. Detect a draft config.** Detection lists run-method candidates, the agent instruction file
 and the container engine. Anything uncertain becomes a line in `ambiguities`.
@@ -378,6 +425,11 @@ adding a component or an adapter, and the project layout.
 - **Connection refused on `localhost`.** `localhost` resolved to `::1`. Use `127.0.0.1`.
 - **Port 3000 in use.** Stop the other process, or read the port `pnpm dev` reports and
   update `HS` to match.
+- **The UI says "Read only".** The tab has no token. Open the `harness-studio UI:` link from
+  the terminal, or paste the token. After a server restart, the old token is refused: use the
+  new link.
+- **Deterministic Tools is always `not-established`.** Semgrep is not installed. Install it
+  and evaluate again.
 - **Every `start` is refused after a failed start.** The run record from the failed job is
   still there. Call `stop` to clear it.
 
@@ -385,19 +437,19 @@ adding a component or an adapter, and the project layout.
 
 ### Roadmap
 
-- **Plan 2:** a Claude Agent SDK runner with scoped settings and budgets, a preserved baseline
-  captured at onboarding, an improvement report against that baseline, and the
+- **Next:** a Claude Agent SDK runner with scoped settings and budgets, a preserved baseline
+  captured at onboarding, the baseline comparison in the evaluation report, and the
   agent-dependent components (Memory, Telemetry, Hooks, Skills, Model Routing, Security
   Boundaries).
-- **Plan 3:** External Integrations, Context Management, Deterministic Tools, and the UI
-  (dashboard, per-component panels, evaluate view) over the existing API.
 
 ### Known limitations
 
 - Only the `compose` and `no-runtime` adapters exist.
-- Only one component, `local-validation`, is implemented.
-- `POST /api/evaluate` runs synchronously in the request; it is not a job.
-- There is no UI yet; the app is a JSON API.
+- Five of the eleven components are implemented; the evaluation report labels the baseline
+  comparison "not measured" because no baseline is captured yet.
+- `POST /api/evaluate` and `POST /api/evaluate-all` run synchronously in the request; they are
+  not jobs.
+- The UI is for desktop browsers; narrow windows show a notice instead of a layout.
 
 The full list is in [known limitations](docs/limitations.md).
 
