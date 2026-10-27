@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
@@ -44,13 +47,28 @@ function genCtxWithInstruction(content: string): GenCtx {
   return genCtx({ "CLAUDE.md": content });
 }
 
-function scriptedAdapter(probes: ProbeResult[]): Adapter {
+function scriptedAdapter(probes: ProbeResult[], readinessCalls: string[] = []): Adapter {
   return {
     start: async () => ({ runId: "r1", label: "io.harness-studio.run=r1" }),
     stop: async () => undefined,
-    status: async () => ({ running: true, detail: "" }),
-    readiness: async () => probes,
+    status: async () => ({ running: false, detail: "api: running, db: exited" }),
+    readiness: async (cfg) => {
+      readinessCalls.push(cfg.id);
+      return probes;
+    },
   };
+}
+
+const BUILT: Record<string, string> = {
+  "CLAUDE.md":
+    "# C\n<!-- harness-studio:local-validation -->\nbody\n<!-- /harness-studio:local-validation -->\n",
+  "scripts/lab-up.sh": "#!/usr/bin/env bash\n",
+  "scripts/readiness.sh": "#!/usr/bin/env bash\n",
+  "scripts/stop.sh": "#!/usr/bin/env bash\n",
+};
+
+function readFrom(files: Record<string, string>): EvalCtx["readFile"] {
+  return async (p) => files[p] ?? null;
 }
 
 const shaRunner: Runner = async (cmd, args) => {
@@ -61,7 +79,12 @@ const shaRunner: Runner = async (cmd, args) => {
 };
 
 function evalCtx(probes: ProbeResult[]): EvalCtx {
-  return { cfg: baseCfg, adapter: scriptedAdapter(probes), run: shaRunner };
+  return {
+    cfg: baseCfg,
+    adapter: scriptedAdapter(probes),
+    run: shaRunner,
+    readFile: readFrom(BUILT),
+  };
 }
 
 function evalCtxFalse200(): EvalCtx {
@@ -148,7 +171,13 @@ describe("localValidation.plan", () => {
     ]) {
       expect(body).toContain(`### ${heading}`);
     }
-    expect(body).toContain("io.harness-studio.run=");
+    expect(body).toContain(
+      "These recipes operate on YOUR stack (started by you, adopted by the studio: status and " +
+        "readiness only). Runs the studio starts itself carry `io.harness-studio.run=<runId>` " +
+        "and are torn down through the Lab API, never by these scripts. " +
+        "`bash scripts/stop.sh` stops the stack you started.",
+    );
+    expect(body).not.toContain("Containers this harness starts carry");
     expect(body).toMatch(/blocked/);
     expect(body).toContain("bash scripts/readiness.sh");
     expect(body).toContain("bash scripts/lab-up.sh");
@@ -217,6 +246,24 @@ describe("localValidation.plan scripts", () => {
     );
   });
 
+  test("scripts cd to the repo from their own location, never a hard-coded path", async () => {
+    const plan = await localValidation.plan(genCtx({}));
+    for (const path of ["scripts/lab-up.sh", "scripts/readiness.sh", "scripts/stop.sh"]) {
+      const script = changeFor(plan.changes, path);
+      expect(script).toContain(`cd "$(dirname "$0")/.."`);
+      expect(script).not.toContain("/repo");
+    }
+  });
+
+  test("lab-up and stop say they act on the human's own stack, not studio runs", async () => {
+    const plan = await localValidation.plan(genCtx({}));
+    for (const path of ["scripts/lab-up.sh", "scripts/stop.sh"]) {
+      const script = changeFor(plan.changes, path);
+      expect(script).toContain("# Operates on YOUR stack");
+      expect(script).toContain("torn down through the Lab API, never by these scripts");
+    }
+  });
+
   test("a config value containing a single quote is shell-quoted safely", async () => {
     const cfg: TargetConfig = {
       ...baseCfg,
@@ -244,18 +291,6 @@ describe("localValidation.plan scripts", () => {
       readiness: [{ kind: "tool", run: { command: "psql 'unterminated" } }],
     };
     await expect(localValidation.plan(genCtx({}, cfg))).rejects.toThrow(/probe 1 \(tool\)/);
-  });
-
-  test("url probes fail on non-2xx and check identity with the fixed node snippet", async () => {
-    const plan = await localValidation.plan(genCtx({}));
-    const script = changeFor(plan.changes, "scripts/readiness.sh");
-    expect(script).toContain(
-      "curl -sS -f --max-time 15 --proto =http,https -- 'http://localhost:8080/api/items'",
-    );
-    expect(script).toContain("-- 'meta.app' 'demo' || code=1");
-    expect(script).toContain(`node -e ${shellQuoted(IDENTITY_CHECK_SNIPPET)}`);
-    expect(script).toMatch(/requires Node/);
-    expect(script).not.toContain("grep");
   });
 
   test("the identity snippet matches a dotted path by exact string equality", () => {
@@ -289,6 +324,93 @@ describe("localValidation.plan scripts", () => {
     await expect(localValidation.plan(genCtx({}, cfg))).rejects.toThrow(/harness-studio/);
     const closing: TargetConfig = { ...baseCfg, repoPath: "/repo <!-- /harness-studio:x -->" };
     await expect(localValidation.plan(genCtx({}, closing))).rejects.toThrow(/local-validation/);
+  });
+});
+
+const TOKEN_CFG: TargetConfig = {
+  ...baseCfg,
+  readiness: [
+    {
+      kind: "normal-operation",
+      run: {
+        url: "http://localhost:8080/connect/token",
+        method: "POST",
+        body: "client_id=bad&client_secret=bad",
+        expectStatus: 400,
+        identityField: "error",
+        identityEquals: "invalid_client",
+      },
+    },
+  ],
+};
+
+async function readinessFor(cfg: TargetConfig): Promise<string> {
+  return changeFor((await localValidation.plan(genCtx({}, cfg))).changes, "scripts/readiness.sh");
+}
+
+/** Runs a generated readiness.sh with a stub `curl` that prints `stdout` and exits 0. */
+async function runReadinessWithCurl(script: string, stdout: string): Promise<number | null> {
+  const dir = await mkdtemp(join(tmpdir(), "readiness-sh-"));
+  try {
+    await mkdir(join(dir, "scripts"));
+    await mkdir(join(dir, "bin"));
+    await writeFile(join(dir, "scripts", "readiness.sh"), script, "utf8");
+    await writeFile(join(dir, "body"), stdout, "utf8");
+    const stub = `#!/bin/sh\nprintf '%s' "$*" > "${dir}/args"\ncat "${dir}/body"\n`;
+    await writeFile(join(dir, "bin", "curl"), stub, { mode: 0o755 });
+    const path = [join(dir, "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(":");
+    const res = spawnSync("bash", [join(dir, "scripts", "readiness.sh")], {
+      env: { ...process.env, PATH: path },
+    });
+    return res.status;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+describe("localValidation.plan url probes", () => {
+  test("url probes fail on non-2xx and check identity with the fixed node snippet", async () => {
+    const plan = await localValidation.plan(genCtx({}));
+    const script = changeFor(plan.changes, "scripts/readiness.sh");
+    expect(script).toContain(
+      "curl -sS -f --max-time 15 --proto =http,https -- 'http://localhost:8080/api/items'",
+    );
+    expect(script).toContain("-- 'meta.app' 'demo' || code=1");
+    expect(script).toContain(`node -e ${shellQuoted(IDENTITY_CHECK_SNIPPET)}`);
+    expect(script).toMatch(/requires Node/);
+    expect(script).not.toContain("grep");
+  });
+
+  test("a POST probe with an expected status mirrors the studio's own curl call", async () => {
+    const script = await readinessFor(TOKEN_CFG);
+    expect(script).toContain(
+      "response=$(curl -sS --max-time 15 --proto =http,https -o - -w '\\n%{http_code}' " +
+        "-X POST --data-raw 'client_id=bad&client_secret=bad' " +
+        "-- 'http://localhost:8080/connect/token') || code=$?",
+    );
+    expect(script).toContain(`if [ "$code" -eq 0 ] && [ "$status" != '400' ]; then code=1; fi`);
+    expect(script).toContain("-- 'error' 'invalid_client' || code=1");
+  });
+
+  test("the generated script passes only on the expected status and identity", async () => {
+    const script = await readinessFor(TOKEN_CFG);
+    const body = JSON.stringify({ error: "invalid_client" });
+    expect(await runReadinessWithCurl(script, `${body}\n400`)).toBe(0);
+    expect(await runReadinessWithCurl(script, `${body}\n200`)).toBe(1);
+    expect(await runReadinessWithCurl(script, `${JSON.stringify({ error: "x" })}\n400`)).toBe(1);
+  });
+
+  test("the instructions explain a normal-operation probe with the Bitwarden example", async () => {
+    const body = changeFor(
+      (await localValidation.plan(genCtx({}, TOKEN_CFG))).changes,
+      "CLAUDE.md",
+    );
+    expect(body).toContain(
+      "- normal-operation: POSTs to http://localhost:8080/connect/token and expects HTTP 400 " +
+        'with field "error" to be invalid_client',
+    );
+    expect(body).toContain("POST /connect/token");
+    expect(body).toContain('"invalid_client"');
   });
 });
 
@@ -357,6 +479,78 @@ describe("localValidation.evaluate", () => {
     const r = await localValidation.evaluate(evalCtx([{ kind: "reach", ok: false, output: long }]));
     expect(r.observed[0]).toBe(`reach probe FAILED: ${"x".repeat(500)}`);
     expect(r.gap).toBe("x".repeat(500));
+  });
+});
+
+describe("localValidation.evaluate built state", () => {
+  const PASSING: ProbeResult[] = [
+    { kind: "reach", ok: true, output: "200" },
+    { kind: "tool", ok: true, output: "psql" },
+    { kind: "normal-operation", ok: true, output: "ok" },
+  ];
+
+  test("missing scripts make it not-established without running any probe", async () => {
+    const calls: string[] = [];
+    const files = { ...BUILT };
+    delete files["scripts/readiness.sh"];
+    delete files["scripts/stop.sh"];
+    const ctx = { ...evalCtx(PASSING), adapter: scriptedAdapter(PASSING, calls) };
+    const r = await localValidation.evaluate({ ...ctx, readFile: readFrom(files) });
+    const message =
+      "component not built: scripts/readiness.sh, scripts/stop.sh; run Generate and apply first";
+    expect(r.state).toBe("not-established");
+    expect(r.interpreted).toEqual([message]);
+    expect(r.gap).toBe(message);
+    expect(calls).toEqual([]);
+    expect(r.targetRevision).toBe(SHA);
+  });
+
+  test("an instruction file without the marker block is reported as not built", async () => {
+    const files = { ...BUILT, "CLAUDE.md": "# C\n" };
+    const r = await localValidation.evaluate({ ...evalCtx(PASSING), readFile: readFrom(files) });
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toBe(
+      "component not built: CLAUDE.md (no local-validation marker block); " +
+        "run Generate and apply first",
+    );
+  });
+
+  test("a missing instruction file is reported as not built", async () => {
+    const files = { ...BUILT };
+    delete files["CLAUDE.md"];
+    const r = await localValidation.evaluate({ ...evalCtx(PASSING), readFile: readFrom(files) });
+    expect(r.gap).toContain("CLAUDE.md (no local-validation marker block)");
+  });
+});
+
+describe("localValidation.evaluate blocked record", () => {
+  test("records the runtime status, the next permitted action and the limit", async () => {
+    const r = await localValidation.evaluate(evalCtxFalse200());
+    expect(r.state).toBe("blocked");
+    expect(r.observed).toContain("status: api: running, db: exited");
+    expect(r.interpreted).toContain(
+      "Next permitted action: inspect the failing service's logs (docker compose logs " +
+        "<service>) and re-run readiness after it recovers; do not modify the target.",
+    );
+    expect(r.limit).toContain("no log tail is captured in this version");
+  });
+
+  test("a status call that throws is recorded, and the record is still blocked", async () => {
+    const ctx = evalCtxFalse200();
+    const adapter: Adapter = {
+      ...ctx.adapter,
+      status: async () => {
+        throw new Error("ps failed");
+      },
+    };
+    const r = await localValidation.evaluate({ ...ctx, adapter });
+    expect(r.state).toBe("blocked");
+    expect(r.observed).toContain("status: unavailable (ps failed)");
+  });
+
+  test("a non-blocked record carries no status line", async () => {
+    const r = await localValidation.evaluate(evalCtx([{ kind: "reach", ok: false, output: "" }]));
+    expect(r.observed.some((line) => line.startsWith("status:"))).toBe(false);
   });
 });
 

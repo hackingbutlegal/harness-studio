@@ -14,9 +14,12 @@ function probeLine(probe: ReadinessProbe): string {
   if ("command" in probe.run) {
     return `- ${probe.kind}: runs ${text(probe.run.command)}`;
   }
-  const { url, identityField, identityEquals } = probe.run;
+  const { url, method, expectStatus, identityField, identityEquals } = probe.run;
+  const request = method === "POST" ? `POSTs to ${text(url)}` : `fetches ${text(url)}`;
+  const expects =
+    expectStatus === undefined ? "expects field" : `expects HTTP ${expectStatus} with field`;
   return (
-    `- ${probe.kind}: fetches ${text(url)} and expects field "${text(identityField)}" ` +
+    `- ${probe.kind}: ${request} and ${expects} "${text(identityField)}" ` +
     `to be ${text(identityEquals)}`
   );
 }
@@ -46,6 +49,19 @@ function toolsSection(cfg: TargetConfig): string[] {
   ];
 }
 
+function normalOperationGuide(): string[] {
+  return [
+    "A normal-operation probe sends a request that only a working dependency chain can answer,",
+    "and checks that exact answer. A URL probe may set `method` (GET or POST), a form `body`",
+    "(POST only) and `expectStatus` (the exact HTTP status; without it any 2xx passes), plus",
+    "the identity field that must match. Example (Bitwarden): `POST /connect/token` with",
+    'known-bad client credentials answers HTTP 400 with `"error": "invalid_client"` only',
+    'when the identity service can reach its database, so configure `method: "POST"`,',
+    '`body: "grant_type=client_credentials&client_id=bad&client_secret=bad"`,',
+    '`expectStatus: 400`, `identityField: "error"` and `identityEquals: "invalid_client"`.',
+  ];
+}
+
 function readinessSection(cfg: TargetConfig): string[] {
   const missing = REQUIRED_KINDS.filter((kind) => !cfg.readiness.some((p) => p.kind === kind));
   return [
@@ -61,6 +77,8 @@ function readinessSection(cfg: TargetConfig): string[] {
     "in its chain is down. An HTTP 200 or a running container is not readiness.",
     "",
     "Probe commands are plain argv: no pipes, globs, or `$VAR`. Quotes only group words.",
+    "",
+    ...normalOperationGuide(),
   ];
 }
 
@@ -98,8 +116,10 @@ function boundarySections(cfg: TargetConfig): string[] {
     "",
     "### Owned resources",
     "",
-    `Containers this harness starts carry the label \`${RUN_LABEL}=<runId>\`.`,
-    "Adopted resources, which lack that label, are never stopped or removed.",
+    "These recipes operate on YOUR stack (started by you, adopted by the studio: status and " +
+      `readiness only). Runs the studio starts itself carry \`${RUN_LABEL}=<runId>\` and are ` +
+      "torn down through the Lab API, never by these scripts. `bash scripts/stop.sh` stops " +
+      "the stack you started.",
     "",
     "### Stop conditions",
     "",

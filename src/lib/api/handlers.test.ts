@@ -140,6 +140,15 @@ function setRepoFile(targetId: string, rel: string, content: string): void {
   files.set(`${join(workRoot, targetId)}::${rel}`, content);
 }
 
+function seedBuilt(targetId: string): void {
+  const block =
+    "<!-- harness-studio:local-validation -->\nx\n<!-- /harness-studio:local-validation -->";
+  setRepoFile(targetId, "CLAUDE.md", `${block}\n`);
+  for (const script of ["lab-up", "readiness", "stop"]) {
+    setRepoFile(targetId, `scripts/${script}.sh`, "#!/usr/bin/env bash\n");
+  }
+}
+
 function validApplyBody(): { targetId: string; planId: string } {
   return { targetId: "t", planId: "0".repeat(64) };
 }
@@ -460,7 +469,15 @@ describe("handleEvaluate", () => {
     );
   });
 
+  test("reads the target repo, so an unbuilt component is not-established", async () => {
+    const r = await h().handleEvaluate(body, OK);
+    if ("refused" in r) throw new Error(`refused: ${r.reason}`);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(/^component not built: CLAUDE.md/);
+  });
+
   test("writes the result and the setup record and returns both evidence paths", async () => {
+    seedBuilt("t");
     const r = await h().handleEvaluate(body, OK);
     if ("refused" in r) throw new Error(`refused: ${r.reason}`);
     const workDir = join(workRoot, "t", ".work");

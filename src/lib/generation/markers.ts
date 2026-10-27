@@ -56,6 +56,18 @@ export function upsertMarkerBlock(content: string, component: string, body: stri
   return content.slice(0, span.start) + block + content.slice(span.end);
 }
 
+/**
+ * Reports whether a component's marker block is present in an instruction file.
+ *
+ * Raises:
+ *   Error: If the component's markers are malformed, as for `upsertMarkerBlock`.
+ */
+export function hasMarkerBlock(content: string, component: string): boolean {
+  const open = `<!-- harness-studio:${component} -->`;
+  const close = `<!-- /harness-studio:${component} -->`;
+  return findBlock(content, component, open, close) !== undefined;
+}
+
 function findBlock(
   content: string,
   component: string,

@@ -68,6 +68,31 @@ describe("parseTargetConfig", () => {
     expect(failingPath({ ...baseCfg(), [field]: "" })).toEqual([field]);
   });
 
+  test("accepts a url probe with method, body and expected status", () => {
+    const run = {
+      url: "http://localhost:1/connect/token",
+      method: "POST",
+      body: "client_id=bad",
+      expectStatus: 400,
+      identityField: "error",
+      identityEquals: "invalid_client",
+    };
+    const cfg = { ...baseCfg(), readiness: [{ kind: "normal-operation", run }] };
+    expect(parseTargetConfig(cfg).readiness[0]?.run).toEqual(run);
+  });
+
+  test.each([
+    ["an unknown method", { method: "PUT" }],
+    ["a body without POST", { body: "x" }],
+    ["a non-integer status", { expectStatus: 4.5 }],
+    ["an out-of-range status", { expectStatus: 99 }],
+  ])("rejects a url probe with %s", (_label, extra) => {
+    const run = { url: "http://localhost:1/", identityField: "a", identityEquals: "b", ...extra };
+    expect(failingPath({ ...baseCfg(), readiness: [{ kind: "reach", run }] })?.[0]).toBe(
+      "readiness",
+    );
+  });
+
   test("rejects a config missing readiness", () => {
     expect(() => parseTargetConfig({ id: "t", repoPath: "/r" })).toThrow(/readiness/);
   });

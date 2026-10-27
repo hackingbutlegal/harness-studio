@@ -7,6 +7,11 @@ const CURL_MAX_TIME_SECONDS = "15";
 const MAX_OUTPUT_CHARS = 4000;
 const ASCII_WHITESPACE = new Set([" ", "\t", "\r", "\n"]);
 const ALLOWED_URL_PREFIXES = ["http://", "https://"];
+const STATUS_WRITE_OUT = "\n%{http_code}";
+const HTTP_STATUS = /^\d{3}$/;
+
+type UrlRun = Extract<ReadinessProbe["run"], { url: string }>;
+type Outcome = { ok: boolean; output: string };
 
 interface TokenizerState {
   tokens: string[];
@@ -104,29 +109,53 @@ async function commandProbe(
   return { ok: result.code === 0, output: truncate(output) };
 }
 
-async function urlProbe(
-  cfg: TargetConfig,
-  probe: { url: string; identityField: string; identityEquals: string },
-  run: Runner,
-): Promise<{ ok: boolean; output: string }> {
+/**
+ * Builds curl's argv. Without `expectStatus`, `-f` makes any non-2xx a failure; with it,
+ * `-f` is dropped and `-w` appends the status on a line of its own after the body.
+ * `--data-raw` sends the body verbatim (a leading `@` is not a file reference).
+ */
+function curlArgs(probe: UrlRun): string[] {
+  const withStatus = probe.expectStatus !== undefined;
+  const args = ["-sS", ...(withStatus ? [] : ["-f"])];
+  args.push("--max-time", CURL_MAX_TIME_SECONDS, "--proto", "=http,https");
+  if (withStatus) args.push("-o", "-", "-w", STATUS_WRITE_OUT);
+  if (probe.method === "POST") args.push("-X", "POST");
+  if (probe.body !== undefined) args.push("--data-raw", probe.body);
+  args.push("--", probe.url);
+  return args;
+}
+
+/** Splits the status line `-w` appended off the body; `status` is undefined if absent. */
+function splitStatus(stdout: string): { body: string; status: number | undefined } {
+  const cut = stdout.lastIndexOf("\n");
+  const tail = cut === -1 ? "" : stdout.slice(cut + 1).trim();
+  if (!HTTP_STATUS.test(tail)) return { body: stdout, status: undefined };
+  return { body: stdout.slice(0, cut), status: Number(tail) };
+}
+
+function statusOutcome(probe: UrlRun, stdout: string): Outcome {
+  const { body, status } = splitStatus(stdout);
+  if (status === undefined) {
+    return { ok: false, output: truncate(`no HTTP status in curl output: ${stdout}`) };
+  }
+  const identity = identityMatches(body, probe.identityField, probe.identityEquals);
+  return {
+    ok: status === probe.expectStatus && identity,
+    output: truncate(`HTTP ${status}: ${body}`),
+  };
+}
+
+async function urlProbe(cfg: TargetConfig, probe: UrlRun, run: Runner): Promise<Outcome> {
   if (!ALLOWED_URL_PREFIXES.some((prefix) => probe.url.startsWith(prefix))) {
     const refused = `refused url ${JSON.stringify(probe.url)}`;
     return { ok: false, output: `${refused}: only http:// and https:// urls are allowed` };
   }
-  const args = [
-    "-sS",
-    "-f",
-    "--max-time",
-    CURL_MAX_TIME_SECONDS,
-    "--proto",
-    "=http,https",
-    "--",
-    probe.url,
-  ];
-  const result = await run("curl", args, { cwd: cfg.repoPath, timeoutMs: COMMAND_TIMEOUT_MS });
+  const opts = { cwd: cfg.repoPath, timeoutMs: COMMAND_TIMEOUT_MS };
+  const result = await run("curl", curlArgs(probe), opts);
   if (result.code !== 0) {
     return { ok: false, output: truncate(result.stderr.trim()) };
   }
+  if (probe.expectStatus !== undefined) return statusOutcome(probe, result.stdout);
   const ok = identityMatches(result.stdout, probe.identityField, probe.identityEquals);
   return { ok, output: truncate(result.stdout) };
 }

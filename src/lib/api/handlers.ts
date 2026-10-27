@@ -141,7 +141,8 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
   const cfg = await deps.readConfig(targetId);
   const adapter = deps.getAdapter(cfg.orchestration.adapter);
   await deps.ensureRepoDir(cfg.repoPath, ".work/results");
-  const record = await evaluator.evaluate({ cfg, adapter, run: deps.run });
+  const readFile = (p: string) => deps.readRepoFile(cfg.repoPath, p);
+  const record = await evaluator.evaluate({ cfg, adapter, run: deps.run, readFile });
   const workDir = join(cfg.repoPath, ".work");
   const setupPath = join(cfg.repoPath, SETUP_RECORD_FILE);
   await deps.writeRepoFile(cfg.repoPath, SETUP_RECORD_FILE, renderEvidenceMarkdown(record));

@@ -6,11 +6,22 @@ import { z } from "zod";
 import { ADAPTER_NAMES } from "@/lib/adapters/types";
 
 const commandRun = z.object({ command: z.string().min(1) });
-const urlRun = z.object({
-  url: z.string().min(1),
-  identityField: z.string().min(1),
-  identityEquals: z.string().min(1),
-});
+const urlRun = z
+  .object({
+    url: z.string().min(1),
+    /** HTTP method; GET when omitted. */
+    method: z.enum(["GET", "POST"]).optional(),
+    /** Request body, sent as form data; only with `method: "POST"`. */
+    body: z.string().optional(),
+    /** Exact HTTP status required; any 2xx is required when omitted. */
+    expectStatus: z.number().int().min(100).max(599).optional(),
+    identityField: z.string().min(1),
+    identityEquals: z.string().min(1),
+  })
+  .refine((run) => run.body === undefined || run.method === "POST", {
+    message: "body is sent only with method POST",
+    path: ["body"],
+  });
 
 const readinessProbeSchema = z.object({
   kind: z.enum(["reach", "tool", "normal-operation"]),

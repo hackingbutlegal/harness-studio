@@ -1,7 +1,15 @@
 import { tokenizeCommand } from "@/lib/adapters/probes";
 import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
 
+import { RUN_LABEL } from "@/lib/adapters/types";
+
 const HEADER = ["#!/usr/bin/env bash", "set -euo pipefail"];
+const CD_REPO = `cd "$(dirname "$0")/.."`;
+const OWN_STACK_COMMENT = [
+  "# Operates on YOUR stack: started by you, adopted by the studio (status and readiness only).",
+  `# Runs the studio starts itself carry ${RUN_LABEL}=<runId> and are`,
+  "# torn down through the Lab API, never by these scripts.",
+];
 
 /**
  * Reads a JSON body on stdin and exits 0 only when the dotted path in argv[1] holds exactly
@@ -53,36 +61,26 @@ function composeCommand(cfg: TargetConfig, action: string): string {
 }
 
 function runtimeScript(cfg: TargetConfig, compose: () => string[], noRuntime: string): string {
-  const { adapter } = cfg.orchestration;
-  if (adapter === "compose") {
-    return script([`cd ${shellQuote(cfg.repoPath)}`, ...compose()]);
-  }
-  if (adapter === "no-runtime") {
+  if (cfg.orchestration.adapter === "no-runtime") {
     return script([`echo ${shellQuote(noRuntime)}`, "exit 0"]);
   }
-  throw new Error(
-    `local-validation: unknown adapter "${adapter}" for target "${cfg.id}"; ` +
-      "expected compose or no-runtime",
-  );
+  return script([...OWN_STACK_COMMENT, CD_REPO, ...compose()]);
 }
 
-/** Builds `scripts/lab-up.sh`, which starts the target's runtime. */
+/** Builds `scripts/lab-up.sh`, which starts the human's own stack. */
 export function labUpScript(cfg: TargetConfig): string {
   return runtimeScript(
     cfg,
-    () => [composeCommand(cfg, "up -d")],
+    () => ["# Starts the stack in the background.", composeCommand(cfg, "up -d")],
     "no managed runtime for this target; nothing to start",
   );
 }
 
-/** Builds `scripts/stop.sh`, which stops the target's runtime without removing it. */
+/** Builds `scripts/stop.sh`, which stops the stack the human started, without removing it. */
 export function stopScript(cfg: TargetConfig): string {
   return runtimeScript(
     cfg,
-    () => [
-      "# This is the human's own stack, started by lab-up.sh, so a plain compose stop is correct.",
-      composeCommand(cfg, "stop"),
-    ],
+    () => ["# Stops the stack you started with lab-up.sh.", composeCommand(cfg, "stop")],
     "no managed runtime for this target; nothing to stop",
   );
 }
@@ -99,22 +97,58 @@ function commandLine(command: string, label: string): string {
   }
 }
 
-function probeBody(probe: ReadinessProbe, label: string): string[] {
-  if ("command" in probe.run) {
-    return [`${commandLine(probe.run.command, label)} || code=$?`];
-  }
-  const { url, identityField, identityEquals } = probe.run;
-  const identityArgs = `-- ${shellQuote(identityField)} ${shellQuote(identityEquals)}`;
+type UrlRun = Extract<ReadinessProbe["run"], { url: string }>;
+
+/** The same curl call the studio's own URL probe makes, as shell-quoted text. */
+function curlCommand(run: UrlRun): string {
+  const withStatus = run.expectStatus !== undefined;
+  const parts = ["curl", "-sS", ...(withStatus ? [] : ["-f"])];
+  parts.push("--max-time", "15", "--proto", "=http,https");
+  if (withStatus) parts.push("-o", "-", "-w", shellQuote("\\n%{http_code}"));
+  if (run.method === "POST") parts.push("-X", "POST");
+  if (run.body !== undefined) parts.push("--data-raw", shellQuote(run.body));
+  parts.push("--", shellQuote(run.url));
+  return parts.join(" ");
+}
+
+function identityLines(run: UrlRun): string[] {
+  const identityArgs = `-- ${shellQuote(run.identityField)} ${shellQuote(run.identityEquals)}`;
   const identityCheck = `node -e ${shellQuote(IDENTITY_CHECK_SNIPPET)} ${identityArgs}`;
   return [
-    `body=$(curl -sS -f --max-time 15 --proto =http,https -- ${shellQuote(url)}) || code=$?`,
-    `printf '%s\\n' "$body"`,
     "# The identity check requires Node, which runs the studio on this machine. It does the",
     "# same dotted-path lookup as the studio's own probe: exit 0 only on an exact string match.",
     `if [ "$code" -eq 0 ]; then`,
     `  printf '%s' "$body" | ${identityCheck} || code=1`,
     "fi",
   ];
+}
+
+function urlProbeBody(run: UrlRun): string[] {
+  if (run.expectStatus === undefined) {
+    return [
+      `body=$(${curlCommand(run)}) || code=$?`,
+      `printf '%s\\n' "$body"`,
+      ...identityLines(run),
+    ];
+  }
+  const expected = shellQuote(String(run.expectStatus));
+  return [
+    "# curl appends the HTTP status on its own line; split it off the body.",
+    `response=$(${curlCommand(run)}) || code=$?`,
+    `status=\${response##*$'\\n'}`,
+    `body=\${response%$'\\n'*}`,
+    `printf '%s\\n' "$body"`,
+    `echo "status=$status"`,
+    `if [ "$code" -eq 0 ] && [ "$status" != ${expected} ]; then code=1; fi`,
+    ...identityLines(run),
+  ];
+}
+
+function probeBody(probe: ReadinessProbe, label: string): string[] {
+  if ("command" in probe.run) {
+    return [`${commandLine(probe.run.command, label)} || code=$?`];
+  }
+  return urlProbeBody(probe.run);
 }
 
 function probeBlock(probe: ReadinessProbe, label: string): string[] {
@@ -130,7 +164,7 @@ function probeBlock(probe: ReadinessProbe, label: string): string[] {
 /** Builds `scripts/readiness.sh`, which runs every readiness probe in order. */
 export function readinessScript(cfg: TargetConfig): string {
   const total = cfg.readiness.length;
-  const lines = [`cd ${shellQuote(cfg.repoPath)}`, "failed=0"];
+  const lines = [CD_REPO, "failed=0"];
   for (const [index, probe] of cfg.readiness.entries()) {
     lines.push(...probeBlock(probe, probeLabel(index, probe)));
   }

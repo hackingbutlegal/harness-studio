@@ -187,3 +187,99 @@ describe("runProbes error isolation", () => {
     expect(await runProbes(cfgWith([]), scriptedRunner([], {}))).toEqual([]);
   });
 });
+
+const TOKEN_PROBE: ReadinessProbe = {
+  kind: "normal-operation",
+  run: {
+    url: "http://localhost:8080/connect/token",
+    method: "POST",
+    body: "grant_type=client_credentials&client_id=bad&client_secret=bad",
+    expectStatus: 400,
+    identityField: "error",
+    identityEquals: "invalid_client",
+  },
+};
+
+describe("runProbes URL probes with an expected status", () => {
+  const errorBody = JSON.stringify({ error: "invalid_client" });
+
+  test("POSTs the body as data without -f and reads the status curl appends", async () => {
+    const calls: Call[] = [];
+    const run = scriptedRunner(calls, { stdout: `${errorBody}\n400` });
+    const results = await runProbes(cfgWith([TOKEN_PROBE]), run);
+    expect(calls[0]?.argv).toEqual([
+      "curl",
+      "-sS",
+      "--max-time",
+      "15",
+      "--proto",
+      "=http,https",
+      "-o",
+      "-",
+      "-w",
+      "\n%{http_code}",
+      "-X",
+      "POST",
+      "--data-raw",
+      "grant_type=client_credentials&client_id=bad&client_secret=bad",
+      "--",
+      "http://localhost:8080/connect/token",
+    ]);
+    expect(results).toEqual([
+      { kind: "normal-operation", ok: true, output: `HTTP 400: ${errorBody}` },
+    ]);
+  });
+
+  test("a 200 when 400 is expected is not ok, even with a matching identity", async () => {
+    const run = scriptedRunner([], { stdout: `${errorBody}\n200` });
+    const [result] = await runProbes(cfgWith([TOKEN_PROBE]), run);
+    expect(result).toEqual({
+      kind: "normal-operation",
+      ok: false,
+      output: `HTTP 200: ${errorBody}`,
+    });
+  });
+
+  test("the expected status with a different identity is not ok", async () => {
+    const run = scriptedRunner([], { stdout: `${JSON.stringify({ error: "other" })}\n400` });
+    const [result] = await runProbes(cfgWith([TOKEN_PROBE]), run);
+    expect(result?.ok).toBe(false);
+  });
+
+  test("a missing or non-numeric status line is not ok", async () => {
+    for (const stdout of [errorBody, `${errorBody}\nabc`, ""]) {
+      const [result] = await runProbes(cfgWith([TOKEN_PROBE]), scriptedRunner([], { stdout }));
+      expect(result?.ok).toBe(false);
+    }
+  });
+
+  test("a GET with an expected status sends no method or data flags", async () => {
+    const calls: Call[] = [];
+    const probe: ReadinessProbe = {
+      kind: "reach",
+      run: { ...URL_PROBE.run, expectStatus: 401 },
+    };
+    await runProbes(cfgWith([probe]), scriptedRunner(calls, { stdout: "{}\n401" }));
+    expect(calls[0]?.argv).not.toContain("-X");
+    expect(calls[0]?.argv).not.toContain("--data-raw");
+    expect(calls[0]?.argv).not.toContain("-f");
+  });
+
+  test("a POST without an expected status keeps -f", async () => {
+    const calls: Call[] = [];
+    const probe: ReadinessProbe = { kind: "reach", run: { ...URL_PROBE.run, method: "POST" } };
+    await runProbes(cfgWith([probe]), scriptedRunner(calls, { stdout: "{}" }));
+    expect(calls[0]?.argv.slice(0, 3)).toEqual(["curl", "-sS", "-f"]);
+    expect(calls[0]?.argv).toContain("POST");
+  });
+
+  test("a transport failure reports curl's stderr", async () => {
+    const run = scriptedRunner([], { code: 7, stderr: "curl: (7) Failed to connect\n" });
+    const [result] = await runProbes(cfgWith([TOKEN_PROBE]), run);
+    expect(result).toEqual({
+      kind: "normal-operation",
+      ok: false,
+      output: "curl: (7) Failed to connect",
+    });
+  });
+});

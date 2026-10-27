@@ -15,12 +15,19 @@ import { targetRevision } from "@/lib/evidence/git";
 import type { ComponentState, ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
-import { upsertMarkerBlock } from "@/lib/generation/markers";
+import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
+import type { TargetConfig } from "@/lib/config/target-config";
 
 const NAME = "local-validation";
 const SETUP_RECORD = ".work/setup-record.md";
 const MAX_OUTPUT_CHARS = 500;
 const LIMIT = "probes observe only what their commands returned at run time; no claim beyond that";
+const BLOCKED_LIMIT = `${LIMIT}; no log tail is captured in this version`;
+const SCRIPTS: [string, (cfg: TargetConfig) => string][] = [
+  ["scripts/lab-up.sh", labUpScript],
+  ["scripts/readiness.sh", readinessScript],
+  ["scripts/stop.sh", stopScript],
+];
 
 async function plan(ctx: GenCtx): Promise<GenerationPlan> {
   const { cfg, readFile } = ctx;
@@ -33,13 +40,8 @@ async function plan(ctx: GenCtx): Promise<GenerationPlan> {
       after: upsertMarkerBlock(instructionBefore ?? "", NAME, instructionBody(cfg)),
     },
   ];
-  const scripts: [string, string][] = [
-    ["scripts/lab-up.sh", labUpScript(cfg)],
-    ["scripts/readiness.sh", readinessScript(cfg)],
-    ["scripts/stop.sh", stopScript(cfg)],
-  ];
-  for (const [path, after] of scripts) {
-    changes.push({ path, before: await readFile(path), after });
+  for (const [path, build] of SCRIPTS) {
+    changes.push({ path, before: await readFile(path), after: build(cfg) });
   }
   if ((await readFile(SETUP_RECORD)) === null) {
     changes.push({ path: SETUP_RECORD, before: null, after: initialSetupRecord() });
@@ -105,17 +107,76 @@ function openQuestions(state: ComponentState): string[] {
   ];
 }
 
+/** Lists what `plan` would have written but the repo lacks: the marker block and scripts. */
+async function missingParts(ctx: EvalCtx): Promise<string[]> {
+  const missing: string[] = [];
+  const instructionFile = ctx.cfg.agentInstructionFile;
+  const instruction = await ctx.readFile(instructionFile);
+  if (instruction === null || !hasMarkerBlock(instruction, NAME)) {
+    missing.push(`${instructionFile} (no ${NAME} marker block)`);
+  }
+  for (const [path] of SCRIPTS) {
+    if ((await ctx.readFile(path)) === null) missing.push(path);
+  }
+  return missing;
+}
+
+async function notBuilt(ctx: EvalCtx, missing: string[]): Promise<ResultRecord> {
+  const message = `component not built: ${missing.join(", ")}; run Generate and apply first`;
+  return {
+    component: NAME,
+    state: "not-established",
+    observed: missing.map((part) => `missing: ${part}`),
+    interpreted: [message],
+    openQuestions: [],
+    limit: LIMIT,
+    evidencePaths: [],
+    gap: message,
+    ranAt: new Date().toISOString(),
+    targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
+  };
+}
+
+async function statusLine(ctx: EvalCtx): Promise<string> {
+  try {
+    return `status: ${(await ctx.adapter.status(ctx.cfg, ctx.run)).detail}`;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `status: unavailable (${message})`;
+  }
+}
+
+function nextAction(cfg: TargetConfig): string {
+  const logs =
+    cfg.orchestration.adapter === "compose"
+      ? `${cfg.containerEngine} compose logs <service>`
+      : "no managed runtime: use the service's own logs";
+  return (
+    `Next permitted action: inspect the failing service's logs (${logs}) and re-run ` +
+    "readiness after it recovers; do not modify the target."
+  );
+}
+
 async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
+  const missing = await missingParts(ctx);
+  if (missing.length > 0) return notBuilt(ctx, missing);
   const probes = await runReadiness(ctx);
   const state = classifyReadiness(probes);
   const gap = gapProbe(state, probes);
+  const blocked = state === "blocked";
+  const observed = probes.map(observedLine);
+  const interpreted = interpretation(state, probes, gap);
+  if (blocked) {
+    observed.push(await statusLine(ctx));
+    interpreted.push(nextAction(ctx.cfg));
+  }
   return {
     component: NAME,
     state,
-    observed: probes.map(observedLine),
-    interpreted: interpretation(state, probes, gap),
+    observed,
+    interpreted,
     openQuestions: openQuestions(state),
-    limit: LIMIT,
+    limit: blocked ? BLOCKED_LIMIT : LIMIT,
     evidencePaths: [],
     gap: gap === undefined ? null : truncate(gap.output),
     ranAt: new Date().toISOString(),
