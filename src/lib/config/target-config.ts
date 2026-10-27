@@ -1,0 +1,86 @@
+import { createHash } from "node:crypto";
+
+import { z } from "zod";
+
+const commandRun = z.object({ command: z.string().min(1) });
+const urlRun = z.object({
+  url: z.string().min(1),
+  identityField: z.string().min(1),
+  identityEquals: z.string().min(1),
+});
+
+const readinessProbeSchema = z.object({
+  kind: z.enum(["reach", "tool", "normal-operation"]),
+  run: z.union([commandRun, urlRun]),
+});
+
+const nonEmpty = z.string().min(1);
+
+export const targetConfigSchema = z.object({
+  id: nonEmpty,
+  repoPath: nonEmpty,
+  label: nonEmpty,
+  task: nonEmpty,
+  agentInstructionFile: z.string(),
+  hooksFile: z.string(),
+  orchestration: z.object({
+    adapter: nonEmpty,
+    handle: z.record(z.string(), z.string()),
+  }),
+  readiness: z.array(readinessProbeSchema),
+  commandAllowlist: z.array(z.string()),
+  containerEngine: z.enum(["docker", "podman"]),
+});
+
+export type TargetConfig = z.infer<typeof targetConfigSchema>;
+export type ReadinessProbe = z.infer<typeof readinessProbeSchema>;
+
+/**
+ * Validates untrusted input as a target configuration.
+ *
+ * Args:
+ *   raw: Parsed JSON or any other unvalidated value.
+ *
+ * Returns:
+ *   The validated configuration.
+ *
+ * Throws:
+ *   ZodError whose message names each failing field path.
+ */
+export function parseTargetConfig(raw: unknown): TargetConfig {
+  return targetConfigSchema.parse(raw);
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const body = entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`);
+    return `{${body.join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Hashes only the fields that drive command execution, so a change to any of
+ * them can be detected and re-approved.
+ *
+ * Args:
+ *   cfg: The target configuration.
+ *
+ * Returns:
+ *   Hex sha256 over a key-sorted serialization of `orchestration`, `readiness`,
+ *   `commandAllowlist` and `containerEngine`.
+ */
+export function executionFieldsHash(cfg: TargetConfig): string {
+  const { orchestration, readiness, commandAllowlist, containerEngine } = cfg;
+  const serialized = stableStringify({
+    orchestration,
+    readiness,
+    commandAllowlist,
+    containerEngine,
+  });
+  return createHash("sha256").update(serialized).digest("hex");
+}

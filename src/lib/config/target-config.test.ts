@@ -1,0 +1,91 @@
+import { describe, expect, test } from "vitest";
+
+import {
+  executionFieldsHash,
+  parseTargetConfig,
+  type TargetConfig,
+} from "@/lib/config/target-config";
+
+function baseCfg(): TargetConfig {
+  return {
+    id: "t",
+    repoPath: "/r",
+    label: "Target",
+    task: "Do the thing",
+    agentInstructionFile: "CLAUDE.md",
+    hooksFile: ".claude/settings.json",
+    orchestration: { adapter: "compose", handle: { file: "compose.yml", project: "p" } },
+    readiness: [{ kind: "reach", run: { command: "true" } }],
+    commandAllowlist: ["pnpm test"],
+    containerEngine: "docker",
+  };
+}
+
+function withReadinessCommand(cfg: TargetConfig, command: string): TargetConfig {
+  return { ...cfg, readiness: [{ kind: "reach", run: { command } }] };
+}
+
+describe("parseTargetConfig", () => {
+  test("accepts a valid config", () => {
+    expect(parseTargetConfig(baseCfg())).toEqual(baseCfg());
+  });
+
+  test("accepts a url-form readiness probe", () => {
+    const cfg = {
+      ...baseCfg(),
+      readiness: [
+        {
+          kind: "normal-operation",
+          run: { url: "http://localhost:1/health", identityField: "name", identityEquals: "app" },
+        },
+      ],
+    };
+    expect(parseTargetConfig(cfg).readiness).toHaveLength(1);
+  });
+
+  test("rejects a config missing readiness", () => {
+    expect(() => parseTargetConfig({ id: "t", repoPath: "/r" })).toThrow(/readiness/);
+  });
+
+  test("rejects a probe with neither command nor url form", () => {
+    const cfg = { ...baseCfg(), readiness: [{ kind: "tool", run: {} }] };
+    expect(() => parseTargetConfig(cfg)).toThrow(/readiness/);
+  });
+
+  test("rejects an unknown container engine", () => {
+    expect(() => parseTargetConfig({ ...baseCfg(), containerEngine: "lxc" })).toThrow(
+      /containerEngine/,
+    );
+  });
+
+  test("rejects empty required strings", () => {
+    expect(() => parseTargetConfig({ ...baseCfg(), id: "" })).toThrow(/id/);
+  });
+});
+
+describe("executionFieldsHash", () => {
+  test("ignores label and task changes", () => {
+    const changed = { ...baseCfg(), label: "x", task: "y" };
+    expect(executionFieldsHash(baseCfg())).toBe(executionFieldsHash(changed));
+  });
+
+  test("changes when a readiness command changes", () => {
+    const changed = withReadinessCommand(baseCfg(), "evil");
+    expect(executionFieldsHash(baseCfg())).not.toBe(executionFieldsHash(changed));
+  });
+
+  test("changes when the allowlist or container engine changes", () => {
+    const hash = executionFieldsHash(baseCfg());
+    expect(executionFieldsHash({ ...baseCfg(), commandAllowlist: [] })).not.toBe(hash);
+    expect(executionFieldsHash({ ...baseCfg(), containerEngine: "podman" })).not.toBe(hash);
+  });
+
+  test("is independent of object key order", () => {
+    const a = baseCfg();
+    const b = {
+      ...a,
+      orchestration: { handle: { project: "p", file: "compose.yml" }, adapter: "compose" },
+    };
+    expect(executionFieldsHash(a)).toBe(executionFieldsHash(b));
+  });
+});
