@@ -1,0 +1,308 @@
+import {
+  FACT_FILES,
+  FACT_JSON,
+  missingParts,
+} from "@/lib/components/external-integrations/generate";
+import {
+  apiUrl,
+  assessResponse,
+  fetchArgs,
+  slugFromRemote,
+  splitStatus,
+  transportBlocker,
+  type Blocker,
+} from "@/lib/components/external-integrations/github";
+import {
+  factJson,
+  factMarkdown,
+  previousRecordLine,
+  type FactInput,
+} from "@/lib/components/external-integrations/record";
+import { ghFactScript, SCRIPT_PATH } from "@/lib/components/external-integrations/script";
+import {
+  missingConfigMessage,
+  NAME,
+  readSettings,
+  type Settings,
+} from "@/lib/components/external-integrations/settings";
+import type { EvalCtx } from "@/lib/components/types";
+import { targetRevision } from "@/lib/evidence/git";
+import type { ResultRecord } from "@/lib/evidence/record";
+import { sha256 } from "@/lib/generation/apply";
+
+const MAX_OUTPUT_CHARS = 500;
+const PROBE_TIMEOUT_MS = 10_000;
+const FETCH_TIMEOUT_MS = 30_000;
+const MS_PER_HOUR = 3_600_000;
+const NOTHING_FETCHED = "nothing was fetched; no claim about GitHub is made";
+
+type Outcome = Omit<ResultRecord, "component" | "ranAt" | "targetRevision">;
+type Resolved = { slug: string; derived: boolean };
+type Refusal = { observed: string; reason: string };
+type Fetch =
+  | { kind: "transport"; blocker: Blocker }
+  | { kind: "response"; status: number; body: string };
+
+function truncate(text: string): string {
+  return text.slice(0, MAX_OUTPUT_CHARS);
+}
+
+function limitFor(settings: Settings): string {
+  return (
+    "one unauthenticated GET to api.github.com at run time: it shows only what GitHub returned " +
+    "then for this slug, not that the local checkout matches it, and the record is current " +
+    `for ${settings.staleAfterHours} h at most`
+  );
+}
+
+async function finish(ctx: EvalCtx, outcome: Outcome): Promise<ResultRecord> {
+  return {
+    component: NAME,
+    ...outcome,
+    ranAt: ctx.now().toISOString(),
+    targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
+  };
+}
+
+function notEstablished(observed: string[], reason: string, limit: string): Outcome {
+  return {
+    state: "not-established",
+    observed,
+    interpreted: [reason],
+    openQuestions: [],
+    limit,
+    evidencePaths: [],
+    gap: reason,
+  };
+}
+
+function drifted(onDisk: string | null, expected: string): Outcome {
+  const disk = onDisk === null ? "absent" : `sha256 ${sha256(onDisk)}`;
+  return {
+    state: "failed",
+    observed: [
+      `${SCRIPT_PATH} on disk (${disk}) differs from what plan generates from the app-owned ` +
+        `config now (sha256 ${sha256(expected)})`,
+    ],
+    interpreted: [
+      "the script was edited, or the config changed after it was applied; it was not run and " +
+        "no request was sent",
+    ],
+    openQuestions: ["was the script edited on purpose? if so, move the change into the config"],
+    limit: "only the script's content was compared; nothing was fetched",
+    evidencePaths: [],
+    gap: `${SCRIPT_PATH} drifted from the generated content; regenerate and apply`,
+  };
+}
+
+async function resolveSlug(ctx: EvalCtx, settings: Settings): Promise<Resolved | Refusal> {
+  if (settings.slug !== undefined) return { slug: settings.slug, derived: false };
+  const { repoPath } = ctx.cfg;
+  const args = ["-C", repoPath, "-c", "core.fsmonitor=false", "remote", "get-url", "origin"];
+  const result = await ctx.run("git", args, { cwd: repoPath, timeoutMs: PROBE_TIMEOUT_MS });
+  if (result.code !== 0) {
+    const output = truncate(result.stderr.trim());
+    return {
+      observed: `git remote get-url origin exited ${result.code}: ${output}`,
+      reason:
+        "no slug is configured and the repo has no readable origin remote; set slug in the " +
+        "app-owned config or add a GitHub origin remote",
+    };
+  }
+  const slug = slugFromRemote(result.stdout);
+  if (slug === undefined) {
+    return {
+      observed:
+        "the origin remote is not git@github.com:<owner>/<repo> or https://github.com/" +
+        "<owner>/<repo> (its value is not recorded: remote URLs can carry credentials)",
+      reason:
+        "no slug is configured and the origin remote is not a GitHub URL in an accepted form; " +
+        "set slug in the app-owned config",
+    };
+  }
+  return { slug, derived: true };
+}
+
+async function curlVersion(ctx: EvalCtx): Promise<{ line: string } | Refusal> {
+  const opts = { cwd: ctx.cfg.repoPath, timeoutMs: PROBE_TIMEOUT_MS };
+  const result = await ctx.run("curl", ["--version"], opts);
+  if (result.code !== 0) {
+    const output = `${result.stderr}${result.stdout}`.trim();
+    return {
+      observed: `curl --version exited ${result.code}: ${truncate(output)}`,
+      reason: "curl is not installed or does not run, so no fact can be fetched; install curl",
+    };
+  }
+  return { line: `curl: ${truncate(result.stdout.split("\n")[0] ?? "")}` };
+}
+
+async function fetchFact(ctx: EvalCtx, slug: string): Promise<Fetch> {
+  const opts = { cwd: ctx.cfg.repoPath, timeoutMs: FETCH_TIMEOUT_MS };
+  const result = await ctx.run("curl", fetchArgs(slug), opts);
+  if (result.code !== 0) {
+    return {
+      kind: "transport",
+      blocker: transportBlocker(result.code, truncate(result.stderr.trim())),
+    };
+  }
+  const { body, status } = splitStatus(result.stdout);
+  if (status === undefined || status < 100) {
+    const output = truncate(`no HTTP status in curl output: ${result.stdout}`);
+    return { kind: "transport", blocker: transportBlocker(0, output) };
+  }
+  return { kind: "response", status, body };
+}
+
+async function readPrevious(ctx: EvalCtx, settings: Settings, now: Date): Promise<string> {
+  try {
+    return previousRecordLine(await ctx.readFile(FACT_JSON), now, settings.staleAfterHours);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `previous record at ${FACT_JSON} could not be read: ${truncate(message)}`;
+  }
+}
+
+async function saveFact(ctx: EvalCtx, input: FactInput, body: string): Promise<string[]> {
+  return [
+    await ctx.writeWorkFile(FACT_FILES.response, body),
+    await ctx.writeWorkFile(FACT_FILES.json, factJson(input)),
+    await ctx.writeWorkFile(FACT_FILES.markdown, factMarkdown(input)),
+  ];
+}
+
+function blockedOutcome(observed: string[], blocker: Blocker, limit: string): Outcome {
+  return {
+    state: "blocked",
+    observed,
+    interpreted: [
+      `${blocker.what}; this is a preserved blocker, not a fact`,
+      `Next permitted action: ${blocker.next}`,
+    ],
+    openQuestions: ["is the blocker transient (network, rate limit) or lasting (slug, access)?"],
+    limit,
+    evidencePaths: [],
+    gap: blocker.what,
+  };
+}
+
+function establishedOutcome(input: FactInput, resolved: Resolved, settings: Settings): Outcome {
+  const until = new Date(Date.parse(input.retrievedAt) + settings.staleAfterHours * MS_PER_HOUR);
+  const fullName = JSON.stringify(
+    input.assessment.fields.find((f) => f.name === "full_name")?.value,
+  );
+  const openQuestions = [
+    "does the local checkout match what GitHub reports (local HEAD and branch against the " +
+      "fetched fields)?",
+  ];
+  if (resolved.derived) {
+    openQuestions.push(
+      "the slug came from the origin remote, which the repo itself controls; is it the repo " +
+        "you mean? set slug in the app-owned config to pin it",
+    );
+  }
+  return {
+    state: "established",
+    observed: [],
+    interpreted: [
+      `GitHub answered HTTP ${input.status} with full_name ${fullName} equal to the slug ` +
+        `${resolved.slug} and every required field, so the record answers the question as ` +
+        `of ${input.retrievedAt}`,
+      `the record is current until ${until.toISOString()}; after that it is stale, not current`,
+    ],
+    openQuestions,
+    limit: limitFor(settings),
+    evidencePaths: [],
+    gap: null,
+  };
+}
+
+function fieldLines(input: FactInput): string[] {
+  return input.fieldNames.map((name) => {
+    const field = input.assessment.fields.find((f) => f.name === name);
+    return `${name}: ${field === undefined ? "(missing)" : truncate(JSON.stringify(field.value))}`;
+  });
+}
+
+async function fetchOutcome(
+  ctx: EvalCtx,
+  settings: Settings,
+  resolved: Resolved,
+  observed: string[],
+): Promise<Outcome> {
+  const url = apiUrl(resolved.slug);
+  const retrievedAt = ctx.now().toISOString();
+  const fetched = await fetchFact(ctx, resolved.slug);
+  if (fetched.kind === "transport") {
+    observed.push(`GET ${url} at ${retrievedAt}: ${fetched.blocker.what}`);
+    return blockedOutcome(observed, fetched.blocker, limitFor(settings));
+  }
+  const assessment = assessResponse(fetched, resolved.slug, settings.requiredFields);
+  const fieldNames = ["full_name", ...settings.requiredFields];
+  const { question } = settings;
+  const input: FactInput = {
+    question,
+    url,
+    status: fetched.status,
+    retrievedAt,
+    fieldNames,
+    assessment,
+  };
+  observed.push(`GET ${url} at ${retrievedAt}: HTTP ${fetched.status}`, ...fieldLines(input));
+  if (assessment.blocker !== undefined) {
+    observed.push(`response body: ${truncate(fetched.body)}`);
+  }
+  const evidencePaths = await saveFact(ctx, input, fetched.body);
+  const outcome =
+    assessment.blocker === undefined
+      ? establishedOutcome(input, resolved, settings)
+      : blockedOutcome(observed, assessment.blocker, limitFor(settings));
+  return { ...outcome, observed, evidencePaths };
+}
+
+async function evaluateConfigured(ctx: EvalCtx, settings: Settings): Promise<Outcome> {
+  const onDisk = await ctx.readFile(SCRIPT_PATH);
+  const expected = ghFactScript(settings);
+  if (onDisk !== expected) return drifted(onDisk, expected);
+  const resolved = await resolveSlug(ctx, settings);
+  if ("reason" in resolved) {
+    return notEstablished([resolved.observed], resolved.reason, NOTHING_FETCHED);
+  }
+  const source = resolved.derived ? "derived from the origin remote" : "set in the config";
+  const slugLine = `slug: ${resolved.slug} (${source})`;
+  const curl = await curlVersion(ctx);
+  if ("reason" in curl) {
+    return notEstablished([slugLine, curl.observed], curl.reason, NOTHING_FETCHED);
+  }
+  const previous = await readPrevious(ctx, settings, ctx.now());
+  return fetchOutcome(ctx, settings, resolved, [slugLine, curl.line, previous]);
+}
+
+/**
+ * Evaluates External Integrations live: one bounded, unauthenticated GitHub fetch.
+ *
+ * The studio runs curl itself with the generated script's fixed flags, never the script, and
+ * only after confirming the script on disk equals what plan generates now.
+ *
+ * Returns:
+ *   `established` on HTTP 2xx with `full_name` equal to the slug and every required field;
+ *   `blocked` on a transport failure, a non-2xx status, a non-JSON body, a wrong identity
+ *   or a missing field; `failed` when the script drifted (it is not run); `not-established`
+ *   when the component is not built or configured, no slug can be found, or curl is missing.
+ */
+export async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
+  const parts = await missingParts(ctx);
+  if (parts.length > 0) {
+    const message = `component not built: ${parts.join(", ")}; run Generate and apply first`;
+    const observed = parts.map((part) => `missing: ${part}`);
+    return finish(ctx, notEstablished(observed, message, NOTHING_FETCHED));
+  }
+  const settings = readSettings(ctx.cfg);
+  if (settings === undefined) {
+    const message = missingConfigMessage(ctx.cfg);
+    return finish(
+      ctx,
+      notEstablished([`no components["${NAME}"] config`], message, NOTHING_FETCHED),
+    );
+  }
+  return finish(ctx, await evaluateConfigured(ctx, settings));
+}
