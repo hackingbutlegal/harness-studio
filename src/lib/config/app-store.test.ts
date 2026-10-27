@@ -7,8 +7,11 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
   appStorePaths,
   readAuthoritativeConfig,
+  readRunRecord,
+  removeRunRecord,
   writeAuthoritativeConfig,
   writeMirror,
+  writeRunRecord,
 } from "@/lib/config/app-store";
 import type { TargetConfig } from "@/lib/config/target-config";
 
@@ -45,6 +48,7 @@ describe("appStorePaths", () => {
     expect(appStorePaths("t", "/home/u")).toEqual({
       configPath: "/home/u/.harness-studio/targets/t.json",
       allowlistPath: "/home/u/.harness-studio/targets/t.allowlist.json",
+      labRunPath: "/home/u/.harness-studio/targets/t.lab-run.json",
     });
   });
 });
@@ -108,5 +112,31 @@ describe("writeMirror", () => {
     await writeMirror(cfgFor(repo));
     const mirror = JSON.parse(await readFile(join(repo, ".work", "harness-studio.json"), "utf8"));
     expect(mirror).toEqual(cfgFor(repo));
+  });
+});
+
+describe("lab run record", () => {
+  const record = { runId: "r1", startedAt: "2026-10-27T12:00:00.000Z", jobId: "j1" };
+
+  test("is absent until written, round-trips, and is removed", async () => {
+    expect(await readRunRecord("t", root)).toBeUndefined();
+    await writeRunRecord("t", record, root);
+    expect(await readRunRecord("t", root)).toEqual(record);
+    await removeRunRecord("t", root);
+    expect(await readRunRecord("t", root)).toBeUndefined();
+    await removeRunRecord("t", root);
+  });
+
+  test("a malformed record throws naming its path", async () => {
+    await writeRunRecord("t", record, root);
+    const { labRunPath } = appStorePaths("t", root);
+    await writeFile(labRunPath, '{"runId":"../x"}', "utf8");
+    await expect(readRunRecord("t", root)).rejects.toThrow(labRunPath);
+    await writeFile(labRunPath, "not json", "utf8");
+    await expect(readRunRecord("t", root)).rejects.toThrow("Invalid JSON");
+  });
+
+  test("rejects a non-slug target id", async () => {
+    await expect(readRunRecord("../x", root)).rejects.toThrow(/Invalid target id/);
   });
 });

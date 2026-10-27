@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { jobEventStream } from "@/lib/api/job-stream";
 import { startJob, waitForJob, type JobFn } from "@/lib/jobs/job-runner";
@@ -71,4 +71,23 @@ test("closes right after the snapshot for a settled job", async () => {
   expect(received).toHaveLength(2);
   expect(received[0]).toMatchObject({ id: job.id, state: "done" });
   expect(received[1]).toMatchObject({ message: "job done" });
+});
+
+test("a client cancel mid-job stops delivery without errors", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { fn, release } = gatedJob();
+    const job = startJob(workDir, "test-stream", fn);
+    const stream = jobEventStream(job.id);
+    if (stream === undefined) throw new Error("expected a stream");
+    const reader = stream.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain(`"id":"${job.id}"`);
+    await reader.cancel();
+    release();
+    expect((await waitForJob(job.id)).state).toBe("done");
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
 });

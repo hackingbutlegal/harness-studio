@@ -25,6 +25,27 @@ describe("read tier", () => {
   test("needs no token", () => {
     expect(authorizeRequest(reqWith({}), "read").ok).toBe(true);
   });
+
+  test("accepts a loopback Host and Origin without a token", () => {
+    const r = authorizeRequest(
+      reqWith({ host: "localhost:3000", origin: "http://localhost:3000" }),
+      "read",
+    );
+    expect(r).toEqual({ ok: true });
+  });
+
+  test("rejects a foreign Origin", () => {
+    const r = authorizeRequest(
+      reqWith({ host: "127.0.0.1:3000", origin: "https://evil.example" }),
+      "read",
+    );
+    expect(r).toEqual({ ok: false, reason: "origin not loopback: evil.example" });
+  });
+
+  test("rejects a foreign Host", () => {
+    const r = authorizeRequest(reqWith({ host: "rebound.example:3000" }), "read");
+    expect(r).toEqual({ ok: false, reason: "host not loopback: rebound.example" });
+  });
 });
 
 describe("write tier", () => {

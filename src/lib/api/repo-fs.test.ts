@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { readRepoFile, removeRepoFile, writeRepoFile } from "@/lib/api/repo-fs";
+import { ensureRepoDir, readRepoFile, writeRepoFile } from "@/lib/api/repo-fs";
 
 let root: string;
 let repo: string;
@@ -83,16 +83,42 @@ describe("writeRepoFile", () => {
   });
 });
 
-describe("removeRepoFile", () => {
-  test("removes a file and is a no-op when it is absent", async () => {
-    await writeFile(join(repo, "gone.txt"), "x", "utf8");
-    await removeRepoFile(repo, "gone.txt");
-    expect(await readRepoFile(repo, "gone.txt")).toBeNull();
-    await removeRepoFile(repo, "gone.txt");
+describe("writeRepoFile modes", () => {
+  test("keeps an existing file's mode", async () => {
+    const path = join(repo, "run.sh");
+    await writeFile(path, "old", "utf8");
+    await chmod(path, 0o755);
+    await writeRepoFile(repo, "run.sh", "new");
+    expect((await stat(path)).mode & 0o777).toBe(0o755);
+    expect(await readFile(path, "utf8")).toBe("new");
+  });
+});
+
+describe("ensureRepoDir", () => {
+  test("creates nested directories and returns the absolute path", async () => {
+    const dir = await ensureRepoDir(repo, ".work/results");
+    expect(dir.endsWith(join(".work", "results"))).toBe(true);
+    expect((await stat(dir)).isDirectory()).toBe(true);
+  });
+
+  test("refuses a symlinked leaf and creates nothing outside", async () => {
+    await mkdir(join(repo, ".work"));
+    await symlink(outside, join(repo, ".work", "results"));
+    await expect(ensureRepoDir(repo, ".work/results")).rejects.toThrow(".work/results");
+  });
+
+  test("refuses a symlinked parent before creating anything under it", async () => {
+    await symlink(outside, join(repo, ".work"));
+    await expect(ensureRepoDir(repo, ".work/jobs")).rejects.toThrow(".work is a symlink");
+    await expect(stat(join(outside, "jobs"))).rejects.toThrow();
+  });
+
+  test("refuses a file in the way", async () => {
+    await writeFile(join(repo, ".work"), "x", "utf8");
+    await expect(ensureRepoDir(repo, ".work/jobs")).rejects.toThrow("not a directory");
   });
 
   test("refuses a .. escape", async () => {
-    await expect(removeRepoFile(repo, "../outside/secret.txt")).rejects.toThrow("../outside");
-    expect(await readFile(join(outside, "secret.txt"), "utf8")).toBe("secret");
+    await expect(ensureRepoDir(repo, "../outside/x")).rejects.toThrow("../outside/x");
   });
 });

@@ -11,7 +11,7 @@ function sseData(value: unknown): Uint8Array {
  *
  * The first event is the job snapshot (a `Job`); each later event is a `JobEvent`. The
  * stream closes after the final `job <state>` event, immediately when the job has already
- * settled. A client disconnect unsubscribes.
+ * settled. Closing, whether by the stream itself or by a client disconnect, unsubscribes.
  *
  * Args:
  *   id: The job id.
@@ -32,6 +32,7 @@ export function jobEventStream(id: string): ReadableStream<Uint8Array> | undefin
         controller.enqueue(sseData(event));
         if (getJob(id)?.state !== "running") {
           closed = true;
+          unsubscribe();
           controller.close();
         }
       });

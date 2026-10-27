@@ -1,6 +1,8 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+
+import { z } from "zod";
 
 import {
   parseTargetConfig,
@@ -11,6 +13,8 @@ import {
 export interface AppStorePaths {
   configPath: string;
   allowlistPath: string;
+  /** Record of the lab run this app started for the target. */
+  labRunPath: string;
 }
 
 /**
@@ -33,6 +37,7 @@ export function appStorePaths(targetId: string, root: string = homedir()): AppSt
   return {
     configPath: join(dir, `${targetId}.json`),
     allowlistPath: join(dir, `${targetId}.allowlist.json`),
+    labRunPath: join(dir, `${targetId}.lab-run.json`),
   };
 }
 
@@ -87,4 +92,74 @@ export async function readAuthoritativeConfig(
     throw new Error(`Target config at ${configPath} has id ${cfg.id}, expected ${targetId}`);
   }
   return cfg;
+}
+
+export const runRecordSchema = z.object({
+  runId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, "runId must be a slug"),
+  startedAt: z.string().min(1),
+  /** The job currently or last acting on the run (its start or its stop). */
+  jobId: z.string().min(1),
+});
+
+/** The lab run this app started; only a recorded run is ever stopped. */
+export type RunRecord = z.infer<typeof runRecordSchema>;
+
+function isMissing(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+/**
+ * Reads the target's lab run record from the app store.
+ *
+ * Returns:
+ *   The record, or `undefined` when none is stored.
+ *
+ * Throws:
+ *   Error naming the record path if it is unreadable, not JSON, or malformed.
+ */
+export async function readRunRecord(
+  targetId: string,
+  root: string = homedir(),
+): Promise<RunRecord | undefined> {
+  const { labRunPath } = appStorePaths(targetId, root);
+  let text: string;
+  try {
+    // The path is a per-user store chosen at runtime, not a project file to trace.
+    text = await readFile(/*turbopackIgnore: true*/ labRunPath, "utf8");
+  } catch (error) {
+    if (isMissing(error)) return undefined;
+    throw new Error(`Cannot read lab run record at ${labRunPath}`, { cause: error });
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Invalid JSON in lab run record at ${labRunPath}; delete it to reset`, {
+      cause: error,
+    });
+  }
+  const parsed = runRecordSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid lab run record at ${labRunPath}: ${z.prettifyError(parsed.error)}; ` +
+        "delete it to reset",
+    );
+  }
+  return parsed.data;
+}
+
+/** Writes the target's lab run record to the app store atomically. */
+export async function writeRunRecord(
+  targetId: string,
+  record: RunRecord,
+  root: string = homedir(),
+): Promise<void> {
+  const { labRunPath } = appStorePaths(targetId, root);
+  await writeJson(labRunPath, runRecordSchema.parse(record));
+}
+
+/** Removes the target's lab run record; a missing record is not an error. */
+export async function removeRunRecord(targetId: string, root: string = homedir()): Promise<void> {
+  const { labRunPath } = appStorePaths(targetId, root);
+  await rm(labRunPath, { force: true });
 }

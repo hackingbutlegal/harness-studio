@@ -78,11 +78,18 @@ function checkOrigin(headers: Headers): string | undefined {
     : rejection("origin", origin);
 }
 
+function checkReadHeaders(headers: Headers): string | undefined {
+  const hostReason = headers.get("host") === null ? undefined : checkHost(headers);
+  return hostReason ?? checkOrigin(headers);
+}
+
 /**
  * Decides whether a request may use an API route of the given tier.
  *
- * `read` is always allowed. `write` and `run` require the session token in the
- * `x-harness-token` header, a loopback `Host`, and, when present, a loopback `Origin`.
+ * `read` needs no token but rejects a non-loopback `Host` or `Origin` when either is
+ * present, which stops cross-site pages and DNS rebinding while plain `curl` still works.
+ * `write` and `run` require the session token in the `x-harness-token` header, a loopback
+ * `Host`, and, when present, a loopback `Origin`.
  *
  * Args:
  *   req: Anything carrying the request headers.
@@ -94,7 +101,8 @@ function checkOrigin(headers: Headers): string | undefined {
  */
 export function authorizeRequest(req: { headers: Headers }, tier: AuthTier): AuthResult {
   if (tier === "read") {
-    return { ok: true };
+    const readReason = checkReadHeaders(req.headers);
+    return readReason === undefined ? { ok: true } : { ok: false, reason: readReason };
   }
   const reason = checkToken(req.headers) ?? checkHost(req.headers) ?? checkOrigin(req.headers);
   return reason === undefined ? { ok: true } : { ok: false, reason };

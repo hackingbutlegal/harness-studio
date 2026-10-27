@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { parseBody } from "@/lib/api/errors";
 import { handleJson } from "@/lib/api/http";
 import { jobEventStream } from "@/lib/api/job-stream";
 import { cancelJob, getJob } from "@/lib/jobs/job-runner";
@@ -37,10 +38,7 @@ export async function GET(req: Request, ctx: Ctx): Promise<Response> {
 export async function POST(req: Request, ctx: Ctx): Promise<Response> {
   const { id } = await ctx.params;
   return handleJson(req, "run", async (body) => {
-    const parsed = cancelBody.safeParse(body);
-    if (!parsed.success) {
-      throw new Error(`Invalid jobs request body: ${z.prettifyError(parsed.error)}`);
-    }
+    parseBody(cancelBody, body, "jobs");
     if (getJob(id) === undefined) return unknownJob(id);
     cancelJob(id);
     return { ok: true };

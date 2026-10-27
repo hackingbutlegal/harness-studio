@@ -1,14 +1,25 @@
+import { BadRequestError } from "@/lib/api/errors";
 import { authorizeRequest, type AuthResult, type AuthTier } from "@/lib/safety/auth";
 
 type TierFor = AuthTier | ((body: unknown) => AuthTier);
 type Handle = (body: unknown, auth: AuthResult) => Promise<unknown>;
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+const JSON_CONTENT_TYPE = /^application\/json\s*(;|$)/i;
+
+function errorResponse(error: unknown): Response {
+  if (error instanceof BadRequestError) {
+    return Response.json({ error: error.message }, { status: 400 });
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return Response.json({ error: message }, { status: 500 });
 }
 
 /**
- * Runs one JSON API call: parse the body, authorize, delegate, serialize.
+ * Runs one JSON API call: check the content type, parse the body, authorize, delegate,
+ * serialize.
+ *
+ * Requiring `application/json` means a cross-site page cannot send the body as a simple
+ * request; the browser has to preflight it, and the preflight is never answered.
  *
  * Args:
  *   req: The incoming request.
@@ -17,11 +28,14 @@ function errorMessage(error: unknown): string {
  *     as JSON with status 200.
  *
  * Returns:
- *   400 `{ error }` for a non-JSON body or a thrown error, 401
- *   `{ refused: "unauthorized", reason }` when a write or run call is not authorized,
- *   otherwise the handler's result.
+ *   415 when the content type is not JSON; 400 `{ error }` for a non-JSON body or a
+ *   `BadRequestError`; 401 `{ refused: "unauthorized", reason }` when the call is not
+ *   authorized; 500 `{ error }` for any other thrown error; otherwise the handler's result.
  */
 export async function handleJson(req: Request, tierFor: TierFor, handle: Handle) {
+  if (!JSON_CONTENT_TYPE.test(req.headers.get("content-type") ?? "")) {
+    return Response.json({ error: "content-type must be application/json" }, { status: 415 });
+  }
   let body: unknown;
   try {
     body = await req.json();
@@ -37,6 +51,6 @@ export async function handleJson(req: Request, tierFor: TierFor, handle: Handle)
     const result = await handle(body, auth);
     return result instanceof Response ? result : Response.json(result);
   } catch (error) {
-    return Response.json({ error: errorMessage(error) }, { status: 400 });
+    return errorResponse(error);
   }
 }

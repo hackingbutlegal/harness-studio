@@ -1,15 +1,18 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { BadRequestError } from "@/lib/api/errors";
 import { createHandlers, type HandlerDeps } from "@/lib/api/handlers";
+import { ensureRepoDir } from "@/lib/api/repo-fs";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
+import type { RunRecord } from "@/lib/config/app-store";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
 import type { ResultRecord } from "@/lib/evidence/record";
-import { startJob, waitForJob } from "@/lib/jobs/job-runner";
+import { getJob, startJob, waitForJob } from "@/lib/jobs/job-runner";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 
 const OK = { ok: true } as const;
@@ -21,6 +24,9 @@ let workRoot: string;
 let calls: Call[];
 let files: Map<string, string>;
 let configs: Map<string, TargetConfig>;
+let runRecords: Map<string, RunRecord>;
+let startGate: Promise<void>;
+let releaseStart: () => void;
 
 function cfgFor(id: string): TargetConfig {
   return {
@@ -47,6 +53,7 @@ function fakeAdapter(): Adapter {
   return {
     start: async (cfg, runId) => {
       calls.push({ method: "adapter.start", args: [cfg.id, runId] });
+      await startGate;
       return { runId, label: `io.harness-studio.run=${runId}` };
     },
     stop: async (cfg, runId) => {
@@ -64,9 +71,36 @@ const fakeRunner: Runner = async (cmd) => ({ code: 1, stdout: "", stderr: `no ${
 
 const DRAFT: DraftConfig = { repoPath: "/somewhere", candidates: [] } as unknown as DraftConfig;
 
+function fakeRepoFs(): Pick<HandlerDeps, "readRepoFile" | "writeRepoFile" | "ensureRepoDir"> {
+  const key = (repoPath: string, rel: string): string => `${repoPath}::${rel}`;
+  return {
+    readRepoFile: async (repoPath, rel) => files.get(key(repoPath, rel)) ?? null,
+    writeRepoFile: async (repoPath, rel, content) => {
+      calls.push({ method: "writeRepoFile", args: [rel] });
+      files.set(key(repoPath, rel), content);
+    },
+    ensureRepoDir,
+  };
+}
+
+function fakeRunRecords(): Pick<
+  HandlerDeps,
+  "readRunRecord" | "writeRunRecord" | "removeRunRecord"
+> {
+  return {
+    readRunRecord: async (targetId) => runRecords.get(targetId),
+    writeRunRecord: async (targetId, record) => {
+      runRecords.set(targetId, record);
+    },
+    removeRunRecord: async (targetId) => {
+      calls.push({ method: "removeRunRecord", args: [targetId] });
+      runRecords.delete(targetId);
+    },
+  };
+}
+
 function fakeDeps(): HandlerDeps {
   const adapter = fakeAdapter();
-  const key = (repoPath: string, rel: string): string => `${repoPath}::${rel}`;
   return {
     run: fakeRunner,
     getAdapter: (name) => {
@@ -86,20 +120,13 @@ function fakeDeps(): HandlerDeps {
       calls.push({ method: "detect", args: [repoPath] });
       return DRAFT;
     },
-    readRepoFile: async (repoPath, rel) => files.get(key(repoPath, rel)) ?? null,
-    writeRepoFile: async (repoPath, rel, content) => {
-      calls.push({ method: "writeRepoFile", args: [rel] });
-      files.set(key(repoPath, rel), content);
-    },
-    removeRepoFile: async (repoPath, rel) => {
-      calls.push({ method: "removeRepoFile", args: [rel] });
-      files.delete(key(repoPath, rel));
-    },
+    ...fakeRepoFs(),
+    ...fakeRunRecords(),
     writeResult: async (workDir, record) => {
       calls.push({ method: "writeResult", args: [workDir, record] });
       return join(workDir, "results", `${record.component}.json`);
     },
-    jobs: { startJob },
+    jobs: { startJob, getJob },
     now: () => new Date("2026-10-27T12:00:00.000Z"),
   };
 }
@@ -116,17 +143,30 @@ function validApplyBody(): { targetId: string; planId: string } {
   return { targetId: "t", planId: "0".repeat(64) };
 }
 
+function jobIdOf(res: Awaited<ReturnType<ReturnType<typeof createHandlers>["handleLab"]>>) {
+  if (!("jobId" in res) || res.jobId === undefined) {
+    throw new Error(`expected a jobId, got ${JSON.stringify(res)}`);
+  }
+  return res.jobId;
+}
+
 beforeEach(async () => {
   workRoot = await mkdtemp(join(tmpdir(), "handlers-"));
+  await mkdir(join(workRoot, "t"));
+  await mkdir(join(workRoot, "other"));
   calls = [];
   files = new Map();
   configs = new Map([
     ["t", cfgFor("t")],
     ["other", cfgFor("other")],
   ]);
+  runRecords = new Map();
+  startGate = Promise.resolve();
+  releaseStart = () => {};
 });
 
 afterEach(async () => {
+  releaseStart();
   await rm(workRoot, { recursive: true, force: true });
 });
 
@@ -140,7 +180,7 @@ describe("handleOnboard", () => {
 
   test("throws on an invalid body", async () => {
     await expect(h().handleOnboard({ repoPath: 7 })).rejects.toThrow("repoPath");
-    await expect(h().handleOnboard(null)).rejects.toThrow();
+    await expect(h().handleOnboard(null)).rejects.toThrow(BadRequestError);
   });
 });
 
@@ -158,10 +198,12 @@ describe("handleConfirm", () => {
   });
 
   test("throws on an invalid config", async () => {
-    await expect(h().handleConfirm({ confirm: { id: "x" } }, OK)).rejects.toThrow();
+    await expect(h().handleConfirm({ confirm: { id: "x" } }, OK)).rejects.toThrow(BadRequestError);
     expect(calls).toEqual([]);
   });
 });
+
+const planBody = { targetId: "t", component: "local-validation" };
 
 describe("handlePlan and handleApply", () => {
   test("handleApply is rejected without a token", async () => {
@@ -171,7 +213,7 @@ describe("handlePlan and handleApply", () => {
 
   test("an unauthorized apply of a real plan writes nothing and keeps the plan", async () => {
     const handlers = h();
-    const plan = await handlers.handlePlan({ targetId: "t", component: "local-validation" });
+    const plan = await handlers.handlePlan(planBody);
     const body = { targetId: "t", planId: plan.id };
     expect(await handlers.handleApply(body, DENIED)).toEqual({
       refused: "unauthorized",
@@ -184,7 +226,7 @@ describe("handlePlan and handleApply", () => {
   test("plans with diffs, applies once, then the plan id is gone", async () => {
     setRepoFile("t", "CLAUDE.md", "# Existing\n");
     const handlers = h();
-    const plan = await handlers.handlePlan({ targetId: "t", component: "local-validation" });
+    const plan = await handlers.handlePlan(planBody);
     const paths = plan.changes.map((c) => c.path);
     expect(paths).toContain("CLAUDE.md");
     expect(Object.keys(plan.diffs).toSorted()).toEqual(paths.toSorted());
@@ -196,25 +238,64 @@ describe("handlePlan and handleApply", () => {
     expect(repoFile("t", "CLAUDE.md")).toContain("# Existing");
 
     const again = await handlers.handleApply({ targetId: "t", planId: plan.id }, OK);
-    expect(again).toEqual({ refused: plan.id, reason: "unknown or expired plan id" });
+    expect(again).toEqual({ refused: plan.id, reason: "unknown plan id" });
+  });
+
+  test("a base-change refusal keeps the plan, so it applies once the base is restored", async () => {
+    setRepoFile("t", "CLAUDE.md", "# Base\n");
+    const handlers = h();
+    const plan = await handlers.handlePlan(planBody);
+    const body = { targetId: "t", planId: plan.id };
+    setRepoFile("t", "CLAUDE.md", "# Edited meanwhile\n");
+    expect(await handlers.handleApply(body, OK)).toEqual({
+      refused: "CLAUDE.md",
+      reason: expect.stringContaining("changed since plan"),
+    });
+    setRepoFile("t", "CLAUDE.md", "# Base\n");
+    expect(await handlers.handleApply(body, OK)).toMatchObject({ applied: expect.any(Array) });
   });
 
   test("an unknown plan id is refused", async () => {
     const res = await h().handleApply(validApplyBody(), OK);
-    expect(res).toEqual({ refused: "0".repeat(64), reason: "unknown or expired plan id" });
+    expect(res).toEqual({ refused: "0".repeat(64), reason: "unknown plan id" });
   });
 
-  test("a plan made for another target is refused and writes nothing", async () => {
+  test("a plan made for another target is unknown to it and writes nothing", async () => {
     const handlers = h();
-    const plan = await handlers.handlePlan({ targetId: "t", component: "local-validation" });
+    const plan = await handlers.handlePlan(planBody);
     const res = await handlers.handleApply({ targetId: "other", planId: plan.id }, OK);
-    expect(res).toEqual({ refused: plan.id, reason: expect.stringContaining("target t") });
+    expect(res).toEqual({ refused: plan.id, reason: "unknown plan id" });
+    expect(calls.filter((c) => c.method === "writeRepoFile")).toEqual([]);
+  });
+
+  test("identical plans for two targets on one repo stay independent", async () => {
+    configs.set("twin", { ...cfgFor("t"), id: "twin" });
+    const handlers = h();
+    const forT = await handlers.handlePlan(planBody);
+    const forTwin = await handlers.handlePlan({ ...planBody, targetId: "twin" });
+    expect(forTwin.id).toBe(forT.id);
+    const applyT = await handlers.handleApply({ targetId: "t", planId: forT.id }, OK);
+    expect(applyT).toMatchObject({ applied: expect.any(Array) });
+    const applyTwin = await handlers.handleApply({ targetId: "twin", planId: forT.id }, OK);
+    expect(applyTwin).toEqual({
+      refused: expect.any(String),
+      reason: expect.stringContaining("changed since plan"),
+    });
+  });
+
+  test("a plan is refused when the target's repo path changed since planning", async () => {
+    const handlers = h();
+    const plan = await handlers.handlePlan(planBody);
+    configs.set("t", { ...cfgFor("t"), repoPath: join(workRoot, "other") });
+    const res = await handlers.handleApply({ targetId: "t", planId: plan.id }, OK);
+    expect(res).toEqual({ refused: plan.id, reason: expect.stringContaining("plan again") });
     expect(calls.filter((c) => c.method === "writeRepoFile")).toEqual([]);
   });
 
   test("throws on invalid bodies", async () => {
     await expect(h().handlePlan({ targetId: "t" })).rejects.toThrow("component");
-    await expect(h().handleApply({ planId: 3 }, OK)).rejects.toThrow();
+    await expect(h().handlePlan({ ...planBody, targetId: "../x" })).rejects.toThrow("slug");
+    await expect(h().handleApply({ planId: 3 }, OK)).rejects.toThrow(BadRequestError);
   });
 });
 
@@ -231,25 +312,59 @@ describe("handleLab", () => {
     expect(calls).toEqual([{ method: "adapter.status", args: ["t"] }]);
   });
 
-  test("start records the run and starts it in a job", async () => {
+  test("start records the run in the app store and starts it in a job", async () => {
     const res = await h().handleLab({ targetId: "t", action: "start" }, OK);
-    if (!("jobId" in res) || res.jobId === undefined) throw new Error("expected a jobId");
-    const recorded = JSON.parse(repoFile("t", ".work/lab-run.json") ?? "null");
-    expect(recorded).toEqual({ runId: expect.any(String), startedAt: "2026-10-27T12:00:00.000Z" });
-    expect(recorded.runId).toMatch(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
-    expect(res.detail).toBe(`start job ${res.jobId} running`);
+    const jobId = jobIdOf(res);
+    const recorded = runRecords.get("t");
+    expect(recorded).toEqual({
+      runId: expect.stringMatching(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/),
+      startedAt: "2026-10-27T12:00:00.000Z",
+      jobId,
+    });
+    expect(res).toMatchObject({ detail: `start job ${jobId} running` });
 
-    const job = await waitForJob(res.jobId);
+    const job = await waitForJob(jobId);
     expect(job.state).toBe("done");
     expect(job.kind).toBe("lab-start");
-    expect(calls).toContainEqual({ method: "adapter.start", args: ["t", recorded.runId] });
+    expect(calls).toContainEqual({ method: "adapter.start", args: ["t", recorded?.runId] });
+    expect(repoFile("t", ".work/lab-run.json")).toBeUndefined();
   });
 
   test("start is refused while a run is already recorded", async () => {
-    setRepoFile("t", ".work/lab-run.json", JSON.stringify({ runId: "r1", startedAt: "x" }));
+    runRecords.set("t", { runId: "r1", startedAt: "x", jobId: "gone" });
     const res = await h().handleLab({ targetId: "t", action: "start" }, OK);
     expect(res).toEqual({ refused: "t", reason: expect.stringContaining("r1") });
     expect(calls.filter((c) => c.method === "adapter.start")).toEqual([]);
+  });
+});
+
+describe("handleLab start and stop serialization", () => {
+  test("two concurrent starts: one is accepted, the other refused", async () => {
+    const handlers = h();
+    const results = await Promise.all([
+      handlers.handleLab({ targetId: "t", action: "start" }, OK),
+      handlers.handleLab({ targetId: "t", action: "start" }, OK),
+    ]);
+    const accepted = results.filter((r) => "jobId" in r);
+    const refused = results.filter((r) => "refused" in r);
+    expect(accepted).toHaveLength(1);
+    expect(refused).toHaveLength(1);
+    await waitForJob(jobIdOf(results.find((r) => "jobId" in r) ?? results[0]!));
+    expect(calls.filter((c) => c.method === "adapter.start")).toHaveLength(1);
+  });
+
+  test("stop during an in-flight start is refused naming the job; the record survives", async () => {
+    startGate = new Promise((resolve) => {
+      releaseStart = resolve;
+    });
+    const handlers = h();
+    const startJobId = jobIdOf(await handlers.handleLab({ targetId: "t", action: "start" }, OK));
+    const res = await handlers.handleLab({ targetId: "t", action: "stop" }, OK);
+    expect(res).toEqual({ refused: "t", reason: expect.stringContaining(`job ${startJobId}`) });
+    expect(calls.filter((c) => c.method === "adapter.stop")).toEqual([]);
+    expect(runRecords.get("t")?.jobId).toBe(startJobId);
+    releaseStart();
+    expect((await waitForJob(startJobId)).state).toBe("done");
   });
 
   test("stop without a recorded run is refused", async () => {
@@ -261,20 +376,36 @@ describe("handleLab", () => {
     expect(calls).toEqual([]);
   });
 
+  test("a lab-run.json committed to the repo is ignored", async () => {
+    setRepoFile("t", ".work/lab-run.json", JSON.stringify({ runId: "planted", startedAt: "x" }));
+    const res = await h().handleLab({ targetId: "t", action: "stop" }, OK);
+    expect(res).toEqual({ refused: "t", reason: expect.stringContaining("no app-started run") });
+    expect(calls.filter((c) => c.method === "adapter.stop")).toEqual([]);
+  });
+
   test("stop stops the recorded run and removes the record", async () => {
     const handlers = h();
-    const started = await handlers.handleLab({ targetId: "t", action: "start" }, OK);
-    if (!("jobId" in started) || started.jobId === undefined) throw new Error("no start job");
-    await waitForJob(started.jobId);
-    const { runId } = JSON.parse(repoFile("t", ".work/lab-run.json") ?? "null");
+    await waitForJob(jobIdOf(await handlers.handleLab({ targetId: "t", action: "start" }, OK)));
+    const runId = runRecords.get("t")?.runId;
 
     const res = await handlers.handleLab({ targetId: "t", action: "stop" }, OK);
-    if (!("jobId" in res) || res.jobId === undefined) throw new Error("expected a jobId");
-    expect(res.detail).toBe(`stop job ${res.jobId} running`);
-    const job = await waitForJob(res.jobId);
-    expect(job.state).toBe("done");
+    const jobId = jobIdOf(res);
+    expect(res).toMatchObject({ detail: `stop job ${jobId} running` });
+    expect((await waitForJob(jobId)).state).toBe("done");
     expect(calls).toContainEqual({ method: "adapter.stop", args: ["t", runId] });
-    expect(repoFile("t", ".work/lab-run.json")).toBeUndefined();
+    expect(runRecords.has("t")).toBe(false);
+  });
+
+  test("start refuses a symlinked .work/jobs and starts nothing", async () => {
+    const outside = join(workRoot, "outside");
+    await mkdir(outside);
+    await mkdir(join(workRoot, "t", ".work"));
+    await symlink(outside, join(workRoot, "t", ".work", "jobs"));
+    await expect(h().handleLab({ targetId: "t", action: "start" }, OK)).rejects.toThrow(
+      ".work/jobs",
+    );
+    expect(runRecords.has("t")).toBe(false);
+    expect(calls.filter((c) => c.method === "adapter.start")).toEqual([]);
   });
 
   test("throws on an invalid action", async () => {
@@ -283,8 +414,10 @@ describe("handleLab", () => {
 });
 
 describe("handleEvaluate", () => {
+  const body = { targetId: "t", component: "local-validation" };
+
   test("handleEvaluate for local-validation returns a ResultRecord with a state in the tuple", async () => {
-    const r = await h().handleEvaluate({ targetId: "t", component: "local-validation" }, OK);
+    const r = await h().handleEvaluate(body, OK);
     if ("refused" in r) throw new Error(`refused: ${r.reason}`);
     expect(["established", "blocked", "failed", "not-established", "not-needed"]).toContain(
       r.state,
@@ -292,7 +425,7 @@ describe("handleEvaluate", () => {
   });
 
   test("writes the result and the setup record and returns both evidence paths", async () => {
-    const r = await h().handleEvaluate({ targetId: "t", component: "local-validation" }, OK);
+    const r = await h().handleEvaluate(body, OK);
     if ("refused" in r) throw new Error(`refused: ${r.reason}`);
     const workDir = join(workRoot, "t", ".work");
     expect(r.state).toBe("established");
@@ -307,18 +440,30 @@ describe("handleEvaluate", () => {
     expect(stored.state).toBe("established");
     expect(stored.evidencePaths).toEqual([join(workDir, "setup-record.md")]);
     expect(repoFile("t", ".work/setup-record.md")).toContain("# local-validation");
+    expect((await stat(join(workDir, "results"))).isDirectory()).toBe(true);
+  });
+
+  test("refuses a symlinked .work/results before writing anything", async () => {
+    const outside = join(workRoot, "outside");
+    await mkdir(outside);
+    await mkdir(join(workRoot, "t", ".work"));
+    await symlink(outside, join(workRoot, "t", ".work", "results"));
+    await expect(h().handleEvaluate(body, OK)).rejects.toThrow(".work/results");
+    expect(calls.filter((c) => c.method === "writeResult" || c.method === "writeRepoFile")).toEqual(
+      [],
+    );
   });
 
   test("is refused when unauthorized and runs nothing", async () => {
-    const r = await h().handleEvaluate({ targetId: "t", component: "local-validation" }, DENIED);
+    const r = await h().handleEvaluate(body, DENIED);
     expect(r).toEqual({ refused: "unauthorized", reason: "no token" });
     expect(calls).toEqual([]);
   });
 
-  test("throws on an invalid body or unknown component", async () => {
+  test("throws a bad request on an invalid body or unknown component", async () => {
     await expect(h().handleEvaluate({ targetId: "t" }, OK)).rejects.toThrow("component");
     await expect(h().handleEvaluate({ targetId: "t", component: "nope" }, OK)).rejects.toThrow(
-      "unknown component",
+      BadRequestError,
     );
   });
 });

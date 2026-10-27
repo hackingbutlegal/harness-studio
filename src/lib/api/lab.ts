@@ -1,44 +1,75 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { z } from "zod";
-
 import type { HandlerDeps, LabResult } from "@/lib/api/handlers";
 import type { Adapter } from "@/lib/adapters/types";
+import type { RunRecord } from "@/lib/config/app-store";
 import type { TargetConfig } from "@/lib/config/target-config";
+import type { JobFn } from "@/lib/jobs/job-runner";
 
 export const LAB_ACTIONS = ["start", "stop", "status"] as const;
 export type LabAction = (typeof LAB_ACTIONS)[number];
 
-/** Repo-relative record of the run this app started; only that run is ever stopped. */
-export const LAB_RUN_FILE = ".work/lab-run.json";
+const LOCKS_KEY = Symbol.for("harness-studio.lab-locks");
 
-const labRunSchema = z.object({
-  runId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/),
-  startedAt: z.string(),
-});
+type GlobalWithLocks = typeof globalThis & { [LOCKS_KEY]?: Map<string, Promise<void>> };
 
-type LabRun = z.infer<typeof labRunSchema>;
+function locks(): Map<string, Promise<void>> {
+  const holder = globalThis as GlobalWithLocks;
+  holder[LOCKS_KEY] ??= new Map();
+  return holder[LOCKS_KEY];
+}
 
-async function readLabRun(deps: HandlerDeps, cfg: TargetConfig): Promise<LabRun | undefined> {
-  const text = await deps.readRepoFile(cfg.repoPath, LAB_RUN_FILE);
-  if (text === null) return undefined;
-  let raw: unknown;
+/** Runs `fn` after every earlier call for the same key has settled. */
+async function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const held = locks();
+  const result = (held.get(key) ?? Promise.resolve()).then(fn);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  held.set(key, tail);
+  await tail;
+  if (held.get(key) === tail) held.delete(key);
+  return result;
+}
+
+function busyReason(deps: HandlerDeps, record: RunRecord): string | undefined {
+  if (deps.jobs.getJob(record.jobId)?.state !== "running") return undefined;
+  return `job ${record.jobId} is still running for run ${record.runId}; wait for it or cancel it`;
+}
+
+/**
+ * Starts a lab job and records it as the run's current job before any work happens.
+ *
+ * The job waits for the record write; if that write fails the job errors without doing
+ * anything, so no resources are ever started or stopped without a record.
+ */
+async function startRecordedJob(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  base: Omit<RunRecord, "jobId">,
+  work: { kind: "lab-start" | "lab-stop"; fn: JobFn },
+): Promise<string> {
+  await deps.ensureRepoDir(cfg.repoPath, ".work/jobs");
+  let markRecorded: (ok: boolean) => void = () => {};
+  const recorded = new Promise<boolean>((resolve) => {
+    markRecorded = resolve;
+  });
+  const job = deps.jobs.startJob(join(cfg.repoPath, ".work"), work.kind, async (emit, signal) => {
+    if (!(await recorded)) {
+      throw new Error(`the lab run record for ${cfg.id} could not be written; nothing was done`);
+    }
+    await work.fn(emit, signal);
+  });
   try {
-    raw = JSON.parse(text);
+    await deps.writeRunRecord(cfg.id, { ...base, jobId: job.id });
+    markRecorded(true);
   } catch (error) {
-    throw new Error(`Invalid JSON in ${LAB_RUN_FILE} of ${cfg.repoPath}; delete it to reset`, {
-      cause: error,
-    });
+    markRecorded(false);
+    throw error;
   }
-  const parsed = labRunSchema.safeParse(raw);
-  if (!parsed.success) {
-    throw new Error(
-      `Invalid ${LAB_RUN_FILE} in ${cfg.repoPath}: ${z.prettifyError(parsed.error)}; ` +
-        "delete it to reset",
-    );
-  }
-  return parsed.data;
+  return job.id;
 }
 
 async function startLab(
@@ -46,51 +77,68 @@ async function startLab(
   cfg: TargetConfig,
   adapter: Adapter,
 ): Promise<LabResult> {
-  const existing = await readLabRun(deps, cfg);
+  const existing = await deps.readRunRecord(cfg.id);
   if (existing !== undefined) {
-    const reason = `run ${existing.runId} is already recorded in ${LAB_RUN_FILE}; stop it first`;
+    const reason =
+      busyReason(deps, existing) ?? `run ${existing.runId} is already recorded; stop it first`;
     return { refused: cfg.id, reason };
   }
   const runId = randomUUID();
-  const record: LabRun = { runId, startedAt: deps.now().toISOString() };
-  await deps.writeRepoFile(cfg.repoPath, LAB_RUN_FILE, `${JSON.stringify(record, null, 2)}\n`);
-  const job = deps.jobs.startJob(join(cfg.repoPath, ".work"), "lab-start", async (emit) => {
-    emit(`starting run ${runId}`);
-    const started = await adapter.start(cfg, runId, deps.run);
-    emit(`started run ${started.runId} (${started.label})`);
+  const base = { runId, startedAt: deps.now().toISOString() };
+  const jobId = await startRecordedJob(deps, cfg, base, {
+    kind: "lab-start",
+    fn: async (emit) => {
+      emit(`starting run ${runId}`);
+      const started = await adapter.start(cfg, runId, deps.run);
+      emit(`started run ${started.runId} (${started.label})`);
+    },
   });
-  return { running: false, detail: `start job ${job.id} running`, jobId: job.id };
+  return { running: false, detail: `start job ${jobId} running`, jobId };
 }
 
 async function stopLab(deps: HandlerDeps, cfg: TargetConfig, adapter: Adapter): Promise<LabResult> {
-  const record = await readLabRun(deps, cfg);
+  const record = await deps.readRunRecord(cfg.id);
   if (record === undefined) {
     const reason = "no app-started run to stop (adopted resources are never stopped)";
     return { refused: cfg.id, reason };
   }
-  const { runId } = record;
-  const job = deps.jobs.startJob(join(cfg.repoPath, ".work"), "lab-stop", async (emit) => {
-    emit(`stopping run ${runId}`);
-    await adapter.stop(cfg, runId, deps.run);
-    await deps.removeRepoFile(cfg.repoPath, LAB_RUN_FILE);
-    emit(`stopped run ${runId}`);
-  });
-  return { running: true, detail: `stop job ${job.id} running`, jobId: job.id };
+  const busy = busyReason(deps, record);
+  if (busy !== undefined) return { refused: cfg.id, reason: busy };
+  const { runId, startedAt } = record;
+  const jobId = await startRecordedJob(
+    deps,
+    cfg,
+    { runId, startedAt },
+    {
+      kind: "lab-stop",
+      fn: async (emit) => {
+        emit(`stopping run ${runId}`);
+        await adapter.stop(cfg, runId, deps.run);
+        await deps.removeRunRecord(cfg.id);
+        emit(`stopped run ${runId}`);
+      },
+    },
+  );
+  return { running: true, detail: `stop job ${jobId} running`, jobId };
 }
 
 /**
  * Runs one lab action against a target's runtime.
  *
- * `status` asks the adapter directly. `start` records a fresh run id in
- * `.work/lab-run.json` and starts the runtime in a `lab-start` job. `stop` stops only the
- * recorded run, in a `lab-stop` job, then removes the record.
+ * `status` asks the adapter directly. `start` and `stop` are serialized per target and
+ * refused while the run's recorded job is still running. `start` records a fresh run id
+ * in the app store and starts the runtime in a `lab-start` job. `stop` stops only the
+ * recorded run, in a `lab-stop` job, then removes the record. Nothing in the target repo
+ * decides what gets stopped.
  *
  * Returns:
  *   The adapter's status, a status naming the started job with its `jobId`, or a refusal
- *   when starting while a run is recorded or stopping when none is.
+ *   when a job is still running, when starting while a run is recorded, or when stopping
+ *   with no recorded run.
  *
  * Throws:
- *   Error when the adapter is unknown or `.work/lab-run.json` is malformed.
+ *   Error when the adapter is unknown, the run record is malformed, or `.work/jobs`
+ *   cannot be created inside the repo.
  */
 export async function runLab(
   deps: HandlerDeps,
@@ -99,6 +147,6 @@ export async function runLab(
 ): Promise<LabResult> {
   const adapter = deps.getAdapter(cfg.orchestration.adapter);
   if (action === "status") return adapter.status(cfg, deps.run);
-  if (action === "start") return startLab(deps, cfg, adapter);
-  return stopLab(deps, cfg, adapter);
+  if (action === "start") return serialized(cfg.id, () => startLab(deps, cfg, adapter));
+  return serialized(cfg.id, () => stopLab(deps, cfg, adapter));
 }
