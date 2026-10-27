@@ -1,7 +1,6 @@
 import { tokenizeCommand } from "@/lib/adapters/probes";
-import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
-
 import { RUN_LABEL } from "@/lib/adapters/types";
+import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
 
 const HEADER = ["#!/usr/bin/env bash", "set -euo pipefail"];
 const CD_REPO = `cd "$(dirname "$0")/.."`;

@@ -172,6 +172,15 @@ describe("detectTarget: compose project name", () => {
       "chose compose compose.yml; other run methods found: dev-script dev/start.sh; confirm",
     );
   });
+
+  test("other run methods from one file are listed once", async () => {
+    const pkg = JSON.stringify({ scripts: { dev: "vite", start: "node ." } });
+    const repo = await tempRepo({ "compose.yml": "# x\n", "package.json": pkg });
+    const d = await detectTemp(repo, { tracked: ["compose.yml", "package.json"] });
+    expect(d.ambiguities).toContain(
+      "chose compose compose.yml; other run methods found: package-task package.json; confirm",
+    );
+  });
 });
 
 describe("detectTarget: run-method candidates, continued", () => {

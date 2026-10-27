@@ -168,7 +168,7 @@ function composeChoice(repoPath: string, compose: Candidate, others: Candidate[]
     );
   }
   if (others.length > 0) {
-    const list = others.map((c) => `${c.kind} ${c.path}`).join(", ");
+    const list = [...new Set(others.map((c) => `${c.kind} ${c.path}`))].join(", ");
     notes.push(`chose compose ${compose.path}; other run methods found: ${list}; confirm`);
   }
   const handle = project === "" ? { file: compose.path } : { file: compose.path, project };

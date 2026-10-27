@@ -8,10 +8,10 @@ import type { TargetConfig } from "@/lib/config/target-config";
 import type { JobFn } from "@/lib/jobs/job-runner";
 
 export const LAB_ACTIONS = ["start", "stop", "status"] as const;
+export type LabAction = (typeof LAB_ACTIONS)[number];
 
 /** Job kinds that drive the adapter; cancelling one could leave a half-started run. */
 export const LAB_JOB_KINDS: readonly string[] = ["lab-start", "lab-stop"];
-export type LabAction = (typeof LAB_ACTIONS)[number];
 
 const LOCKS_KEY = Symbol.for("harness-studio.lab-locks");
 

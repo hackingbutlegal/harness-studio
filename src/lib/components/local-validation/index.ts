@@ -11,12 +11,12 @@ import {
   stopScript,
 } from "@/lib/components/local-validation/scripts";
 import type { Component, EvalCtx, GenCtx } from "@/lib/components/types";
+import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
 import type { ComponentState, ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
 import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
-import type { TargetConfig } from "@/lib/config/target-config";
 
 const NAME = "local-validation";
 const SETUP_RECORD = ".work/setup-record.md";
