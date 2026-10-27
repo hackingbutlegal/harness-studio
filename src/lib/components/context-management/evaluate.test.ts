@@ -344,6 +344,22 @@ describe("contextManagement.evaluate drift", () => {
     expect(programs(calls).some((c) => c.cmd === "docker")).toBe(false);
   });
 
+  test("a config that cannot generate the instruction block is not-established", async () => {
+    const { ctx, calls } = await setup([GREP]);
+    const marked = { ...GREP, question: "Why <!-- harness-studio:other --> here?" };
+    const record = await contextManagement.evaluate({ ...ctx, cfg: configWith([marked]) });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toBe(
+      "CLAUDE.md: the context-management block could not be generated for comparison " +
+        "(context-management: a value in the config contains a harness-studio marker; remove " +
+        "it so the generated marker block stays well-formed); nothing was run",
+    );
+    expect(record.observed).toEqual([record.gap]);
+    expect(record.limit).toMatch(/^nothing was run; /);
+    expect(record.targetRevision).toBe(SHA);
+    expect(programs(calls).map((c) => c.cmd)).toEqual(["git"]);
+  });
+
   test("a stale instruction block is failed while the filters still run", async () => {
     const files = await builtFiles(configWith([GREP]));
     const stale = (files["CLAUDE.md"] ?? "").replace("- question:", "- asked:");

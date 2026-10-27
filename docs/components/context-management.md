@@ -82,20 +82,22 @@ that a jq predicate can test.
 1. If the config entry, the marker block or any generated file is missing, the result is
    `not-established` with `component not built: ...; run Generate and apply first`. Nothing
    runs except `git rev-parse`.
-2. `jq --version` and `grep --version` run once each, for the tools the filters need.
-3. For each filter, the filter file and the script on disk are compared with what the config
+2. The marker block is compared with what the config generates now; a difference makes the
+   component `failed`, and the filters are still checked. If the config cannot generate the
+   block (a value contains a harness-studio marker, which plan refuses too), the result is
+   `not-established` naming that error, and nothing runs except `git rev-parse`.
+3. `jq --version` and `grep --version` run once each, for the tools the filters need.
+4. For each filter, the filter file and the script on disk are compared with what the config
    generates now. A difference is drift: the filter is `failed` and its command is not run.
-4. Otherwise the app runs the command itself as argv (cwd the repo, 60 second timeout), never
+5. Otherwise the app runs the command itself as argv (cwd the repo, 60 second timeout), never
    the repo script, as `env <guard> <argv>` with the same three assignments the script
    exports, so a git it runs in the repo never starts a `core.fsmonitor` program from the
    repo's `.git/config`. stdout is saved to `.work/context/<name>.raw.txt`.
-5. The filter from the config runs over that file (`grep -E -e <pattern> <file>` or
+6. The filter from the config runs over that file (`grep -E -e <pattern> <file>` or
    `jq -c <expr> <file>`), under the same `env`, and its output is saved to
    `.work/context/<name>.filtered.txt`.
-6. The predicate is checked on both files: `contains` in the app, `jq -e <test> <file>` under
+7. The predicate is checked on both files: `contains` in the app, `jq -e <test> <file>` under
    the same `env` for jq.
-7. The marker block is compared with what the config generates now; a difference makes the
-   component `failed`.
 
 The record lists, per filter, the question, the command's exit code and stderr size, raw and
 filtered bytes and lines, the predicate on both outputs, and the first 500 characters of the

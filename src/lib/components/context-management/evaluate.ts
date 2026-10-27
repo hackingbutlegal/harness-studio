@@ -188,19 +188,61 @@ async function checkFilter(
   return "stopped" in run ? notCheckedOutcome(filter.name, run) : runOutcome(filter, run);
 }
 
-async function instructionDrift(
+/** The instruction block's `drift` (null when it matches), or why it cannot be generated. */
+type InstructionCheck = { drift: string | null } | { unbuildable: string };
+
+async function checkInstruction(
   ctx: EvalCtx,
   config: ContextManagementConfig,
-): Promise<string | null> {
+): Promise<InstructionCheck> {
   const file = ctx.cfg.agentInstructionFile;
   const content = (await ctx.readFile(file)) ?? "";
-  if (upsertMarkerBlock(content, NAME, instructionBody(config)) === content) {
-    return null;
+  let expected: string;
+  try {
+    expected = upsertMarkerBlock(content, NAME, instructionBody(config));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      unbuildable:
+        `${file}: the ${NAME} block could not be generated for comparison (${message}); ` +
+        "nothing was run",
+    };
   }
-  return (
-    `${file}: the ${NAME} block differs from what the config generates now; ` +
-    "regenerate and apply"
-  );
+  if (expected === content) {
+    return { drift: null };
+  }
+  return {
+    drift:
+      `${file}: the ${NAME} block differs from what the config generates now; ` +
+      "regenerate and apply",
+  };
+}
+
+/**
+ * Builds the `not-established` record for an evaluation that ran nothing but `git rev-parse`.
+ *
+ * Args:
+ *   ctx: The evaluation context.
+ *   gap: Why nothing was run and what to do; also the record's only interpretation.
+ *   observed: What was found instead.
+ */
+export async function notRunRecord(
+  ctx: EvalCtx,
+  gap: string,
+  observed: string[],
+): Promise<ResultRecord> {
+  return {
+    component: NAME,
+    state: "not-established",
+    observed,
+    interpreted: [gap],
+    openQuestions: [],
+    limit: `nothing was run; ${LIMIT}`,
+    evidencePaths: [],
+    gap,
+    ranAt: ctx.now().toISOString(),
+    targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
+  };
 }
 
 function worstState(states: ComponentState[]): ComponentState {
@@ -233,19 +275,24 @@ function gapOf(
  *   config: The target's Context Management settings.
  *
  * Returns:
- *   `failed` if the instruction block drifted or any filter failed, else `blocked` if any
- *   filter is blocked, else `not-established` if any is, else `established`.
+ *   `not-established`, with nothing run, if the config cannot generate the instruction block;
+ *   else `failed` if the block drifted or any filter failed, else `blocked` if any filter is
+ *   blocked, else `not-established` if any is, else `established`.
  */
 export async function evaluateBuilt(
   ctx: EvalCtx,
   config: ContextManagementConfig,
 ): Promise<ResultRecord> {
+  const instruction = await checkInstruction(ctx, config);
+  if ("unbuildable" in instruction) {
+    return notRunRecord(ctx, instruction.unbuildable, [instruction.unbuildable]);
+  }
+  const { drift } = instruction;
   const tools = await probeTools(ctx, config.filters.flatMap(toolsFor));
   const outcomes: FilterOutcome[] = [];
   for (const filter of config.filters) {
     outcomes.push(await checkFilter(ctx, filter, tools));
   }
-  const drift = await instructionDrift(ctx, config);
   const states = outcomes.map((o) => o.state);
   const state = worstState(drift === null ? states : [...states, "failed"]);
   const established = states.filter((s) => s === "established").length;
