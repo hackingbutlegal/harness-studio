@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -36,22 +37,39 @@ const SCRIPT_WORDS = ["dev", "start", "run", "up", "setup"];
 const PACKAGE_SCRIPTS = ["dev", "start", "serve"];
 const MAKE_TARGET = /^(dev|run|up|start|serve)\s*:(?!=)/;
 
+async function readDirOrReport(
+  root: string,
+  relDir: string,
+  problems: string[],
+): Promise<Dirent[]> {
+  try {
+    return await readdir(join(root, relDir), { withFileTypes: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? String(error);
+    problems.push(`could not read ${relDir === "" ? "." : relDir}: ${code}`);
+    return [];
+  }
+}
+
 /**
  * Lists regular files under `root`, descending into directories up to depth 4.
  *
  * Root is depth 0, so `a/b/c/d/file` is found and `a/b/c/d/e/file` is not.
- * Symlinks are neither followed nor listed.
+ * Symlinks are neither followed nor listed. A directory that cannot be read is
+ * skipped and reported rather than aborting the walk.
  *
  * Args:
  *   root: Absolute repo directory.
  *
  * Returns:
- *   Repo-relative paths with forward slashes, sorted.
+ *   Repo-relative file paths with forward slashes, sorted, plus one
+ *   `could not read <dir>: <code>` line per unreadable directory.
  */
-export async function walkRepo(root: string): Promise<string[]> {
+export async function walkRepo(root: string): Promise<{ files: string[]; problems: string[] }> {
   const found: string[] = [];
+  const problems: string[] = [];
   async function visit(relDir: string, depth: number): Promise<void> {
-    const entries = await readdir(join(root, relDir), { withFileTypes: true });
+    const entries = await readDirOrReport(root, relDir, problems);
     for (const entry of entries) {
       const rel = relDir === "" ? entry.name : `${relDir}/${entry.name}`;
       if (entry.isFile()) {
@@ -62,7 +80,7 @@ export async function walkRepo(root: string): Promise<string[]> {
     }
   }
   await visit("", 0);
-  return found.toSorted();
+  return { files: found.toSorted(), problems };
 }
 
 function baseName(path: string): string {

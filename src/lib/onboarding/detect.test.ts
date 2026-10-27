@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 
 import type { RunResult, Runner } from "@/lib/evidence/git";
 import { detectTarget } from "@/lib/onboarding/detect";
@@ -15,42 +15,90 @@ function fixture(name: string): string {
 }
 
 const TRACKED_FIXTURE_FILES = ["docker-compose.yml", "README.md", ".claude/CLAUDE.md"];
+const LS_FILES_TAIL = ["-c", "core.fsmonitor=false", "ls-files", "-z"];
 
 interface FakeOptions {
+  repo?: string;
   tracked?: string[];
   gitCode?: number;
   docker?: number;
   podman?: number;
 }
 
+const UNEXPECTED: RunResult = { code: 127, stdout: "", stderr: "unexpected command" };
+
+function isExactLsFiles(args: string[], repo: string | undefined): boolean {
+  const target = args[1] ?? "";
+  const repoMatches = repo === undefined ? target.startsWith(`${FIXTURES}${sep}`) : target === repo;
+  return args[0] === "-C" && repoMatches && args.slice(2).join("\0") === LS_FILES_TAIL.join("\0");
+}
+
+/**
+ * Answers only the exact invocations detection is allowed to make. With no
+ * `repo`, the ls-files target must be a committed fixture directory.
+ */
+function lsFilesResult(tracked: string[], gitCode: number): RunResult {
+  if (gitCode !== 0) {
+    return { code: gitCode, stdout: "", stderr: "fatal: not a git repository\nsecond line" };
+  }
+  return { code: 0, stdout: tracked.map((path) => `${path}\0`).join(""), stderr: "" };
+}
+
 function fakeRunner(options: FakeOptions = {}): Runner {
-  const { tracked = TRACKED_FIXTURE_FILES, gitCode = 0, docker = 0, podman = 1 } = options;
+  const { repo, tracked = TRACKED_FIXTURE_FILES, gitCode = 0, docker = 0, podman = 1 } = options;
+  const engineCodes = new Map([
+    ["docker", docker],
+    ["podman", podman],
+  ]);
   return async (cmd, args): Promise<RunResult> => {
-    if (cmd === "git" && args.includes("ls-files")) {
-      const stdout = gitCode === 0 ? tracked.map((path) => `${path}\0`).join("") : "";
-      const stderr = gitCode === 0 ? "" : "fatal: not a git repository";
-      return { code: gitCode, stdout, stderr };
+    if (cmd === "git") {
+      return isExactLsFiles(args, repo) ? lsFilesResult(tracked, gitCode) : UNEXPECTED;
     }
-    if (cmd === "docker") {
-      return { code: docker, stdout: "Docker version 28.0.0", stderr: "" };
-    }
-    if (cmd === "podman") {
-      return { code: podman, stdout: "podman version 5.0.0", stderr: "" };
-    }
-    return { code: 127, stdout: "", stderr: `unexpected command ${cmd}` };
+    const code = engineCodes.get(cmd);
+    const isVersionProbe = args.length === 1 && args[0] === "--version";
+    return code !== undefined && isVersionProbe ? { code, stdout: cmd, stderr: "" } : UNEXPECTED;
   };
 }
 
 const fakeGitRunner = fakeRunner();
 
-async function tempRepo(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "detect-"));
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function writeFiles(root: string, files: Record<string, string>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const full = join(root, path);
     await mkdir(dirname(full), { recursive: true });
     await writeFile(full, content);
   }
+}
+
+async function tempRepo(files: Record<string, string>): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "detect-"));
+  tempDirs.push(root);
+  await writeFiles(root, files);
   return root;
+}
+
+/** Creates `<parent>/repo` with `repoFiles`, next to `outsideFiles` in `<parent>`. */
+async function repoWithOutside(
+  repoFiles: Record<string, string>,
+  outsideFiles: Record<string, string>,
+): Promise<{ parent: string; repo: string }> {
+  const parent = await tempRepo(outsideFiles);
+  const repo = join(parent, "repo");
+  await mkdir(repo);
+  await writeFiles(repo, repoFiles);
+  return { parent, repo };
+}
+
+async function detectTemp(repo: string, options: FakeOptions = {}) {
+  return detectTarget(repo, fakeRunner({ ...options, repo }));
 }
 
 describe("detectTarget: run-method candidates", () => {
@@ -75,9 +123,9 @@ describe("detectTarget: run-method candidates", () => {
     expect(d.candidates.find((c) => c.path === "docker-compose.yml")?.tracked).toBe(true);
   });
 
-  test("a single compose file becomes the compose orchestration", async () => {
+  test("a single tracked compose file becomes the compose orchestration", async () => {
     const repo = await tempRepo({ "deploy/compose.yaml": "# only stack\n" });
-    const d = await detectTarget(repo, fakeRunner({ tracked: ["deploy/compose.yaml"] }));
+    const d = await detectTemp(repo, { tracked: ["deploy/compose.yaml"] });
     expect(d.orchestration?.adapter).toBe("compose");
     expect(d.orchestration?.handle).toEqual({
       file: "deploy/compose.yaml",
@@ -86,9 +134,18 @@ describe("detectTarget: run-method candidates", () => {
     expect(d.ambiguities.some((a) => a.includes("compose"))).toBe(false);
   });
 
+  test("a sole untracked compose file is used but flagged for confirmation", async () => {
+    const repo = await tempRepo({ "compose.yml": "# local only\n" });
+    const d = await detectTemp(repo, { tracked: [] });
+    expect(d.orchestration?.handle["file"]).toBe("compose.yml");
+    expect(d.ambiguities).toContain(
+      "compose file compose.yml is untracked; confirm it is the intended run method",
+    );
+  });
+
   test("an empty repo yields the no-runtime candidate and adapter", async () => {
     const repo = await tempRepo({});
-    const d = await detectTarget(repo, fakeGitRunner);
+    const d = await detectTemp(repo);
     expect(d.candidates).toHaveLength(1);
     expect(d.candidates[0]).toMatchObject({ kind: "no-runtime", path: "", tracked: false });
     expect(d.orchestration).toEqual({ adapter: "no-runtime", handle: {} });
@@ -96,7 +153,7 @@ describe("detectTarget: run-method candidates", () => {
 
   test("a lone non-compose run candidate is named but not picked", async () => {
     const repo = await tempRepo({ Dockerfile: "# image\nFROM scratch\n" });
-    const d = await detectTarget(repo, fakeRunner({ tracked: ["Dockerfile"] }));
+    const d = await detectTemp(repo, { tracked: ["Dockerfile"] });
     expect(d.orchestration).toBeUndefined();
     expect(d.ambiguities.some((a) => a.includes("Dockerfile") && a.includes("no adapter"))).toBe(
       true,
@@ -110,7 +167,7 @@ describe("detectTarget: run-method candidates", () => {
       "dev/start.sh": "# c\n",
       "dev/helper.sh": "# not a run script\n",
     });
-    const d = await detectTarget(repo, fakeGitRunner);
+    const d = await detectTemp(repo);
     const kinds = d.candidates.map((c) => c.kind);
     expect(kinds.filter((k) => k === "dockerfile")).toHaveLength(2);
     expect(kinds.filter((k) => k === "dev-script")).toHaveLength(1);
@@ -123,21 +180,23 @@ describe("detectTarget: run-method candidates", () => {
       "package.json": JSON.stringify(pkg),
       Makefile: "# targets\nup:\n\tdocker compose up\nVAR := 1\nclean:\n\trm -f x\n",
     });
-    const d = await detectTarget(repo, fakeGitRunner);
+    const d = await detectTemp(repo);
     const tasks = d.candidates.filter((c) => c.kind === "package-task").map((c) => c.note);
     expect(tasks).toHaveLength(2);
     expect(tasks.some((n) => n.includes("dev") && n.includes("next dev"))).toBe(true);
     const make = d.candidates.filter((c) => c.kind === "makefile-task");
     expect(make.map((c) => c.note.includes("up"))).toEqual([true]);
   });
+});
 
+describe("detectTarget: repo walk", () => {
   test("skips .git, node_modules and .work", async () => {
     const repo = await tempRepo({
       ".git/compose.yml": "# x\n",
       "node_modules/pkg/compose.yml": "# x\n",
       ".work/compose.yml": "# x\n",
     });
-    const d = await detectTarget(repo, fakeGitRunner);
+    const d = await detectTemp(repo);
     expect(d.candidates.map((c) => c.kind)).toEqual(["no-runtime"]);
   });
 
@@ -146,16 +205,32 @@ describe("detectTarget: run-method candidates", () => {
       "a/b/c/d/compose.yml": "# depth 4\n",
       "a/b/c/d/e/compose.yml": "# depth 5\n",
     });
-    const d = await detectTarget(repo, fakeGitRunner);
+    const d = await detectTemp(repo);
     expect(d.candidates.map((c) => c.path)).toEqual(["a/b/c/d/compose.yml"]);
+  });
+
+  const cannotLock = process.platform === "win32" || process.getuid?.() === 0;
+  test.skipIf(cannotLock)("an unreadable directory is skipped and reported", async () => {
+    const repo = await tempRepo({ "compose.yml": "# x\n", "locked/compose.yml": "# y\n" });
+    const locked = join(repo, "locked");
+    await chmod(locked, 0o000);
+    try {
+      const d = await detectTemp(repo, { tracked: ["compose.yml"] });
+      expect(d.candidates.map((c) => c.path)).toEqual(["compose.yml"]);
+      expect(d.ambiguities).toContain("could not read locked: EACCES");
+    } finally {
+      await chmod(locked, 0o755);
+    }
   });
 });
 
 describe("detectTarget: git and engine", () => {
-  test("a non-git directory marks every candidate untracked and says so", async () => {
+  test("a failing ls-files marks every candidate untracked and says why", async () => {
     const d = await detectTarget(fixture("two-compose"), fakeRunner({ gitCode: 128 }));
     expect(d.candidates.every((c) => !c.tracked)).toBe(true);
-    expect(d.ambiguities).toContain("not a git repository: tracked status unknown");
+    expect(d.ambiguities).toContain(
+      "git ls-files failed (code 128: fatal: not a git repository); tracked status unknown",
+    );
   });
 
   test("uses docker when only docker is available", async () => {
@@ -175,7 +250,7 @@ describe("detectTarget: git and engine", () => {
   });
 });
 
-describe("detectTarget: instruction file and draft fields", () => {
+describe("detectTarget: instruction file", () => {
   test("detects .claude/CLAUDE.md as the instruction file", async () => {
     const d = await detectTarget(fixture("claude-dir"), fakeGitRunner);
     expect(d.agentInstructionFile).toBe(".claude/CLAUDE.md");
@@ -187,25 +262,106 @@ describe("detectTarget: instruction file and draft fields", () => {
     expect(d.ambiguities).toContain("unresolved @import: @missing/file.md");
   });
 
-  test("an @import that escapes the repo is unresolved", async () => {
-    const repo = await tempRepo({ "AGENTS.md": "# agents\n@../outside.md\n" });
-    const d = await detectTarget(repo, fakeGitRunner);
+  test("keeps the first instruction file and lists the others", async () => {
+    const repo = await tempRepo({ "CLAUDE.md": "# a\n", "AGENTS.md": "# b\n" });
+    const d = await detectTemp(repo);
+    expect(d.agentInstructionFile).toBe("CLAUDE.md");
+    expect(d.ambiguities).toContain(
+      "multiple agent instruction files: using CLAUDE.md; also found AGENTS.md",
+    );
+  });
+});
+
+describe("detectTarget: instruction file containment", () => {
+  test("an @import of an existing file outside the repo is unresolved", async () => {
+    const { repo } = await repoWithOutside(
+      { "AGENTS.md": "# agents\n@../outside.md\n" },
+      { "outside.md": "# secret\n" },
+    );
+    const d = await detectTemp(repo);
     expect(d.agentInstructionFile).toBe("AGENTS.md");
     expect(d.instructionImports).toEqual([]);
     expect(d.ambiguities).toContain("unresolved @import: @../outside.md");
   });
 
-  test("hooksFile defaults under .claude/ only when it exists", async () => {
-    const withDir = await detectTarget(fixture("claude-dir"), fakeGitRunner);
-    expect(withDir.hooksFile).toBe(".claude/settings.local.json");
-    const without = await detectTarget(fixture("two-compose"), fakeGitRunner);
-    expect(without.hooksFile).toBeUndefined();
+  test("an absolute @import of an existing outside file is unresolved", async () => {
+    const parent = await tempRepo({ "outside.md": "# secret\n" });
+    const repo = join(parent, "repo");
+    await writeFiles(repo, { "AGENTS.md": `@${join(parent, "outside.md")}\n` });
+    const d = await detectTemp(repo);
+    expect(d.instructionImports).toEqual([]);
+    expect(d.ambiguities).toContain(`unresolved @import: @${join(parent, "outside.md")}`);
+  });
+
+  test("imports are repo-relative even when repoPath is reached through a symlink", async () => {
+    const parent = await tempRepo({});
+    const realRepo = await realpath(await mkdtemp(join(parent, "real-")));
+    const agents = `@${join(realRepo, "README.md")}\n@README.md\n`;
+    await writeFiles(realRepo, { "README.md": "# r\n", "AGENTS.md": agents });
+    const linked = join(parent, "linked");
+    await symlink(realRepo, linked);
+    const d = await detectTemp(linked);
+    expect(d.instructionImports).toEqual(["README.md"]);
+  });
+
+  test("a symlinked instruction file is not read and is reported", async () => {
+    const { parent, repo } = await repoWithOutside({}, { "secret.md": "@leaked.md\n" });
+    await symlink(join(parent, "secret.md"), join(repo, "CLAUDE.md"));
+    const d = await detectTemp(repo);
+    expect(d.agentInstructionFile).toBeUndefined();
+    expect(d.instructionImports).toBeUndefined();
+    expect(d.ambiguities).toContain("instruction file CLAUDE.md is a symlink; refusing to read it");
+    expect(d.ambiguities.some((a) => a.includes("leaked.md"))).toBe(false);
+  });
+
+  test("an instruction file under a symlinked .claude/ outside the repo is refused", async () => {
+    const { parent, repo } = await repoWithOutside({}, { "outdir/CLAUDE.md": "@leaked.md\n" });
+    await symlink(join(parent, "outdir"), join(repo, ".claude"));
+    const d = await detectTemp(repo);
+    expect(d.agentInstructionFile).toBeUndefined();
+    expect(d.hooksFile).toBeUndefined();
+    expect(d.ambiguities).toContain(
+      "instruction file .claude/CLAUDE.md is outside the repo; refusing to read it",
+    );
+    expect(d.ambiguities.some((a) => a.includes("leaked.md"))).toBe(false);
+  });
+
+  test("an @import whose target is a symlink to an outside file is unresolved", async () => {
+    const { parent, repo } = await repoWithOutside(
+      { "AGENTS.md": "@docs/x.md\n" },
+      { "outside.md": "# secret\n" },
+    );
+    await mkdir(join(repo, "docs"));
+    await symlink(join(parent, "outside.md"), join(repo, "docs/x.md"));
+    const d = await detectTemp(repo);
+    expect(d.instructionImports).toEqual([]);
+    expect(d.ambiguities).toContain("unresolved @import: @docs/x.md");
+  });
+
+  test("an @import through a symlinked directory to outside is unresolved", async () => {
+    const { parent, repo } = await repoWithOutside(
+      { "AGENTS.md": "@docs/x.md\n" },
+      { "outdir/x.md": "# secret\n" },
+    );
+    await symlink(join(parent, "outdir"), join(repo, "docs"));
+    const d = await detectTemp(repo);
+    expect(d.instructionImports).toEqual([]);
+    expect(d.ambiguities).toContain("unresolved @import: @docs/x.md");
   });
 
   test("a repo without an instruction file says so", async () => {
     const d = await detectTarget(fixture("two-compose"), fakeGitRunner);
     expect(d.agentInstructionFile).toBeUndefined();
     expect(d.ambiguities.some((a) => a.startsWith("no agent instruction file"))).toBe(true);
+  });
+});
+
+describe("detectTarget: draft fields", () => {
+  test("hooksFile defaults under .claude/ only when it exists", async () => {
+    const withDir = await detectTarget(fixture("claude-dir"), fakeGitRunner);
+    expect(withDir.hooksFile).toBe(".claude/settings.local.json");
+    const without = await detectTarget(fixture("two-compose"), fakeGitRunner);
+    expect(without.hooksFile).toBeUndefined();
   });
 
   test("fills the remaining draft fields and leaves id and task for the user", async () => {
