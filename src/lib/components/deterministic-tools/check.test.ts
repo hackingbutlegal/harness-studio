@@ -7,11 +7,13 @@ import {
   fullScan,
   hit,
   makeWorld,
+  passingRegression,
   PATHS,
   scanCalls,
   scanRecord,
   semgrepOut,
   SETTINGS,
+  SHA,
   type Hit,
   type World,
 } from "@/lib/components/deterministic-tools/test-world";
@@ -96,6 +98,8 @@ describe("deterministicTools.evaluate on a complete scan", () => {
     }
     const gitCalls = world.calls.filter((call) => call.cmd === "git");
     expect(gitCalls.every((call) => call.args.includes("core.fsmonitor=false"))).toBe(true);
+    const subcommands = gitCalls.map((call) => call.args.find((a) => /^[a-z][a-z-]*$/.test(a)));
+    expect(new Set(subcommands)).toEqual(new Set(["ls-files", "rev-parse"]));
   });
 
   test("with the whole repo as root, the rule's own cases are neither expected nor matches", async () => {
@@ -140,6 +144,36 @@ describe("deterministicTools.evaluate on an incomplete scan", () => {
       not_scanned: [gapFile],
     });
     expect((scanRecord(world)["matches"] as unknown[]).length).toBe(3);
+  });
+
+  test("a tracked file missing from the working tree blocks the result and is listed", async () => {
+    const world = await makeWorld();
+    world.tracked.push("src/Gone.cs");
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("1 tracked files are missing from the working tree: src/Gone.cs");
+    expect(r.interpreted.join(" ")).toMatch(/widen the sparse checkout/);
+    expect(r.observed).toContain(
+      "expected: 3 tracked files ending in .cs under src; 1 missing from the working tree; " +
+        `HEAD ${SHA}`,
+    );
+    expect(scanRecord(world)).toMatchObject({
+      analysis_status: "blocked",
+      coverage_complete: false,
+      needs_review: true,
+      not_scanned: ["src/Gone.cs"],
+    });
+  });
+
+  test("when every expected file is missing from the working tree, it blocks", async () => {
+    const world = await makeWorld({
+      tracked: ["README.md", "src/Gone.cs"],
+      scan: () => semgrepOut([], []),
+    });
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("1 tracked files are missing from the working tree: src/Gone.cs");
+    expect(scanRecord(world)).toMatchObject({ coverage_complete: false, needs_review: null });
   });
 
   test("semgrep errors block the result even with full coverage", async () => {
@@ -206,17 +240,71 @@ describe("deterministicTools.evaluate when the source moves", () => {
     expect(r.interpreted.join(" ")).toMatch(/re-run the check while nothing edits the tree/);
   });
 
-  test("a commit or a status change during the scan blocks the result", async () => {
+  test("a commit or a new untracked file during the scan blocks the result", async () => {
     const world = await makeWorld();
     world.scan = (w) => {
       w.head = "f".repeat(40);
-      w.status = "?? src/New.cs\0";
+      w.untracked = ["src/New.cs"];
       return fullScan(w);
     };
     const r = await deterministicTools.evaluate(evalCtx(world));
     expect(r.state).toBe("blocked");
     expect(r.gap).toMatch(/^source changed during scanning: HEAD moved from 0123/);
-    expect(r.gap).toContain("git status output changed");
+    expect(r.gap).toContain("untracked files under the scan roots changed");
+  });
+});
+
+describe("deterministicTools.evaluate when Semgrep's inputs change during a scan", () => {
+  test("a rule edited during the main scan blocks without an inventory", async () => {
+    const world = await makeWorld();
+    world.scan = (w) => {
+      const out = fullScan(w);
+      w.files[PATHS.rule] = `${w.files[PATHS.rule] ?? ""}# edited\n`;
+      return out;
+    };
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe(`rule or regression files changed during the scan: ${PATHS.rule}`);
+    expect(r.observed).toContain(`changed during the scan: ${PATHS.rule}`);
+    expect(scanRecord(world)).toMatchObject({
+      analysis_status: "blocked",
+      needs_review: null,
+      matches: [],
+    });
+  });
+
+  test("a case edited during the regression run blocks before the main scan", async () => {
+    const world = await makeWorld();
+    world.regression = (w) => {
+      const out = passingRegression(w);
+      w.files[PATHS.shouldNotMatch] = 'class X { void R() { Process.Start("ls"); } }\n';
+      return out;
+    };
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe(`rule or regression files changed during the scan: ${PATHS.shouldNotMatch}`);
+    expect(scanCalls(world)).toHaveLength(1);
+  });
+
+  test("a rule that cannot be read back after the scan counts as changed", async () => {
+    const world = await makeWorld();
+    const ctx = evalCtx(world);
+    let scanned = false;
+    world.scan = (w) => {
+      scanned = true;
+      return fullScan(w);
+    };
+    const read = ctx.readFile;
+    ctx.readFile = async (p) => {
+      if (scanned && p === PATHS.rule) throw new Error("it resolves outside the repo");
+      return read(p);
+    };
+    const r = await deterministicTools.evaluate(ctx);
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe(
+      "rule or regression files changed during the scan: " +
+        `${PATHS.rule} (unreadable: it resolves outside the repo)`,
+    );
   });
 });
 

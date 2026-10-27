@@ -75,45 +75,76 @@ semgrep scan --config .semgrep/<id>.yml --json --metrics=off --disable-version-c
 so the check (and the script) sets `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor
 GIT_CONFIG_VALUE_0=false`, the same guard the app's own git calls use.
 
+The script exits 1 without scanning when `.work`, `.work/scans` or
+`.work/scans/<id>.raw.json` is a symlink, since a committed one could point outside the
+repo. It writes the JSON to a `mktemp` file in `.work/scans` and renames it into place, so
+a failed scan keeps the previous output and leaves no partial file.
+
 ## The live check
 
 The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
 
-1. Not built (no config entry, no marker block, or a generated file missing):
-   `not-established`.
+1. Not built (no config entry, no marker block, a malformed marker block, or a generated
+   file missing): `not-established`. A malformed block is named with the reason; fix the
+   markers by hand, then generate and apply.
 2. Any generated file, or the marker block, differs from what plan produces now: `failed`,
    naming each file. Nothing runs.
 3. `semgrep --version` fails: `not-established` ("semgrep is not installed; install it and
    re-run").
-4. Source state before: HEAD, a hash of `git status --porcelain=v1 -z` for the scan roots
-   (entries under `.work/` dropped, since the check writes there), and a SHA-256 of each
-   expected file. Expected files are `git ls-files` under `paths` (literal pathspecs) with a
-   configured extension and present on disk. A git failure or no expected file:
-   `not-established`.
+4. Source state before: HEAD, a hash of the untracked, not-ignored files under the scan
+   roots (`git ls-files --others --exclude-standard`, entries under `.work/` dropped, since
+   the check writes there), and a SHA-256 of each expected file. Expected files are
+   `git ls-files` under `paths` (literal pathspecs) with a configured extension. One that
+   is tracked but missing on disk (deleted, or outside a sparse checkout) is recorded as
+   missing. A git failure, or no tracked file at all: `not-established`.
 5. Regression run over the two cases. A scan error or a case Semgrep did not scan: `blocked`.
    No match on should-match, or a match on should-not-match: `failed`. The main scan does
    not run.
 6. The main scan over `paths`, saved raw to `.work/scans/<id>.raw.json`.
-7. Each match's complete expression is read from the file between the reported byte
+7. After each of the two scans the rule and both cases are read again and compared with
+   what plan produces. Any difference: `blocked` ("rule or regression files changed during
+   the scan"), with no inventory, since Semgrep may have read the changed file.
+8. Each match's complete expression is read from the file between the reported byte
    offsets; the start must agree with the reported line and column.
-8. Source state after, compared with the state before.
+9. Source state after, compared with the state before.
 
 | State             | Condition                                                                  |
 | ----------------- | -------------------------------------------------------------------------- |
 | `established`     | No errors, every expected file scanned, source unchanged, any match count. |
 | `blocked`         | A scan ran and hit one of the blockers below.                              |
 | `failed`          | A drifted generated file, or a failing regression case.                    |
-| `not-established` | Not built, semgrep missing, a git failure, or no expected files.           |
+| `not-established` | Not built, semgrep missing, a git failure, no expected files, or unsaved.  |
+
+"Unsaved" means `writeWorkFile` refused or failed to write `.work/scans/<id>.raw.json`,
+`.work/scans/<id>.regression.raw.json` or `.work/scans/<id>.json` (for example through a
+symlink under `.work/`). The `gap` names the path and the error, since the file on disk is
+then missing or left from an earlier run. For the scan record, `interpreted` also says how
+the check had ended before the save failed.
+
+### Git commands
+
+The check runs git only as `git -C <repo> -c core.fsmonitor=false` followed by
+`ls-files -z -- <paths>` (tracked files, read from the index),
+`ls-files --others --exclude-standard -z -- <paths>` (untracked files, from a directory walk
+that reads the ignore files), or `rev-parse HEAD`. None of them compares worktree content
+with the index, so no repo-configured clean or smudge filter, textconv or external diff
+runs; they update no refs, so no hook runs; they use no network or pager; and fsmonitor is
+forced off. The check does not use `git status`: for a file whose stat data changed, status
+re-hashes the content through the repo's clean filter, which is a program named in the
+repo's git config. A per-file SHA-256 finds content changes instead. Semgrep may run git
+itself; for those calls only fsmonitor is forced off.
 
 The blockers are: Semgrep exit 2 or higher, any `errors[]` entry, output that is not
-Semgrep's JSON, a match span that does not fit the file, an expected file that was not
-scanned, and a source change during the scan. Each is listed with a next permitted action;
-the first is the record's `gap`.
+Semgrep's JSON, a rule or case that changed during a scan, a match span that does not fit
+the file, an expected file that was not scanned, a tracked file missing from the working
+tree, and a source change during the scan. Each is listed with a next permitted action; the
+first is the record's `gap`.
 
 ## The saved comparison
 
 Every evaluation with a config entry writes `.work/scans/<id>.json`, so a stale result never
-outlives the run that replaced it:
+outlives the run that replaced it; when that write fails the result is `not-established`
+(see above):
 
 ```json
 {
@@ -149,14 +180,17 @@ outlives the run that replaced it:
   with duplicates kept. `positions[i]` is where `matches[i]` starts, kept apart so a moved
   line does not change the key.
 - `not_scanned` lists the expected files Semgrep did not scan, such as a `testutil` file a
-  default `tests/` or `*_test.go` ignore entry hides.
+  default `tests/` or `*_test.go` ignore entry hides, or a tracked file missing from the
+  working tree. Either makes `coverage_complete` false and the analysis `blocked`.
 
 ## Limits
 
 - A match is a syntactic hit, not attacker control, reachability or impact. No match is not
   proof the API is absent in forms the patterns miss.
 - Coverage counts tracked files only. Untracked files Semgrep scans can add matches, but are
-  watched by name (through `git status`), not by content.
+  watched by name (through `git ls-files --others`), not by content.
+- Changes are found by comparing before and after. A rule, case or source file that is
+  edited and then restored while a scan runs is not detected.
 - Semgrep's own `extra.lines` snippet reads "requires login" in logged-out runs since
   1.100.0, so the expression comes from the file's bytes. The check assumes byte offsets count
   from the first byte of the file; a match whose offset disagrees with its reported column is

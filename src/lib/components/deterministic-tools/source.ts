@@ -1,3 +1,14 @@
+/**
+ * Source state capture for the coverage check.
+ *
+ * Git runs only as `ls-files` (the tracked list from the index, and the untracked list from
+ * a directory walk) and `rev-parse HEAD`, each with `core.fsmonitor` forced off. None of
+ * them compares worktree content with the index, so no repo-configured clean or smudge
+ * filter, textconv or external diff runs; they update no refs, so no hook runs; and they
+ * use no network or pager. `git status` is not used: for a file whose stat data changed it
+ * re-hashes the content through the repo's clean filter, a program from the repo's config.
+ * Content changes are found by hashing each expected file here instead.
+ */
 import type { DeterministicToolsConfig } from "@/lib/components/deterministic-tools/config";
 import type { EvalCtx } from "@/lib/components/types";
 import { targetRevision } from "@/lib/evidence/git";
@@ -8,17 +19,21 @@ const MAX_OUTPUT_CHARS = 500;
 const MAX_LISTED = 10;
 
 /**
- * The source as seen at one moment: HEAD, a hash of `git status`, and a content hash per
- * expected file (tracked, under the scan roots, with a configured extension, present on
- * disk). Comparing two states detects a commit, a status change, or an edit to a file that
- * was already modified, which `git status` alone would not show.
+ * The source as seen at one moment: HEAD, a hash of the untracked-file list, and a content
+ * hash per expected file (tracked, under the scan roots, with a configured extension,
+ * present on disk). Comparing two states detects a commit, an untracked file appearing or
+ * going, and any edit to an expected file.
  */
 export type SourceState = {
   head: string;
-  statusHash: string;
+  /** SHA-256 of the untracked, not-ignored files under the scan roots, by name. */
+  untrackedHash: string;
   /** Expected path to the SHA-256 of its content, in `git ls-files` order. */
   files: Map<string, string>;
-  /** Tracked files with a configured extension that are deleted in the working tree. */
+  /**
+   * Tracked files under the scan roots with a configured extension that are missing from
+   * the working tree (deleted, or outside a sparse checkout); each one blocks coverage.
+   */
   deleted: string[];
 };
 
@@ -70,26 +85,17 @@ async function contentHash(ctx: EvalCtx, path: string): Promise<string | null> {
 }
 
 /**
- * `git status --porcelain=v1 -z` for the scan roots, without entries under `.work/`, where
- * the check itself writes its evidence while it runs.
+ * Untracked, not-ignored files under the scan roots, one per entry, without entries under
+ * `.work/`, where the check itself writes its evidence while it runs.
  */
-async function statusOfRoots(
+async function untrackedFiles(
   ctx: EvalCtx,
   settings: DeterministicToolsConfig,
 ): Promise<{ ok: boolean; out: string }> {
-  const res = await git(ctx, [
-    "--literal-pathspecs",
-    "--no-optional-locks",
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-    "--",
-    ...settings.paths,
-  ]);
+  const args = ["--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z"];
+  const res = await git(ctx, [...args, "--", ...settings.paths]);
   if (!res.ok) return res;
-  const entries = res.out.split("\0");
-  const kept = entries.filter((e) => !e.startsWith(".work/") && !e.slice(3).startsWith(".work/"));
+  const kept = res.out.split("\0").filter((path) => path !== "" && !path.startsWith(".work/"));
   return { ok: true, out: kept.join("\0") };
 }
 
@@ -111,8 +117,8 @@ export async function captureSourceState(
 ): Promise<StateOutcome> {
   const tracked = await trackedFiles(ctx, settings, exclude);
   if (!tracked.ok) return tracked;
-  const status = await statusOfRoots(ctx, settings);
-  if (!status.ok) return { ok: false, problem: status.out };
+  const untracked = await untrackedFiles(ctx, settings);
+  if (!untracked.ok) return { ok: false, problem: untracked.out };
   const files = new Map<string, string>();
   const deleted: string[] = [];
   for (const path of tracked.files) {
@@ -121,7 +127,7 @@ export async function captureSourceState(
     else files.set(path, hash);
   }
   const head = await targetRevision(ctx.cfg.repoPath, ctx.run);
-  return { ok: true, state: { head, statusHash: sha256(status.out), files, deleted } };
+  return { ok: true, state: { head, untrackedHash: sha256(untracked.out), files, deleted } };
 }
 
 /** Joins up to ten paths and counts the rest, for one-line record entries. */
@@ -148,8 +154,8 @@ export function sourceChanges(before: SourceState, after: SourceState): string[]
   if (before.head !== after.head) {
     changes.push(`HEAD moved from ${before.head} to ${after.head}`);
   }
-  if (before.statusHash !== after.statusHash) {
-    changes.push("git status output changed");
+  if (before.untrackedHash !== after.untrackedHash) {
+    changes.push("untracked files under the scan roots changed");
   }
   const files = changedFiles(before, after);
   if (files.length > 0) {

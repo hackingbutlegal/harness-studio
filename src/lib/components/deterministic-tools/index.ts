@@ -1,5 +1,10 @@
 import { BadRequestError } from "@/lib/api/errors";
-import { notRun, runCheck, type Outcome } from "@/lib/components/deterministic-tools/check";
+import {
+  notRun,
+  runCheck,
+  unsavedEvidence,
+  type Outcome,
+} from "@/lib/components/deterministic-tools/check";
 import {
   EXAMPLE_CONFIG,
   type DeterministicToolsConfig,
@@ -25,7 +30,7 @@ function limitFor(settings: DeterministicToolsConfig): string {
     "Semgrep matches are syntactic: a match is not a finding, and no match does not prove " +
     "the API is absent in forms the patterns miss; coverage counts tracked files ending in " +
     `${settings.extensions.join(", ")} under ${settings.paths.join(", ")} as git lists them; ` +
-    "source changes are detected by HEAD, git status and per-file content hashes"
+    "source changes are detected by HEAD, the untracked-file list and per-file content hashes"
   );
 }
 
@@ -62,7 +67,22 @@ async function plan(ctx: GenCtx): Promise<GenerationPlan> {
   return planChanges(changes);
 }
 
-/** Lists what `plan` would write that the repo lacks; a missing config is listed first. */
+/** Why the instruction file does not count as built, or null when its marker block is there. */
+function instructionGap(path: string, content: string | null): string | null {
+  const absent = `${path} (no ${NAME} marker block)`;
+  if (content === null) return absent;
+  try {
+    return hasMarkerBlock(content, NAME) ? null : absent;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `${path} (${message}; fix the markers by hand)`;
+  }
+}
+
+/**
+ * Lists what `plan` would write that the repo lacks; a missing config is listed first. A
+ * malformed marker block is listed with the reason rather than thrown.
+ */
 async function missing(ctx: GenCtx): Promise<string[]> {
   const settings = settingsOf(ctx.cfg);
   if (settings === undefined) {
@@ -70,10 +90,8 @@ async function missing(ctx: GenCtx): Promise<string[]> {
   }
   const parts: string[] = [];
   const instructionFile = ctx.cfg.agentInstructionFile;
-  const instruction = await ctx.readFile(instructionFile);
-  if (instruction === null || !hasMarkerBlock(instruction, NAME)) {
-    parts.push(`${instructionFile} (no ${NAME} marker block)`);
-  }
+  const gap = instructionGap(instructionFile, await ctx.readFile(instructionFile));
+  if (gap !== null) parts.push(gap);
   for (const [path] of generatedFiles(settings)) {
     if ((await ctx.readFile(path)) === null) parts.push(path);
   }
@@ -85,17 +103,37 @@ function notBuiltOutcome(parts: string[]): Outcome {
   return notRun("not-established", message, [], []);
 }
 
+/**
+ * Saves the scan record and returns the outcome to report: the same one, or, when the save
+ * fails, a `not-established` one that also says how the check had ended.
+ */
+async function saveScanRecord(
+  ctx: EvalCtx,
+  settings: DeterministicToolsConfig,
+  outcome: Outcome,
+  evidencePaths: string[],
+): Promise<Outcome> {
+  const rel = artifactPaths(settings).recordWork;
+  try {
+    evidencePaths.push(await ctx.writeWorkFile(rel, `${JSON.stringify(outcome.scan, null, 2)}\n`));
+    return outcome;
+  } catch (error) {
+    const unsaved = unsavedEvidence(rel, error);
+    const ended = outcome.gap === null ? outcome.state : `${outcome.state}: ${outcome.gap}`;
+    unsaved.interpreted.push(`before the save failed, the check ended ${ended}`);
+    return unsaved;
+  }
+}
+
 async function record(
   ctx: EvalCtx,
   settings: DeterministicToolsConfig | undefined,
-  outcome: Outcome,
+  checked: Outcome,
   evidence: { observed: string[]; evidencePaths: string[] },
 ): Promise<ResultRecord> {
   const evidencePaths = [...evidence.evidencePaths];
-  if (settings !== undefined) {
-    const content = `${JSON.stringify(outcome.scan, null, 2)}\n`;
-    evidencePaths.push(await ctx.writeWorkFile(artifactPaths(settings).recordWork, content));
-  }
+  const outcome =
+    settings === undefined ? checked : await saveScanRecord(ctx, settings, checked, evidencePaths);
   return {
     component: NAME,
     state: outcome.state,

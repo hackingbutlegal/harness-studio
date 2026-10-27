@@ -19,19 +19,34 @@ function byPosition(a: SemgrepResult, b: SemgrepResult): number {
   return a.startOffset - b.startOffset || a.endOffset - b.endOffset;
 }
 
-function lineAt(bytes: Buffer, offset: number): number {
-  let line = 1;
-  for (let i = 0; i < offset; i += 1) {
-    if (bytes[i] === NEWLINE) line += 1;
+/** A matched file's bytes and the byte offset where each of its lines starts. */
+type SourceBytes = { bytes: Buffer; lineStarts: number[] };
+
+function indexLines(bytes: Buffer): SourceBytes {
+  const lineStarts = [0];
+  for (let at = bytes.indexOf(NEWLINE); at !== -1; at = bytes.indexOf(NEWLINE, at + 1)) {
+    lineStarts.push(at + 1);
   }
-  return line;
+  return { bytes, lineStarts };
+}
+
+/** The 0-based index of the line holding `offset`: the last line start at or before it. */
+function lineIndex(lineStarts: readonly number[], offset: number): number {
+  let low = 0;
+  let high = lineStarts.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if ((lineStarts[mid] ?? 0) <= offset) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
 
 async function readBytes(
   ctx: EvalCtx,
   path: string,
   hashes: ReadonlyMap<string, string>,
-): Promise<Buffer | string> {
+): Promise<SourceBytes | string> {
   let content: string | null;
   try {
     content = await ctx.readFile(path);
@@ -43,7 +58,7 @@ async function readBytes(
   if (expected !== undefined && sha256(content) !== expected) {
     return `${path} changed after the scan`;
   }
-  return Buffer.from(content, "utf8");
+  return indexLines(Buffer.from(content, "utf8"));
 }
 
 /**
@@ -51,17 +66,18 @@ async function readBytes(
  * prefix in bytes or in characters (the schema does not say which). An offset counted from
  * after a byte order mark lands 3 bytes early and fails this on every line after the first.
  */
-function columnFits(bytes: Buffer, offset: number, col: number): boolean {
-  const lineStart = offset === 0 ? 0 : bytes.lastIndexOf(NEWLINE, offset - 1) + 1;
-  const prefix = bytes.subarray(lineStart, offset);
+function columnFits(prefix: Buffer, col: number): boolean {
   return col === prefix.length + 1 || col === [...prefix.toString("utf8")].length + 1;
 }
 
-function expressionAt(bytes: Buffer, result: SemgrepResult): string | null {
+function expressionAt(source: SourceBytes, result: SemgrepResult): string | null {
+  const { bytes, lineStarts } = source;
   const { startOffset, endOffset, startLine, startCol } = result;
   if (startOffset >= endOffset || endOffset > bytes.length) return null;
-  if (lineAt(bytes, startOffset) !== startLine) return null;
-  if (!columnFits(bytes, startOffset, startCol)) return null;
+  const line = lineIndex(lineStarts, startOffset);
+  if (line + 1 !== startLine) return null;
+  const lineStart = lineStarts[line] ?? 0;
+  if (!columnFits(bytes.subarray(lineStart, startOffset), startCol)) return null;
   return bytes.subarray(startOffset, endOffset).toString("utf8");
 }
 
@@ -86,17 +102,17 @@ export async function buildInventory(
   results: readonly SemgrepResult[],
   hashes: ReadonlyMap<string, string>,
 ): Promise<InventoryOutcome> {
-  const files = new Map<string, Buffer>();
+  const files = new Map<string, SourceBytes>();
   const inventory: Inventory = { matches: [], positions: [] };
   for (const result of [...results].sort(byPosition)) {
-    let bytes = files.get(result.path);
-    if (bytes === undefined) {
+    let source = files.get(result.path);
+    if (source === undefined) {
       const read = await readBytes(ctx, result.path, hashes);
       if (typeof read === "string") return { ok: false, problem: read };
-      bytes = read;
-      files.set(result.path, bytes);
+      source = read;
+      files.set(result.path, source);
     }
-    const expression = expressionAt(bytes, result);
+    const expression = expressionAt(source, result);
     if (expression === null) {
       return {
         ok: false,

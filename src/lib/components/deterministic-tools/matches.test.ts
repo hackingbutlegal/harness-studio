@@ -99,6 +99,43 @@ describe("buildInventory", () => {
     expect(gone).toEqual({ ok: false, problem: `${FILE} no longer exists` });
   });
 
+  test("places matches on the first byte and on a last line without a newline", async () => {
+    const content = "a();\n\nb();";
+    const at = (startLine: number, startOffset: number): SemgrepResult => ({
+      path: FILE,
+      checkId: "rule",
+      startLine,
+      startCol: 1,
+      startOffset,
+      endOffset: startOffset + 3,
+    });
+    const files = { [FILE]: content };
+    const outcome = await inventoryOf([at(1, 0), at(3, 6)], files, new Map());
+    expect(outcome.ok && outcome.inventory.positions.map((p) => p.line)).toEqual([1, 3]);
+    expect(await inventoryOf([at(2, 6)], files, new Map())).toMatchObject({ ok: false });
+  });
+
+  test("finds the line of many matches in a large file without rescanning it each time", async () => {
+    const line = 'Process.Start("x");\n';
+    const count = 20_000;
+    const content = line.repeat(count);
+    const results: SemgrepResult[] = Array.from({ length: count }, (_, i) => ({
+      path: FILE,
+      checkId: "rule",
+      startLine: i + 1,
+      startCol: 1,
+      startOffset: i * line.length,
+      endOffset: i * line.length + line.length - 2,
+    }));
+    const world = await makeWorld();
+    world.files = { [FILE]: content };
+    const started = performance.now();
+    const outcome = await buildInventory(evalCtx(world), results, new Map());
+    const elapsedMs = performance.now() - started;
+    expect(outcome.ok && outcome.inventory.positions.at(-1)).toEqual({ path: FILE, line: count });
+    expect(elapsedMs).toBeLessThan(1_000);
+  });
+
   test("an empty result list is an empty inventory", async () => {
     expect(await inventoryOf([])).toEqual({ ok: true, inventory: { matches: [], positions: [] } });
   });

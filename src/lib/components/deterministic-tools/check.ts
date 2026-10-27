@@ -96,19 +96,44 @@ export function notRun(
   };
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Names each file whose content differs from the expected one; an unreadable file differs. */
+async function differing(ctx: EvalCtx, files: [string, string][]): Promise<string[]> {
+  const found: string[] = [];
+  for (const [path, content] of files) {
+    try {
+      if ((await ctx.readFile(path)) !== content) found.push(path);
+    } catch (error) {
+      found.push(`${path} (unreadable: ${truncate(errorText(error))})`);
+    }
+  }
+  return found;
+}
+
+/**
+ * Names the instruction file when its marker block is not what `plan()` would write now,
+ * including when the file cannot be read or its markers are malformed.
+ */
+async function markerDrift(run: CheckRun): Promise<string | null> {
+  const { ctx, settings } = run;
+  const file = ctx.cfg.agentInstructionFile;
+  try {
+    const instruction = (await ctx.readFile(file)) ?? "";
+    const planned = upsertMarkerBlock(instruction, NAME, instructionBody(settings));
+    return planned === instruction ? null : `${file} (${NAME} marker block)`;
+  } catch (error) {
+    return `${file} (${truncate(errorText(error))})`;
+  }
+}
+
 /** Lists generated files whose content differs from what `plan()` would write now. */
 async function driftedFiles(run: CheckRun): Promise<string[]> {
-  const { ctx, settings } = run;
-  const drifted: string[] = [];
-  for (const [path, content] of generatedFiles(settings)) {
-    if ((await ctx.readFile(path)) !== content) drifted.push(path);
-  }
-  const instructionFile = ctx.cfg.agentInstructionFile;
-  const instruction = (await ctx.readFile(instructionFile)) ?? "";
-  if (upsertMarkerBlock(instruction, NAME, instructionBody(settings)) !== instruction) {
-    drifted.push(`${instructionFile} (${NAME} marker block)`);
-  }
-  return drifted;
+  const drifted = await differing(run.ctx, generatedFiles(run.settings));
+  const marker = await markerDrift(run);
+  return marker === null ? drifted : [...drifted, marker];
 }
 
 async function checkDrift(run: CheckRun): Promise<Outcome | null> {
@@ -154,17 +179,79 @@ function regressionError(res: RunResult, problem: string | null, errors: string[
   return `semgrep reported ${errors.length} errors: ${truncate(errors.join("; "))}`;
 }
 
-function blockedBeforeScan(gap: string, next: string, question: string): Outcome {
+/** A blocked outcome with no inventory: no scan ran, or its result cannot be used. */
+function blockedNoInventory(gap: string, next: string, question: string): Outcome {
   const outcome = notRun("blocked", gap, [next], [question]);
   outcome.scan.analysis_status = "blocked";
   return outcome;
+}
+
+/** The generated files Semgrep reads: the rule and both regression cases. */
+function semgrepInputs(run: CheckRun): [string, string][] {
+  const { rule, shouldMatch, shouldNotMatch } = run.paths;
+  const inputs = new Set([rule, shouldMatch, shouldNotMatch]);
+  return generatedFiles(run.settings).filter(([path]) => inputs.has(path));
+}
+
+/**
+ * Reads the rule and both cases again after a scan. Semgrep read them while it ran, so one
+ * that differs now means the result may come from a different rule.
+ */
+async function checkInputsUnchanged(run: CheckRun): Promise<Outcome | null> {
+  const changed = await differing(run.ctx, semgrepInputs(run));
+  if (changed.length === 0) return null;
+  run.observed.push(...changed.map((path) => `changed during the scan: ${path}`));
+  return blockedNoInventory(
+    `rule or regression files changed during the scan: ${changed.join(", ")}`,
+    "Next permitted action: re-run the check while nothing edits the generated files; if " +
+      "they no longer match the plan, regenerate and apply first.",
+    "what edited the generated Semgrep files while the check ran?",
+  );
+}
+
+/**
+ * The outcome when `writeWorkFile` refuses or fails to save `.work/<rel>`: the file is then
+ * missing or left from an earlier run, so nothing may be read from it.
+ *
+ * Args:
+ *   rel: The path relative to `.work/`, as `writeWorkFile` took it.
+ *   error: What `writeWorkFile` threw.
+ *
+ * Returns:
+ *   A `not-established` outcome naming the path and the error.
+ */
+export function unsavedEvidence(rel: string, error: unknown): Outcome {
+  const outcome = notRun(
+    "not-established",
+    `cannot save .work/${rel}: ${truncate(errorText(error))}`,
+    [`.work/${rel} is missing or left from an earlier run; do not read this result from it`],
+    ["is a directory under .work/ a symlink, or is .work/ not writable?"],
+  );
+  outcome.scan.analysis_status = "blocked";
+  return outcome;
+}
+
+/** Runs one scan and saves its raw output; a change to Semgrep's inputs meanwhile blocks. */
+async function scanOnce(
+  run: CheckRun,
+  targets: string[],
+  timeoutMs: number,
+  rawWork: string,
+): Promise<RunResult | Outcome> {
+  const res = await semgrep(run, targets, timeoutMs);
+  try {
+    run.evidencePaths.push(await run.ctx.writeWorkFile(rawWork, res.stdout));
+  } catch (error) {
+    return unsavedEvidence(rawWork, error);
+  }
+  return (await checkInputsUnchanged(run)) ?? res;
 }
 
 function regressionVerdict(run: CheckRun, output: SemgrepOutput): Outcome | null {
   const { shouldMatch, shouldNotMatch } = run.paths;
   const unscanned = [shouldMatch, shouldNotMatch].filter((p) => !output.scanned.includes(p));
   if (unscanned.length > 0) {
-    return blockedBeforeScan(
+    return blockedNoInventory(
       `semgrep did not scan the regression case ${unscanned.join(", ")}`,
       `Next permitted action: set extensions[0] to an extension Semgrep maps to ` +
         `${run.settings.rule.languages.join(", ")}, then regenerate and apply.`,
@@ -192,13 +279,14 @@ function regressionVerdict(run: CheckRun, output: SemgrepOutput): Outcome | null
 
 async function checkRegression(run: CheckRun): Promise<Outcome | null> {
   const { shouldMatch, shouldNotMatch, regressionRawWork } = run.paths;
-  const res = await semgrep(run, [shouldMatch, shouldNotMatch], REGRESSION_TIMEOUT_MS);
-  run.evidencePaths.push(await run.ctx.writeWorkFile(regressionRawWork, res.stdout));
+  const cases = [shouldMatch, shouldNotMatch];
+  const res = await scanOnce(run, cases, REGRESSION_TIMEOUT_MS, regressionRawWork);
+  if ("state" in res) return res;
   const parsed = parseSemgrepJson(res.stdout);
   const errors = parsed.ok ? parsed.output.errors : [];
   if (!parsed.ok || res.code >= 2 || errors.length > 0) {
     const problem = parsed.ok ? null : parsed.problem;
-    return blockedBeforeScan(
+    return blockedNoInventory(
       `the regression scan failed: ${regressionError(res, problem, errors)}`,
       `Next permitted action: read .work/${regressionRawWork}, fix the rule in the ` +
         "app-owned config, then regenerate and apply.",
@@ -210,11 +298,11 @@ async function checkRegression(run: CheckRun): Promise<Outcome | null> {
 
 async function runScan(run: CheckRun): Promise<Outcome | ScanRun> {
   const { paths, settings } = run;
-  const res = await semgrep(run, settings.paths, SCAN_TIMEOUT_MS);
-  run.evidencePaths.push(await run.ctx.writeWorkFile(paths.rawWork, res.stdout));
+  const res = await scanOnce(run, settings.paths, SCAN_TIMEOUT_MS, paths.rawWork);
+  if ("state" in res) return res;
   const parsed = parseSemgrepJson(res.stdout);
   if (!parsed.ok) {
-    return blockedBeforeScan(
+    return blockedNoInventory(
       `the scan's output could not be read: ${parsed.problem} ` +
         `(exit ${res.code}: ${processDetail(res)})`,
       `Next permitted action: read .work/${paths.rawWork} and the error above, then re-run.`,
@@ -275,18 +363,28 @@ function scanBlockers(evidence: Evidence, rawPath: string): Blocker[] {
   return found;
 }
 
-function coverageBlockers(notScanned: string[]): Blocker[] {
-  if (notScanned.length === 0) return [];
-  return [
-    {
-      what: `${notScanned.length} expected files were not scanned: ${listed(notScanned)}`,
+function coverageBlockers(skipped: string[], absent: string[]): Blocker[] {
+  const found: Blocker[] = [];
+  if (skipped.length > 0) {
+    found.push({
+      what: `${skipped.length} expected files were not scanned: ${listed(skipped)}`,
       next:
         "Next permitted action: find why Semgrep skipped each file (an ignore rule such as " +
         "tests/ or *_test.go, a .semgrepignore, a size limit, or an extension the rule's " +
         "languages do not cover), then add the file itself to paths in the app-owned config " +
         `(named files bypass ignore rules) or record the gap; ${KEEP_TARGET}.`,
-    },
-  ];
+    });
+  }
+  if (absent.length > 0) {
+    found.push({
+      what: `${absent.length} tracked files are missing from the working tree: ${listed(absent)}`,
+      next:
+        "Next permitted action: if the files belong to the question, ask the repo owner to " +
+        "restore them (or widen the sparse checkout) and re-run; otherwise narrow paths in " +
+        `the app-owned config or record the gap; ${KEEP_TARGET}.`,
+    });
+  }
+  return found;
 }
 
 function matchLines(inventory: Inventory): string[] {
@@ -337,19 +435,21 @@ function scanRecord(evidence: Evidence, found: Blocker[], notScanned: string[]):
 
 /**
  * Classifies a completed scan: blocked on a source change, a scan error, an unreadable
- * match, or an expected file Semgrep did not scan; otherwise established, whatever the
- * match count, which is recorded for review and never counted as findings.
+ * match, an expected file Semgrep did not scan, or a tracked file missing from the working
+ * tree (deleted, or outside a sparse checkout); otherwise established, whatever the match
+ * count, which is recorded for review and never counted as findings.
  */
 function classify(run: CheckRun, evidence: Evidence): Outcome {
   const expected = [...evidence.before.files.keys()];
   const scanned = new Set(evidence.scan.output.scanned);
-  const notScanned = expected.filter((path) => !scanned.has(path)).sort();
+  const skipped = expected.filter((path) => !scanned.has(path)).sort();
+  const absent = [...evidence.before.deleted].sort();
   const found = [
     ...sourceBlockers(evidence),
     ...scanBlockers(evidence, `.work/${run.paths.rawWork}`),
-    ...coverageBlockers(notScanned),
+    ...coverageBlockers(skipped, absent),
   ];
-  const scan = scanRecord(evidence, found, notScanned);
+  const scan = scanRecord(evidence, found, [...skipped, ...absent].sort());
   run.observed.push(...matchLines(scan));
   if (found.length > 0) return blockedOutcome(found, scan);
   const seen = scan.matches.length;
@@ -372,7 +472,7 @@ function classify(run: CheckRun, evidence: Evidence): Outcome {
 
 function expectedLine(settings: DeterministicToolsConfig, state: SourceState): string {
   const deleted =
-    state.deleted.length === 0 ? "" : `; ${state.deleted.length} deleted in the working tree`;
+    state.deleted.length === 0 ? "" : `; ${state.deleted.length} missing from the working tree`;
   return (
     `expected: ${state.files.size} tracked files ending in ${settings.extensions.join(", ")} ` +
     `under ${settings.paths.join(", ")}${deleted}; HEAD ${state.head}`
@@ -392,7 +492,7 @@ async function scanAndClassify(run: CheckRun): Promise<Outcome> {
     );
   }
   run.observed.push(expectedLine(settings, before.state));
-  if (before.state.files.size === 0) {
+  if (before.state.files.size === 0 && before.state.deleted.length === 0) {
     return notRun(
       "not-established",
       "no tracked files match the configured paths and extensions, so there is nothing to cover",

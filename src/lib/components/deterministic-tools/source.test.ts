@@ -42,7 +42,10 @@ async function put(files: Record<string, string>): Promise<void> {
   }
 }
 
-/** Fakes only semgrep: the regression cases pass and the scan skips the `skipped` files. */
+/**
+ * Fakes only semgrep: the regression cases pass and the scan reports every candidate file
+ * present on disk, except the `skipped` ones.
+ */
 const fakeSemgrep: Runner = async (cmd, args, opts) => {
   if (cmd === "git") return defaultRunner(cmd, args, opts);
   if (cmd === "semgrep") return { code: 0, stdout: "1.140.0\n", stderr: "" };
@@ -53,11 +56,12 @@ const fakeSemgrep: Runner = async (cmd, args, opts) => {
     return semgrepOut([result], [PATHS.shouldMatch, PATHS.shouldNotMatch]);
   }
   const runner = hit("src/Jobs/Runner.cs", await read("src/Jobs/Runner.cs"), "Process.Start");
-  const scanned = ["src/Jobs/Runner.cs", "src/Api/Clean.cs", GAP, "src/Untracked.cs"];
-  return semgrepOut(
-    [runner],
-    scanned.filter((path) => !skipped.includes(path)),
-  );
+  const candidates = [...Object.keys(FILES), "src/Untracked.cs"].filter((p) => p.endsWith(".cs"));
+  const scanned: string[] = [];
+  for (const path of candidates) {
+    if (!skipped.includes(path) && (await readRepoFile(repo, path)) !== null) scanned.push(path);
+  }
+  return semgrepOut([runner], scanned);
 };
 
 function realCtx(settings = SETTINGS): EvalCtx {
@@ -109,43 +113,83 @@ describe("captureSourceState against a real git repo", () => {
     expect(result.state.head).toMatch(/^[0-9a-f]{40}$/);
   });
 
-  test("detects a second edit to an already-modified file, which git status hides", async () => {
+  test("detects a second edit to an already-modified file by its content hash", async () => {
     await put({ "src/Api/Clean.cs": "class Clean { int a; }\n" });
     const ctx = realCtx();
     const before = await captureSourceState(ctx, SETTINGS, new Set());
     await put({ "src/Api/Clean.cs": "class Clean { int b; }\n" });
     const after = await captureSourceState(ctx, SETTINGS, new Set());
     if (!before.ok || !after.ok) throw new Error("state capture failed");
-    expect(before.state.statusHash).toBe(after.state.statusHash);
+    expect(before.state.untrackedHash).toBe(after.state.untrackedHash);
     expect(sourceChanges(before.state, after.state)).toEqual([
       "1 expected files changed or appeared: src/Api/Clean.cs",
     ]);
   });
+
+  test("detects an untracked file that appears under the scan roots", async () => {
+    const ctx = realCtx();
+    const before = await captureSourceState(ctx, SETTINGS, new Set());
+    await put({ "src/Later.txt": "notes\n", ".work/scans/x.json": "{}\n" });
+    const after = await captureSourceState(ctx, SETTINGS, new Set());
+    if (!before.ok || !after.ok) throw new Error("state capture failed");
+    expect(sourceChanges(before.state, after.state)).toEqual([
+      "untracked files under the scan roots changed",
+    ]);
+  });
+
+  test("never runs a clean filter the repo's git config defines", async () => {
+    const marker = join(repo, ".git", "filter-ran");
+    await git("config", "filter.probe.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
+    await put({ ".gitattributes": "*.cs filter=probe\n" });
+    await put({ "src/Api/Clean.cs": "class Cl3an { }\n" });
+    const result = await captureSourceState(realCtx(), SETTINGS, new Set());
+    expect(result.ok).toBe(true);
+    await expect(readFile(marker, "utf8")).rejects.toThrow(/ENOENT/);
+  });
 });
+
+async function applyPlan(ctx: EvalCtx): Promise<void> {
+  const plan = await deterministicTools.plan(genCtx({}, ctx.cfg));
+  await put(Object.fromEntries(plan.changes.map((c) => [c.path, c.after])));
+}
 
 describe("deterministicTools.evaluate against a real git repo", () => {
   test("a tracked file the scan skipped blocks the result: the testutil gap", async () => {
-    const plan = await deterministicTools.plan(genCtx({}, realCtx().cfg));
-    await put(Object.fromEntries(plan.changes.map((c) => [c.path, c.after])));
+    await applyPlan(realCtx());
     const r = await deterministicTools.evaluate(realCtx());
     expect(r.state).toBe("blocked");
     expect(r.gap).toBe(`1 expected files were not scanned: ${GAP}`);
+    expect(r.interpreted).toContain(
+      "1 tracked files are missing from the working tree: src/Gone.cs",
+    );
     const saved = JSON.parse(await readFile(join(repo, ".work", PATHS.recordWork), "utf8"));
     expect(saved).toMatchObject({
       analysis_status: "blocked",
       coverage_complete: false,
       needs_review: true,
-      not_scanned: [GAP],
+      not_scanned: ["src/Gone.cs", GAP],
       matches: [{ path: "src/Jobs/Runner.cs", api: SETTINGS.rule.id, expression: "Process.Start" }],
       positions: [{ path: "src/Jobs/Runner.cs", line: 1 }],
     });
   });
 
+  test("a tracked file outside a sparse checkout blocks the result", async () => {
+    skipped = [];
+    await git("checkout", "--", "src/Gone.cs");
+    await git("sparse-checkout", "set", "--no-cone", "/*", "!/src/Api/");
+    await applyPlan(realCtx());
+    const r = await deterministicTools.evaluate(realCtx());
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("1 tracked files are missing from the working tree: src/Api/Clean.cs");
+    const saved = JSON.parse(await readFile(join(repo, ".work", PATHS.recordWork), "utf8"));
+    expect(saved).toMatchObject({ coverage_complete: false, not_scanned: ["src/Api/Clean.cs"] });
+  });
+
   test("evidence the check writes under .work/ is not a source change", async () => {
     skipped = [];
+    await git("checkout", "--", "src/Gone.cs");
     const ctx = realCtx({ ...SETTINGS, paths: ["."] });
-    const plan = await deterministicTools.plan(genCtx({}, ctx.cfg));
-    await put(Object.fromEntries(plan.changes.map((c) => [c.path, c.after])));
+    await applyPlan(ctx);
     const r = await deterministicTools.evaluate(ctx);
     expect(r.gap).toBeNull();
     expect(r.state).toBe("established");
