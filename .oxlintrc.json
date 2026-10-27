@@ -2,5 +2,18 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "import", "unicorn"],
   "categories": { "correctness": "error" },
+  "rules": {
+    "eslint/complexity": ["error", 8],
+    "eslint/max-lines-per-function": ["error", 100],
+    "eslint/max-params": ["error", 5],
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          { "group": ["../**"], "message": "Use the @/ alias instead of relative parent imports." }
+        ]
+      }
+    ]
+  },
   "ignorePatterns": [".next", "node_modules", "next-env.d.ts"]
 }
