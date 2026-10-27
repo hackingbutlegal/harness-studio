@@ -18,7 +18,14 @@ export class ApiError extends Error {
   }
 }
 
+const STALE_TOKEN =
+  "The token is from an earlier server launch. Open the new link from the terminal, or paste " +
+  "the new token at the top of the page.";
+
 function messageOf(status: number, body: unknown): string {
+  if (status === 401 && (body as { reason?: unknown } | null)?.reason === "token mismatch") {
+    return STALE_TOKEN;
+  }
   if (body !== null && typeof body === "object") {
     const record = body as { error?: unknown; reason?: unknown };
     if (typeof record.error === "string") return record.error;
