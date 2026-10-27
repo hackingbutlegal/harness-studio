@@ -1,0 +1,187 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useState } from "react";
+
+import type { EvaluateAllResult, TargetView } from "@/lib/api/views";
+import { COMPONENT_STATES } from "@/lib/evidence/states";
+import type { Summary, SummaryRow } from "@/lib/report/summary";
+import { api, errorText } from "@/ui/api";
+import { LabControls } from "@/ui/lab";
+import { shortTime } from "@/ui/settings";
+import { StateMark, stateLabel } from "@/ui/state-mark";
+import { useToken } from "@/ui/token-context";
+import { useLoad } from "@/ui/use-load";
+
+function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
+  const top = summary.topGap;
+  if (top === null) {
+    return (
+      <section className="fix-first" aria-label="Top gap">
+        <p className="fix-first__lead">Nothing to fix first: every component is established.</p>
+      </section>
+    );
+  }
+  const title = view.components.find((c) => c.name === top.component)?.title ?? top.component;
+  const dependents = top.dependents.length;
+  return (
+    <section className="fix-first" aria-label="Top gap">
+      <p className="fix-first__lead">
+        Fix first: {title} is {stateLabel(top.state)}.
+      </p>
+      <p className="fix-first__gap">{top.gap}</p>
+      {dependents > 0 && (
+        <p>
+          {dependents === 1 ? "1 component depends" : `${dependents} components depend`} on it (
+          {top.dependents.join(", ")}). Their checks are unproven until this is fixed.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Tally({ summary }: { summary: Summary }) {
+  return (
+    <ul className="tally" aria-label="Components by state">
+      {COMPONENT_STATES.map((state) => (
+        <li key={state}>
+          <strong>{summary.tuple[state]}</strong> <StateMark state={state} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RegisterRow({ row, targetId }: { row: SummaryRow; targetId: string }) {
+  const href = `/targets/${encodeURIComponent(targetId)}/${row.component}`;
+  return (
+    <tr>
+      <td>
+        <Link href={href}>{row.title}</Link>
+      </td>
+      <td>
+        <StateMark state={row.state} />
+      </td>
+      <td className="register__gap">
+        {row.gap ?? "-"}
+        {row.unprovenDependencies.length > 0 && (
+          <p className="hint">Depends on {row.unprovenDependencies.join(", ")}, not established.</p>
+        )}
+      </td>
+      <td>
+        {row.ranAt === null ? "never" : <time dateTime={row.ranAt}>{shortTime(row.ranAt)}</time>}
+      </td>
+    </tr>
+  );
+}
+
+function Register({ summary, targetId }: { summary: Summary; targetId: string }) {
+  return (
+    <div className="scroll-x">
+      <table className="register">
+        <thead>
+          <tr>
+            <th scope="col">Component</th>
+            <th scope="col">State</th>
+            <th scope="col">Gap</th>
+            <th scope="col">Last check</th>
+          </tr>
+        </thead>
+        <tbody>
+          {summary.rows.map((row) => (
+            <RegisterRow key={row.component} row={row} targetId={targetId} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function EvaluateAll({ targetId, onDone }: { targetId: string; onDone: () => void }) {
+  const { token } = useToken();
+  const [running, setRunning] = useState(false);
+  const [outcome, setOutcome] = useState<EvaluateAllResult | string | null>(null);
+  const run = async () => {
+    if (token === null) return;
+    setRunning(true);
+    try {
+      setOutcome(await api.evaluateAll(token, targetId));
+      onDone();
+    } catch (error) {
+      setOutcome(errorText(error));
+    } finally {
+      setRunning(false);
+    }
+  };
+  return (
+    <div className="field">
+      <div className="actions">
+        <button type="button" className="button" disabled={token === null || running} onClick={run}>
+          {running ? "Running every built check" : "Evaluate all"}
+        </button>
+        <span className="hint">
+          Runs the live check of every built component, in dependency order.
+        </span>
+      </div>
+      {typeof outcome === "string" && <p className="notice notice--error">{outcome}</p>}
+      {outcome !== null && typeof outcome !== "string" && (
+        <p className="hint">
+          Report written to <code>{outcome.reportPath}</code> at revision{" "}
+          <code>{outcome.targetRevision}</code>.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function TargetHeader({ view }: { view: TargetView }) {
+  const { config } = view;
+  return (
+    <section className="field">
+      <h1>{config.label}</h1>
+      <dl className="meta">
+        <div>
+          <dt>Repo</dt>
+          <dd className="mono">{config.repoPath}</dd>
+        </div>
+        <div>
+          <dt>Task</dt>
+          <dd>{config.task}</dd>
+        </div>
+        <div>
+          <dt>Runtime</dt>
+          <dd>{config.orchestration.adapter}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+/** One target: what to fix first, every component's state, evaluate all, and the lab. */
+export function Dashboard({ targetId }: { targetId: string }) {
+  const fetchView = useCallback(() => api.target(targetId), [targetId]);
+  const [view, reload] = useLoad(fetchView);
+  if (view.status === "loading") return <p className="hint">Loading target</p>;
+  if (view.status === "error") {
+    return (
+      <p className="notice notice--error">
+        Could not load target {targetId}: {view.message}
+      </p>
+    );
+  }
+  const { summary } = view.data;
+  return (
+    <>
+      <TargetHeader view={view.data} />
+      <FixFirst summary={summary} view={view.data} />
+      <section className="sheet" aria-labelledby="components-heading">
+        <h2 id="components-heading">Components</h2>
+        <Tally summary={summary} />
+        <Register summary={summary} targetId={targetId} />
+        <p className="hint">Baseline comparison: {summary.baseline}.</p>
+        <EvaluateAll targetId={targetId} onDone={reload} />
+      </section>
+      <LabControls targetId={targetId} />
+    </>
+  );
+}

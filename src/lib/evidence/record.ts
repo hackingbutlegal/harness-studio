@@ -2,17 +2,10 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { COMPONENT_STATES, type ComponentState } from "@/lib/evidence/states";
 import { writeFileAtomic } from "@/lib/fs/atomic";
 
-export const COMPONENT_STATES = [
-  "established",
-  "blocked",
-  "failed",
-  "not-established",
-  "not-needed",
-] as const;
-
-export type ComponentState = (typeof COMPONENT_STATES)[number];
+export { COMPONENT_STATES, type ComponentState };
 
 export interface ResultRecord {
   component: string;
