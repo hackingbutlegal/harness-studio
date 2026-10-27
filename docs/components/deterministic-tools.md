@@ -95,9 +95,12 @@ The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
    No match on should-match, or a match on should-not-match: `failed`. The main scan does
    not run.
 6. The main scan over `paths`, saved raw to `.work/scans/<id>.raw.json`.
-7. Each match's complete expression is read from the file between the reported byte
+7. After each of the two scans the rule and both cases are read again and compared with
+   what plan produces. Any difference: `blocked` ("rule or regression files changed during
+   the scan"), with no inventory, since Semgrep may have read the changed file.
+8. Each match's complete expression is read from the file between the reported byte
    offsets; the start must agree with the reported line and column.
-8. Source state after, compared with the state before.
+9. Source state after, compared with the state before.
 
 | State             | Condition                                                                  |
 | ----------------- | -------------------------------------------------------------------------- |
@@ -107,9 +110,10 @@ The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
 | `not-established` | Not built, semgrep missing, a git failure, or no expected files.           |
 
 The blockers are: Semgrep exit 2 or higher, any `errors[]` entry, output that is not
-Semgrep's JSON, a match span that does not fit the file, an expected file that was not
-scanned, a tracked file missing from the working tree, and a source change during the scan. Each is listed with a next permitted action;
-the first is the record's `gap`.
+Semgrep's JSON, a rule or case that changed during a scan, a match span that does not fit
+the file, an expected file that was not scanned, a tracked file missing from the working
+tree, and a source change during the scan. Each is listed with a next permitted action; the
+first is the record's `gap`.
 
 ## The saved comparison
 
@@ -159,6 +163,8 @@ outlives the run that replaced it:
   proof the API is absent in forms the patterns miss.
 - Coverage counts tracked files only. Untracked files Semgrep scans can add matches, but are
   watched by name (through `git status`), not by content.
+- Changes are found by comparing before and after. A rule, case or source file that is
+  edited and then restored while a scan runs is not detected.
 - Semgrep's own `extra.lines` snippet reads "requires login" in logged-out runs since
   1.100.0, so the expression comes from the file's bytes. The check assumes byte offsets count
   from the first byte of the file; a match whose offset disagrees with its reported column is

@@ -134,8 +134,8 @@ function resultSection(settings: DeterministicToolsConfig): string[] {
       "`needs_review` is `false`.",
     "- `blocked` means the scan errored, an expected file was not scanned (listed in " +
       "`not_scanned`, for example one an ignore rule hides or one missing from the working " +
-      "tree) or the source changed during the scan. Record it and stop; do not edit ignore " +
-      "files or sources to make the scan pass.",
+      "tree), or the source, the rule or its cases changed during the scan. Record it and " +
+      "stop; do not edit ignore files or sources to make the scan pass.",
     "",
     "### What the check proves",
     "",

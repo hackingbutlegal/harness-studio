@@ -7,6 +7,7 @@ import {
   fullScan,
   hit,
   makeWorld,
+  passingRegression,
   PATHS,
   scanCalls,
   scanRecord,
@@ -248,6 +249,60 @@ describe("deterministicTools.evaluate when the source moves", () => {
     expect(r.state).toBe("blocked");
     expect(r.gap).toMatch(/^source changed during scanning: HEAD moved from 0123/);
     expect(r.gap).toContain("git status output changed");
+  });
+});
+
+describe("deterministicTools.evaluate when Semgrep's inputs change during a scan", () => {
+  test("a rule edited during the main scan blocks without an inventory", async () => {
+    const world = await makeWorld();
+    world.scan = (w) => {
+      const out = fullScan(w);
+      w.files[PATHS.rule] = `${w.files[PATHS.rule] ?? ""}# edited\n`;
+      return out;
+    };
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe(`rule or regression files changed during the scan: ${PATHS.rule}`);
+    expect(r.observed).toContain(`changed during the scan: ${PATHS.rule}`);
+    expect(scanRecord(world)).toMatchObject({
+      analysis_status: "blocked",
+      needs_review: null,
+      matches: [],
+    });
+  });
+
+  test("a case edited during the regression run blocks before the main scan", async () => {
+    const world = await makeWorld();
+    world.regression = (w) => {
+      const out = passingRegression(w);
+      w.files[PATHS.shouldNotMatch] = 'class X { void R() { Process.Start("ls"); } }\n';
+      return out;
+    };
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe(`rule or regression files changed during the scan: ${PATHS.shouldNotMatch}`);
+    expect(scanCalls(world)).toHaveLength(1);
+  });
+
+  test("a rule that cannot be read back after the scan counts as changed", async () => {
+    const world = await makeWorld();
+    const ctx = evalCtx(world);
+    let scanned = false;
+    world.scan = (w) => {
+      scanned = true;
+      return fullScan(w);
+    };
+    const read = ctx.readFile;
+    ctx.readFile = async (p) => {
+      if (scanned && p === PATHS.rule) throw new Error("it resolves outside the repo");
+      return read(p);
+    };
+    const r = await deterministicTools.evaluate(ctx);
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe(
+      "rule or regression files changed during the scan: " +
+        `${PATHS.rule} (unreadable: it resolves outside the repo)`,
+    );
   });
 });
 

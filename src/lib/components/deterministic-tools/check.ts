@@ -96,13 +96,27 @@ export function notRun(
   };
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Names each file whose content differs from the expected one; an unreadable file differs. */
+async function differing(ctx: EvalCtx, files: [string, string][]): Promise<string[]> {
+  const found: string[] = [];
+  for (const [path, content] of files) {
+    try {
+      if ((await ctx.readFile(path)) !== content) found.push(path);
+    } catch (error) {
+      found.push(`${path} (unreadable: ${truncate(errorText(error))})`);
+    }
+  }
+  return found;
+}
+
 /** Lists generated files whose content differs from what `plan()` would write now. */
 async function driftedFiles(run: CheckRun): Promise<string[]> {
   const { ctx, settings } = run;
-  const drifted: string[] = [];
-  for (const [path, content] of generatedFiles(settings)) {
-    if ((await ctx.readFile(path)) !== content) drifted.push(path);
-  }
+  const drifted = await differing(ctx, generatedFiles(settings));
   const instructionFile = ctx.cfg.agentInstructionFile;
   const instruction = (await ctx.readFile(instructionFile)) ?? "";
   if (upsertMarkerBlock(instruction, NAME, instructionBody(settings)) !== instruction) {
@@ -154,17 +168,53 @@ function regressionError(res: RunResult, problem: string | null, errors: string[
   return `semgrep reported ${errors.length} errors: ${truncate(errors.join("; "))}`;
 }
 
-function blockedBeforeScan(gap: string, next: string, question: string): Outcome {
+/** A blocked outcome with no inventory: no scan ran, or its result cannot be used. */
+function blockedNoInventory(gap: string, next: string, question: string): Outcome {
   const outcome = notRun("blocked", gap, [next], [question]);
   outcome.scan.analysis_status = "blocked";
   return outcome;
+}
+
+/** The generated files Semgrep reads: the rule and both regression cases. */
+function semgrepInputs(run: CheckRun): [string, string][] {
+  const { rule, shouldMatch, shouldNotMatch } = run.paths;
+  const inputs = new Set([rule, shouldMatch, shouldNotMatch]);
+  return generatedFiles(run.settings).filter(([path]) => inputs.has(path));
+}
+
+/**
+ * Reads the rule and both cases again after a scan. Semgrep read them while it ran, so one
+ * that differs now means the result may come from a different rule.
+ */
+async function checkInputsUnchanged(run: CheckRun): Promise<Outcome | null> {
+  const changed = await differing(run.ctx, semgrepInputs(run));
+  if (changed.length === 0) return null;
+  run.observed.push(...changed.map((path) => `changed during the scan: ${path}`));
+  return blockedNoInventory(
+    `rule or regression files changed during the scan: ${changed.join(", ")}`,
+    "Next permitted action: re-run the check while nothing edits the generated files; if " +
+      "they no longer match the plan, regenerate and apply first.",
+    "what edited the generated Semgrep files while the check ran?",
+  );
+}
+
+/** Runs one scan and saves its raw output; a change to Semgrep's inputs meanwhile blocks. */
+async function scanOnce(
+  run: CheckRun,
+  targets: string[],
+  timeoutMs: number,
+  rawWork: string,
+): Promise<RunResult | Outcome> {
+  const res = await semgrep(run, targets, timeoutMs);
+  run.evidencePaths.push(await run.ctx.writeWorkFile(rawWork, res.stdout));
+  return (await checkInputsUnchanged(run)) ?? res;
 }
 
 function regressionVerdict(run: CheckRun, output: SemgrepOutput): Outcome | null {
   const { shouldMatch, shouldNotMatch } = run.paths;
   const unscanned = [shouldMatch, shouldNotMatch].filter((p) => !output.scanned.includes(p));
   if (unscanned.length > 0) {
-    return blockedBeforeScan(
+    return blockedNoInventory(
       `semgrep did not scan the regression case ${unscanned.join(", ")}`,
       `Next permitted action: set extensions[0] to an extension Semgrep maps to ` +
         `${run.settings.rule.languages.join(", ")}, then regenerate and apply.`,
@@ -192,13 +242,14 @@ function regressionVerdict(run: CheckRun, output: SemgrepOutput): Outcome | null
 
 async function checkRegression(run: CheckRun): Promise<Outcome | null> {
   const { shouldMatch, shouldNotMatch, regressionRawWork } = run.paths;
-  const res = await semgrep(run, [shouldMatch, shouldNotMatch], REGRESSION_TIMEOUT_MS);
-  run.evidencePaths.push(await run.ctx.writeWorkFile(regressionRawWork, res.stdout));
+  const cases = [shouldMatch, shouldNotMatch];
+  const res = await scanOnce(run, cases, REGRESSION_TIMEOUT_MS, regressionRawWork);
+  if ("state" in res) return res;
   const parsed = parseSemgrepJson(res.stdout);
   const errors = parsed.ok ? parsed.output.errors : [];
   if (!parsed.ok || res.code >= 2 || errors.length > 0) {
     const problem = parsed.ok ? null : parsed.problem;
-    return blockedBeforeScan(
+    return blockedNoInventory(
       `the regression scan failed: ${regressionError(res, problem, errors)}`,
       `Next permitted action: read .work/${regressionRawWork}, fix the rule in the ` +
         "app-owned config, then regenerate and apply.",
@@ -210,11 +261,11 @@ async function checkRegression(run: CheckRun): Promise<Outcome | null> {
 
 async function runScan(run: CheckRun): Promise<Outcome | ScanRun> {
   const { paths, settings } = run;
-  const res = await semgrep(run, settings.paths, SCAN_TIMEOUT_MS);
-  run.evidencePaths.push(await run.ctx.writeWorkFile(paths.rawWork, res.stdout));
+  const res = await scanOnce(run, settings.paths, SCAN_TIMEOUT_MS, paths.rawWork);
+  if ("state" in res) return res;
   const parsed = parseSemgrepJson(res.stdout);
   if (!parsed.ok) {
-    return blockedBeforeScan(
+    return blockedNoInventory(
       `the scan's output could not be read: ${parsed.problem} ` +
         `(exit ${res.code}: ${processDetail(res)})`,
       `Next permitted action: read .work/${paths.rawWork} and the error above, then re-run.`,
