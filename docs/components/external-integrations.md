@@ -99,7 +99,7 @@ The fresh fetch decides the state.
 | `established`     | HTTP 2xx, `full_name` equals the slug (case-insensitively; the observed value is recorded), every required field present and not `null`, script unchanged.                            |
 | `blocked`         | Transport failure (curl non-zero or timed out), non-2xx status, a body that is not JSON, wrong identity, or a missing field. Carries the observed output and a next permitted action. |
 | `failed`          | `scripts/gh-fact.sh` differs from the generated content. It is not run and nothing is fetched.                                                                                        |
-| `not-established` | Not built, no config entry, no slug configured and no GitHub origin remote, or curl not installed.                                                                                    |
+| `not-established` | Not built (a malformed marker block counts as missing and is named), no config entry, no slug configured and no GitHub origin remote, or curl not installed.                          |
 
 When GitHub answered (any status), evaluate writes, under `.work/integrations/`:
 

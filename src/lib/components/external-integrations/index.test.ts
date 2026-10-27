@@ -233,6 +233,15 @@ describe("externalIntegrations.missing", () => {
     ]);
     expect(await externalIntegrations.missing(genCtx(await built(DERIVED)))).toEqual([]);
   });
+
+  test("a malformed marker block is a missing part with the reason, not a throw", async () => {
+    const files = await built(DERIVED);
+    files["CLAUDE.md"] = `${files["CLAUDE.md"]}<!-- harness-studio:external-integrations -->\n`;
+    const parts = await externalIntegrations.missing(genCtx(files));
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatch(/^CLAUDE\.md \(malformed marker block for component "external-/);
+    expect(parts[0]).toMatch(/found 2 open and 1 close; fix the markers by hand\)$/);
+  });
 });
 
 describe("externalIntegrations.evaluate when it cannot observe", () => {
@@ -245,6 +254,19 @@ describe("externalIntegrations.evaluate when it cannot observe", () => {
     expect(r.state).toBe("not-established");
     expect(r.gap).toBe(message);
     expect(r.targetRevision).toBe(SHA);
+    expect(h.calls.map((c) => c.args)).toEqual([REV_PARSE]);
+  });
+
+  test("a malformed marker block: not-established naming it, without fetching", async () => {
+    const files = await built(DERIVED);
+    files["CLAUDE.md"] = `<!-- /harness-studio:external-integrations -->\n${files["CLAUDE.md"]}`;
+    const h = harness(DERIVED, files, { remote: GITHUB_ORIGIN, fetch: http(REPO) });
+    const r = await externalIntegrations.evaluate(h.ctx);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(
+      /^component not built: CLAUDE\.md \(malformed marker block for component/,
+    );
+    expect(r.gap).toMatch(/found 1 open and 2 close; fix the markers by hand\); run Generate/);
     expect(h.calls.map((c) => c.args)).toEqual([REV_PARSE]);
   });
 

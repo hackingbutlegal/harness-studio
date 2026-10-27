@@ -116,17 +116,26 @@ export function instructionBody(cfg: TargetConfig, settings: Settings): string {
   return body;
 }
 
+function markerProblem(instruction: string | null): string | undefined {
+  try {
+    if (instruction !== null && hasMarkerBlock(instruction, NAME)) return undefined;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `${message}; fix the markers by hand`;
+  }
+  return `no ${NAME} marker block`;
+}
+
 /**
- * Lists what `plan` would write that the repo lacks: the marker block and the script.
- * Reads files only; never runs a process.
+ * Lists what `plan` would write that the repo lacks: the marker block and the script. A
+ * malformed marker block is listed with the reason rather than thrown. Reads files only;
+ * never runs a process.
  */
 export async function missingParts(ctx: GenCtx): Promise<string[]> {
   const parts: string[] = [];
   const instructionFile = ctx.cfg.agentInstructionFile;
-  const instruction = await ctx.readFile(instructionFile);
-  if (instruction === null || !hasMarkerBlock(instruction, NAME)) {
-    parts.push(`${instructionFile} (no ${NAME} marker block)`);
-  }
+  const problem = markerProblem(await ctx.readFile(instructionFile));
+  if (problem !== undefined) parts.push(`${instructionFile} (${problem})`);
   if ((await ctx.readFile(SCRIPT_PATH)) === null) parts.push(SCRIPT_PATH);
   return parts;
 }
