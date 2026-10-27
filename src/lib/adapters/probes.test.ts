@@ -49,6 +49,9 @@ describe("tokenizeCommand", () => {
     [`a'b c'd`, ["ab cd"]],
     [`say ""`, ["say", ""]],
     ["echo $HOME *.ts", ["echo", "$HOME", "*.ts"]],
+    ["a\u00a0b c", ["a\u00a0b", "c"]],
+    ["a\\b c\\ d", ["a\\b", "c\\", "d"]],
+    ["a\r\nb", ["a", "b"]],
   ])("tokenizes %j", (command, expected) => {
     expect(tokenizeCommand(command)).toEqual(expected);
   });
@@ -99,6 +102,9 @@ describe("runProbes URL probes", () => {
       "-sS",
       "--max-time",
       "15",
+      "--proto",
+      "=http,https",
+      "--",
       "http://localhost:8080/health",
     ]);
     expect(results).toEqual([{ kind: "reach", ok: true, output: body }]);
@@ -114,6 +120,23 @@ describe("runProbes URL probes", () => {
     const results = await runProbes(cfgWith([URL_PROBE]), scriptedRunner([], { stdout: body }));
     expect(results).toEqual([{ kind: "reach", ok: false, output: body }]);
   });
+
+  test.each(["-K/etc/passwd", "file:///etc/passwd", "gopher://x", "HTTP://x", " http://x"])(
+    "refuses url %j without calling the runner",
+    async (url) => {
+      const calls: Call[] = [];
+      const probe: ReadinessProbe = { kind: "reach", run: { ...URL_PROBE.run, url } };
+      const results = await runProbes(cfgWith([probe]), scriptedRunner(calls, {}));
+      expect(calls).toHaveLength(0);
+      expect(results).toEqual([
+        {
+          kind: "reach",
+          ok: false,
+          output: expect.stringMatching(/only http:\/\/ and https:\/\//),
+        },
+      ]);
+    },
+  );
 
   test("reports stderr when curl fails", async () => {
     const run = scriptedRunner([], { code: 7, stderr: "curl: (7) Failed to connect\n" });

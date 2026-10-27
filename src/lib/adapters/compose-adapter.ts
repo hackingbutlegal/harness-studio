@@ -18,8 +18,17 @@ export interface ComposeAdapterDeps {
   writeFile: (path: string, content: string) => Promise<void>;
 }
 
-const psEntrySchema = z.object({ Service: z.string(), State: z.string() });
+const QUERY_TIMEOUT_MS = 60_000;
+const UP_TIMEOUT_MS = 600_000;
+const STOP_TIMEOUT_MS = 120_000;
+
+const psEntrySchema = z.object({
+  Service: z.string(),
+  State: z.string(),
+  Health: z.string().optional(),
+});
 const psOutputSchema = z.array(psEntrySchema);
+type PsEntry = z.infer<typeof psEntrySchema>;
 
 function requireHandle(cfg: TargetConfig, key: string): string {
   const value = cfg.orchestration.handle[key];
@@ -52,6 +61,31 @@ function overrideYaml(services: string[], runId: string): string {
   return `${lines.join("\n")}\n`;
 }
 
+function splitIds(stdout: string): string[] {
+  return stdout.split(/\s+/).filter((id) => id !== "");
+}
+
+async function refuseExistingProject(
+  cfg: TargetConfig,
+  base: string[],
+  run: Runner,
+): Promise<void> {
+  const listed = check(
+    "ps -q --all (existing project)",
+    await run(cfg.containerEngine, [...base, "ps", "-q", "--all"], {
+      cwd: cfg.repoPath,
+      timeoutMs: QUERY_TIMEOUT_MS,
+    }),
+  );
+  if (splitIds(listed.stdout).length > 0) {
+    const project = requireHandle(cfg, "project");
+    throw new Error(
+      `project "${project}" already has containers; adopt it (status/readiness only) ` +
+        "instead of starting",
+    );
+  }
+}
+
 async function start(
   deps: ComposeAdapterDeps,
   cfg: TargetConfig,
@@ -61,10 +95,10 @@ async function start(
   const label = runLabel(runId);
   const base = composeBase(cfg);
   const engine = cfg.containerEngine;
-  const opts = { cwd: cfg.repoPath };
+  const cwd = cfg.repoPath;
   const listed = check(
     "config --services",
-    await run(engine, [...base, "config", "--services"], opts),
+    await run(engine, [...base, "config", "--services"], { cwd, timeoutMs: QUERY_TIMEOUT_MS }),
   );
   const named = listed.stdout
     .split("\n")
@@ -73,25 +107,30 @@ async function start(
   if (named.length === 0) {
     throw new Error(`compose adapter: config --services listed no services for "${cfg.id}"`);
   }
+  await refuseExistingProject(cfg, base, run);
   const overridePath = join(cfg.repoPath, ".work", `compose-override.${runId}.yml`);
   await deps.writeFile(overridePath, overrideYaml(named, runId));
-  check("up -d", await run(engine, [...base, "-f", overridePath, "up", "-d"], opts));
+  const upArgs = [...base, "-f", overridePath, "up", "-d"];
+  check("up -d", await run(engine, upArgs, { cwd, timeoutMs: UP_TIMEOUT_MS }));
   return { runId, label };
 }
 
 async function stop(cfg: TargetConfig, runId: string, run: Runner): Promise<void> {
   const filter = `label=${runLabel(runId)}`;
   const engine = cfg.containerEngine;
-  const opts = { cwd: cfg.repoPath };
-  const listed = check("ps (run label)", await run(engine, ["ps", "-q", "--filter", filter], opts));
-  const ids = listed.stdout.split(/\s+/).filter((id) => id !== "");
+  const cwd = cfg.repoPath;
+  const listed = check(
+    "ps (run label)",
+    await run(engine, ["ps", "-q", "--filter", filter], { cwd, timeoutMs: QUERY_TIMEOUT_MS }),
+  );
+  const ids = splitIds(listed.stdout);
   if (ids.length === 0) {
     return;
   }
-  check("stop", await run(engine, ["stop", ...ids], opts));
+  check("stop", await run(engine, ["stop", ...ids], { cwd, timeoutMs: STOP_TIMEOUT_MS }));
 }
 
-function parsePsOutput(stdout: string): z.infer<typeof psOutputSchema> {
+function parsePsOutput(stdout: string): PsEntry[] {
   const trimmed = stdout.trim();
   if (trimmed.startsWith("[")) {
     return psOutputSchema.parse(JSON.parse(trimmed));
@@ -100,15 +139,31 @@ function parsePsOutput(stdout: string): z.infer<typeof psOutputSchema> {
   return psOutputSchema.parse(lines.map((line) => JSON.parse(line)));
 }
 
+function isHealthyRunning(entry: PsEntry): boolean {
+  return entry.State === "running" && entry.Health !== "unhealthy";
+}
+
+function describeEntry(entry: PsEntry): string {
+  const health = entry.Health === undefined || entry.Health === "" ? "" : ` (${entry.Health})`;
+  return `${entry.Service}: ${entry.State}${health}`;
+}
+
+/**
+ * Reports the compose project's state, including stopped containers (`ps --all`).
+ *
+ * `running` is true only when at least one container exists and every one has
+ * `State === "running"` and is not `Health === "unhealthy"`.
+ */
 async function status(cfg: TargetConfig, run: Runner): Promise<StatusResult> {
   const base = composeBase(cfg);
-  const result = await run(cfg.containerEngine, [...base, "ps", "--format", "json"], {
+  const result = await run(cfg.containerEngine, [...base, "ps", "--all", "--format", "json"], {
     cwd: cfg.repoPath,
+    timeoutMs: QUERY_TIMEOUT_MS,
   });
   if (result.code !== 0) {
     return { running: false, detail: `compose ps failed (code ${result.code}): ${result.stderr}` };
   }
-  let entries: z.infer<typeof psOutputSchema>;
+  let entries: PsEntry[];
   try {
     entries = parsePsOutput(result.stdout);
   } catch {
@@ -118,8 +173,8 @@ async function status(cfg: TargetConfig, run: Runner): Promise<StatusResult> {
     return { running: false, detail: "no containers" };
   }
   return {
-    running: entries.every((entry) => entry.State === "running"),
-    detail: entries.map((entry) => `${entry.Service}: ${entry.State}`).join(", "),
+    running: entries.every(isHealthyRunning),
+    detail: entries.map(describeEntry).join(", "),
   };
 }
 
@@ -127,8 +182,10 @@ async function status(cfg: TargetConfig, run: Runner): Promise<StatusResult> {
  * Builds a Docker/Podman Compose adapter.
  *
  * `start` labels every service with `io.harness-studio.run=<runId>` through a
- * generated override file; `stop` only stops containers carrying that label,
- * so adopted or user-started containers are never touched.
+ * generated override file, and refuses to start a project that already has
+ * containers (those must be adopted, not relabelled). `stop` only stops
+ * containers carrying the run label, so adopted or user-started containers are
+ * never touched. `status` treats an `unhealthy` container as not running.
  *
  * Args:
  *   deps: The file-writing boundary used for the override file.

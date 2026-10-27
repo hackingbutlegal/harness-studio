@@ -5,6 +5,8 @@ import type { Runner } from "@/lib/evidence/git";
 const COMMAND_TIMEOUT_MS = 30_000;
 const CURL_MAX_TIME_SECONDS = "15";
 const MAX_OUTPUT_CHARS = 4000;
+const ASCII_WHITESPACE = new Set([" ", "\t", "\r", "\n"]);
+const ALLOWED_URL_PREFIXES = ["http://", "https://"];
 
 interface TokenizerState {
   tokens: string[];
@@ -23,7 +25,7 @@ function step(state: TokenizerState, char: string): void {
   } else if (char === "'" || char === '"') {
     state.quote = char;
     state.inToken = true;
-  } else if (/\s/.test(char)) {
+  } else if (ASCII_WHITESPACE.has(char)) {
     if (state.inToken) {
       state.tokens.push(state.current);
     }
@@ -38,8 +40,9 @@ function step(state: TokenizerState, char: string): void {
 /**
  * Splits a command string into argv without a shell.
  *
- * Whitespace separates tokens; single or double quotes group characters
- * literally (no escapes, no `$` expansion, no globbing).
+ * ASCII whitespace (space, tab, CR, LF) separates tokens; single or double
+ * quotes group characters literally. Backslashes are literal (no escapes), and
+ * there is no `$` expansion or globbing.
  *
  * Args:
  *   command: The command line from a readiness probe.
@@ -106,7 +109,19 @@ async function urlProbe(
   probe: { url: string; identityField: string; identityEquals: string },
   run: Runner,
 ): Promise<{ ok: boolean; output: string }> {
-  const args = ["-sS", "--max-time", CURL_MAX_TIME_SECONDS, probe.url];
+  if (!ALLOWED_URL_PREFIXES.some((prefix) => probe.url.startsWith(prefix))) {
+    const refused = `refused url ${JSON.stringify(probe.url)}`;
+    return { ok: false, output: `${refused}: only http:// and https:// urls are allowed` };
+  }
+  const args = [
+    "-sS",
+    "--max-time",
+    CURL_MAX_TIME_SECONDS,
+    "--proto",
+    "=http,https",
+    "--",
+    probe.url,
+  ];
   const result = await run("curl", args, { cwd: cfg.repoPath, timeoutMs: COMMAND_TIMEOUT_MS });
   if (result.code !== 0) {
     return { ok: false, output: truncate(result.stderr.trim()) };

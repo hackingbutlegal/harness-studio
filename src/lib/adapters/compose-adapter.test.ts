@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { composeAdapter, createComposeAdapter } from "@/lib/adapters/compose-adapter";
 import type { TargetConfig } from "@/lib/config/target-config";
-import type { RunResult, Runner } from "@/lib/evidence/git";
+import type { RunOptions, RunResult, Runner } from "@/lib/evidence/git";
 
 const cfg: TargetConfig = {
   id: "demo",
@@ -21,10 +21,15 @@ const OK: RunResult = { code: 0, stdout: "", stderr: "" };
 
 type Script = (argv: string[]) => Partial<RunResult> | undefined;
 
-function scriptedRunner(calls: string[][], script: Script = () => undefined): Runner {
-  return async (cmd, args) => {
+function scriptedRunner(
+  calls: string[][],
+  script: Script = () => undefined,
+  optsLog: (RunOptions | undefined)[] = [],
+): Runner {
+  return async (cmd, args, opts) => {
     const argv = [cmd, ...args];
     calls.push(argv);
+    optsLog.push(opts);
     return { ...OK, ...script(argv) };
   };
 }
@@ -51,10 +56,13 @@ const COMPOSE = ["docker", "compose", "-p", "demo", "-f", "compose.yml"];
 describe("compose start", () => {
   test("labels every service via an override file and passes both -f flags to up -d", async () => {
     const calls: string[][] = [];
+    const optsLog: (RunOptions | undefined)[] = [];
     const writer = recordingWriter();
     const adapter = createComposeAdapter({ writeFile: writer.writeFile });
-    const run = scriptedRunner(calls, (argv) =>
-      argv.includes("--services") ? { stdout: "web\nworker\n" } : undefined,
+    const run = scriptedRunner(
+      calls,
+      (argv) => (argv.includes("--services") ? { stdout: "web\nworker\n" } : undefined),
+      optsLog,
     );
 
     const result = await adapter.start(cfg, "RUN1", run);
@@ -69,11 +77,45 @@ describe("compose start", () => {
     expect(content.match(/"io\.harness-studio\.run": "RUN1"/g)).toHaveLength(2);
     expect(calls).toEqual([
       [...COMPOSE, "config", "--services"],
+      [...COMPOSE, "ps", "-q", "--all"],
       [...COMPOSE, "-f", overridePath, "up", "-d"],
+    ]);
+    expect(optsLog).toEqual([
+      { cwd: "/repo", timeoutMs: 60_000 },
+      { cwd: "/repo", timeoutMs: 60_000 },
+      { cwd: "/repo", timeoutMs: 600_000 },
     ]);
   });
 
-  test("throws with step, code and stderr when config --services fails, and never runs up", async () => {
+  test("refuses a project that already has containers: no override write, no up", async () => {
+    const calls: string[][] = [];
+    const writer = recordingWriter();
+    const adapter = createComposeAdapter({ writeFile: writer.writeFile });
+    const run = scriptedRunner(calls, (argv) => {
+      if (argv.includes("--services")) {
+        return { stdout: "web\n" };
+      }
+      return argv.includes("--all") ? { stdout: "abc123\n" } : undefined;
+    });
+
+    await expect(adapter.start(cfg, "RUN1", run)).rejects.toThrow(
+      'project "demo" already has containers; adopt it (status/readiness only) instead of starting',
+    );
+    expect(writer.writes).toHaveLength(0);
+    expect(calls.some((argv) => argv.includes("up"))).toBe(false);
+  });
+
+  test("throws with stderr when the existing-project check fails", async () => {
+    const writer = recordingWriter();
+    const adapter = createComposeAdapter({ writeFile: writer.writeFile });
+    const run = scriptedRunner([], (argv) =>
+      argv.includes("--all") ? { code: 1, stderr: "daemon down" } : { stdout: "web\n" },
+    );
+    await expect(adapter.start(cfg, "RUN1", run)).rejects.toThrow(/ps -q --all.*daemon down/s);
+    expect(writer.writes).toHaveLength(0);
+  });
+
+  test("a failing config --services throws with step, code and stderr; up never runs", async () => {
     const calls: string[][] = [];
     const writer = recordingWriter();
     const adapter = createComposeAdapter({ writeFile: writer.writeFile });
@@ -89,9 +131,12 @@ describe("compose start", () => {
   test("throws with code and stderr when up -d fails", async () => {
     const calls: string[][] = [];
     const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
-    const run = scriptedRunner(calls, (argv) =>
-      argv.includes("up") ? { code: 1, stderr: "port in use" } : { stdout: "web\n" },
-    );
+    const run = scriptedRunner(calls, (argv) => {
+      if (argv.includes("--services")) {
+        return { stdout: "web\n" };
+      }
+      return argv.includes("up") ? { code: 1, stderr: "port in use" } : undefined;
+    });
 
     await expect(adapter.start(cfg, "RUN1", run)).rejects.toThrow(/up -d.*1.*port in use/s);
   });
@@ -100,7 +145,9 @@ describe("compose start", () => {
     const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
     await expect(adapter.start(cfg, "RUN1", recordingRunner([]))).rejects.toThrow(/no services/);
   });
+});
 
+describe("compose start preconditions", () => {
   test.each(["../etc", "a b", "", "-x", "a".repeat(65)])(
     "rejects non-slug runId %j before running anything",
     async (runId) => {
@@ -138,6 +185,7 @@ describe("compose start", () => {
     expect(seen).toEqual([
       { cmd: "podman", cwd: "/repo" },
       { cmd: "podman", cwd: "/repo" },
+      { cmd: "podman", cwd: "/repo" },
     ]);
   });
 });
@@ -165,13 +213,20 @@ describe("compose stop", () => {
 
   test("stops exactly the containers carrying the run label", async () => {
     const calls: string[][] = [];
-    const run = scriptedRunner(calls, (argv) =>
-      argv.includes("-q") ? { stdout: "abc123\ndef456\n" } : undefined,
+    const optsLog: (RunOptions | undefined)[] = [];
+    const run = scriptedRunner(
+      calls,
+      (argv) => (argv.includes("-q") ? { stdout: "abc123\ndef456\n" } : undefined),
+      optsLog,
     );
     await composeAdapter.stop(cfg, "RUN1", run);
     expect(calls).toEqual([
       ["docker", "ps", "-q", "--filter", "label=io.harness-studio.run=RUN1"],
       ["docker", "stop", "abc123", "def456"],
+    ]);
+    expect(optsLog).toEqual([
+      { cwd: "/repo", timeoutMs: 60_000 },
+      { cwd: "/repo", timeoutMs: 120_000 },
     ]);
   });
 
@@ -197,33 +252,61 @@ describe("compose stop", () => {
 });
 
 describe("compose status", () => {
-  function psRunner(calls: string[][], stdout: string): Runner {
-    return scriptedRunner(calls, () => ({ stdout }));
+  function psRunner(
+    calls: string[][],
+    stdout: string,
+    optsLog: (RunOptions | undefined)[] = [],
+  ): Runner {
+    return scriptedRunner(calls, () => ({ stdout }), optsLog);
   }
 
   test("parses a JSON array and reports running when every service runs", async () => {
     const calls: string[][] = [];
+    const optsLog: (RunOptions | undefined)[] = [];
     const stdout = JSON.stringify([
       { Service: "web", State: "running" },
       { Service: "db", State: "running" },
     ]);
-    expect(await composeAdapter.status(cfg, psRunner(calls, stdout))).toEqual({
+    expect(await composeAdapter.status(cfg, psRunner(calls, stdout, optsLog))).toEqual({
       running: true,
       detail: "web: running, db: running",
     });
-    expect(calls).toEqual([[...COMPOSE, "ps", "--format", "json"]]);
+    expect(calls).toEqual([[...COMPOSE, "ps", "--all", "--format", "json"]]);
+    expect(optsLog).toEqual([{ cwd: "/repo", timeoutMs: 60_000 }]);
   });
 
-  test("parses one object per line and reports not running when one service exited", async () => {
+  test("lists stopped containers via --all; an exited service is not running", async () => {
+    const calls: string[][] = [];
     const stdout = [
       JSON.stringify({ Service: "web", State: "running" }),
       JSON.stringify({ Service: "db", State: "exited" }),
       "",
     ].join("\n");
-    expect(await composeAdapter.status(cfg, psRunner([], stdout))).toEqual({
+    expect(await composeAdapter.status(cfg, psRunner(calls, stdout))).toEqual({
       running: false,
       detail: "web: running, db: exited",
     });
+    expect(calls).toEqual([[...COMPOSE, "ps", "--all", "--format", "json"]]);
+  });
+
+  test("shows health in detail and treats an unhealthy container as not running", async () => {
+    const stdout = JSON.stringify([
+      { Service: "web", State: "running", Health: "unhealthy" },
+      { Service: "db", State: "running", Health: "healthy" },
+      { Service: "cache", State: "running", Health: "" },
+    ]);
+    expect(await composeAdapter.status(cfg, psRunner([], stdout))).toEqual({
+      running: false,
+      detail: "web: running (unhealthy), db: running (healthy), cache: running",
+    });
+  });
+
+  test("a healthy or starting container still counts as running", async () => {
+    const stdout = JSON.stringify([
+      { Service: "web", State: "running", Health: "healthy" },
+      { Service: "db", State: "running", Health: "starting" },
+    ]);
+    expect((await composeAdapter.status(cfg, psRunner([], stdout))).running).toBe(true);
   });
 
   test("reports no containers for empty output", async () => {
