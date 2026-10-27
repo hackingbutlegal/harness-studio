@@ -75,10 +75,15 @@ Question: <question>
 - blocker: (none)
 ```
 
+Before the request it refuses, with exit 2, when `.work`, `.work/integrations` or either
+output path is a symlink, since a symlink committed to the repo would send the write outside
+it. Each output is written to a `mktemp` file in the same directory and moved into place with
+`mv -f`, so an existing file is replaced, never written through.
+
 It exits 0 only on HTTP 2xx, a `full_name` equal to the slug (case-insensitively) and every
-required field with a non-null value; 1 on a transport failure, a non-2xx status, a body that is not JSON, a wrong
-identity or a missing field; 2 when no acceptable slug is found. The identity and field check
-uses `node -e`, so Node must be on `PATH`.
+required field with a non-null value; 1 on a transport failure, a non-2xx status, a body that
+is not JSON, a wrong identity or a missing field; 2 when no acceptable slug is found or a path
+it writes is a symlink. The identity and field check uses `node -e`, so Node must be on `PATH`.
 
 ## Live check
 
