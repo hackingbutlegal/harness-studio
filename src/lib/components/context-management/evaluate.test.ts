@@ -9,6 +9,7 @@ import type { RunOptions, RunResult, Runner } from "@/lib/evidence/git";
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const REV_PARSE = ["-C", "/repo", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"].join(" ");
 const LOGS = "boot ok\nERROR db timeout\nrequest ok\n";
+const GUARD = ["GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false"];
 
 const GREP: ContextFilter = {
   name: "errors",
@@ -89,8 +90,24 @@ const HANDLERS: Record<string, Handler> = {
   },
 };
 
+/** `env` with the fsmonitor guard runs its program; git and the probes are answered as is. */
 function respond(cmd: string, args: string[], fakes: Fakes, work: Map<string, string>): Reply {
+  if (cmd === "env" && GUARD.every((assignment, i) => args[i] === assignment)) {
+    const [program = "", ...rest] = args.slice(GUARD.length);
+    return HANDLERS[program]?.(rest, fakes, work) ?? unexpected(program, rest);
+  }
   return HANDLERS[cmd]?.(args, fakes, work) ?? unexpected(cmd, args);
+}
+
+/** What each call ran, with `env`'s program unwrapped, so a test can ask which programs ran. */
+function programs(calls: Call[]): Call[] {
+  return calls.map((call) => {
+    if (call.cmd !== "env") {
+      return call;
+    }
+    const [cmd = "", ...args] = call.args.slice(GUARD.length);
+    return { ...call, cmd, args };
+  });
 }
 
 async function builtFiles(target: TargetConfig): Promise<Record<string, string>> {
@@ -167,10 +184,27 @@ describe("contextManagement.evaluate established", () => {
     ]);
     expect(work.get("/repo/.work/context/errors.raw.txt")).toBe(LOGS);
     expect(work.get("/repo/.work/context/errors.filtered.txt")).toBe("ERROR db timeout\n");
-    const docker = calls.find((c) => c.cmd === "docker");
+    const docker = programs(calls).find((c) => c.cmd === "docker");
     expect(docker?.args).toEqual(["compose", "logs", "--no-color", "api"]);
     expect(docker?.opts?.cwd).toBe("/repo");
     expect(docker?.opts?.timeoutMs).toBeGreaterThan(0);
+  });
+
+  test("the command, filter and predicate run under env with core.fsmonitor off", async () => {
+    const { calls } = await evaluate([GREP, JQ], {
+      docker: (args) => (args.includes("ps") ? { stdout: PORTS_RAW } : { stdout: LOGS }),
+      jq: jqPorts,
+    });
+    const runs = calls.filter((c) => c.cmd !== "git" && c.args[0] !== "--version");
+    expect(runs.map((c) => [c.cmd, ...c.args.slice(0, 4)])).toEqual([
+      ["env", ...GUARD, "docker"],
+      ["env", ...GUARD, "grep"],
+      ["env", ...GUARD, "docker"],
+      ["env", ...GUARD, "jq"],
+      ["env", ...GUARD, "jq"],
+      ["env", ...GUARD, "jq"],
+    ]);
+    expect(runs.every((c) => c.opts?.cwd === "/repo")).toBe(true);
   });
 
   test("the filter and predicate come from the config, never a repo file", async () => {
@@ -178,7 +212,7 @@ describe("contextManagement.evaluate established", () => {
       docker: () => ({ stdout: PORTS_RAW }),
       jq: jqPorts,
     });
-    const filterCalls = calls.filter((c) => c.cmd === "grep" || c.cmd === "jq");
+    const filterCalls = programs(calls).filter((c) => c.cmd === "grep" || c.cmd === "jq");
     expect(filterCalls.map((c) => c.args)).toContainEqual([
       "-E",
       "-e",
@@ -281,7 +315,7 @@ describe("contextManagement.evaluate drift", () => {
       "errors: filters/errors.grep differs from what the config generates now; regenerate " +
         "and apply (the filter was not run)",
     );
-    expect(calls.some((c) => c.cmd === "docker")).toBe(false);
+    expect(programs(calls).some((c) => c.cmd === "docker")).toBe(false);
     expect(record.evidencePaths).toEqual([]);
   });
 
@@ -292,7 +326,7 @@ describe("contextManagement.evaluate drift", () => {
     expect(record.observed).toContain(
       "errors: scripts/filter-errors.sh differs from what the config generates now",
     );
-    expect(calls.some((c) => c.cmd === "docker")).toBe(false);
+    expect(programs(calls).some((c) => c.cmd === "docker")).toBe(false);
   });
 
   test("a config changed since apply is drift against the files on disk", async () => {
@@ -303,7 +337,7 @@ describe("contextManagement.evaluate drift", () => {
     expect(record.observed).toContain(
       "errors: filters/errors.grep differs from what the config generates now",
     );
-    expect(calls.some((c) => c.cmd === "docker")).toBe(false);
+    expect(programs(calls).some((c) => c.cmd === "docker")).toBe(false);
   });
 
   test("a stale instruction block is failed while the filters still run", async () => {
@@ -383,7 +417,7 @@ describe("contextManagement.evaluate blocked and not-established", () => {
       "errors: grep is not available, so the filter was not run; install grep and evaluate again",
     );
     expect(record.observed).toContain("errors: grep --version exited 1: spawn grep ENOENT");
-    expect(calls.some((c) => c.cmd === "docker")).toBe(false);
+    expect(programs(calls).some((c) => c.cmd === "docker")).toBe(false);
   });
 
   test("jq not installed blocks a grep filter with a jq predicate too", async () => {
@@ -392,7 +426,11 @@ describe("contextManagement.evaluate blocked and not-established", () => {
     const { record, calls } = await evaluate([filter], { jqVersion });
     expect(record.state).toBe("not-established");
     expect(record.gap).toContain("jq is not available");
-    expect(calls.filter((c) => c.cmd === "jq").map((c) => c.args)).toEqual([["--version"]]);
+    expect(
+      programs(calls)
+        .filter((c) => c.cmd === "jq")
+        .map((c) => c.args),
+    ).toEqual([["--version"]]);
   });
 });
 

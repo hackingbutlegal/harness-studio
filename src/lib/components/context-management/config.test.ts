@@ -47,6 +47,13 @@ describe("contextManagementConfigSchema", () => {
     expect(issues([{ ...GREP, command: "docker 'unterminated" }])).toContain("unterminated");
   });
 
+  test("rejects a command whose first word is NAME=value, which env would read as a variable", () => {
+    expect(issues([{ ...GREP, command: "COMPOSE_FILE=x.yml docker compose logs" }])).toContain(
+      "first word",
+    );
+    expect(issues([{ ...GREP, command: "docker compose logs --tail=50" }])).toBe("");
+  });
+
   test("rejects a grep pattern that spans lines", () => {
     const filter = { ...GREP, filter: { kind: "grep", pattern: "ERROR\nWARN" } };
     expect(issues([filter])).toContain("one line");

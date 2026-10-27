@@ -1,7 +1,7 @@
 import type { ContextFilter } from "@/lib/components/context-management/config";
 import { commandArgv } from "@/lib/components/context-management/generate";
 import type { EvalCtx } from "@/lib/components/types";
-import type { RunResult } from "@/lib/evidence/git";
+import { GIT_GUARD_ENV, type RunResult } from "@/lib/evidence/git";
 import type { ComponentState } from "@/lib/evidence/record";
 
 const COMMAND_TIMEOUT_MS = 60_000;
@@ -93,6 +93,14 @@ export async function probeTools(ctx: EvalCtx, tools: Tool[]): Promise<Map<Tool,
   return statuses;
 }
 
+/**
+ * Runs argv in the repo under `env` with `core.fsmonitor` forced off, so a git the program
+ * runs there never starts a monitor program named in the repo's `.git/config`.
+ */
+function runGuarded(ctx: EvalCtx, argv: string[], timeoutMs: number): Promise<RunResult> {
+  return ctx.run("env", [...GIT_GUARD_ENV, ...argv], { cwd: ctx.cfg.repoPath, timeoutMs });
+}
+
 function filterArgv(filter: ContextFilter, rawPath: string): [Tool, string[]] {
   if (filter.filter.kind === "jq") {
     return ["jq", ["-c", filter.filter.expr, rawPath]];
@@ -112,8 +120,7 @@ async function judge(
   if (predicate.kind === "contains") {
     return content.includes(predicate.text) ? HOLDS : { verdict: "fails", detail: "" };
   }
-  const opts = { cwd: ctx.cfg.repoPath, timeoutMs: TOOL_TIMEOUT_MS };
-  const result = await ctx.run("jq", ["-e", predicate.test, path], opts);
+  const result = await runGuarded(ctx, ["jq", "-e", predicate.test, path], TOOL_TIMEOUT_MS);
   if (result.code === 0) {
     return HOLDS;
   }
@@ -129,7 +136,8 @@ async function judge(
 
 /**
  * Runs one filter live: the noisy command as argv, then the filter and the predicate over
- * the saved output. Never runs a repo file; the filter comes from the app-owned config.
+ * the saved output, each under `env` with `core.fsmonitor` off. Never runs a repo file; the
+ * filter comes from the app-owned config.
  *
  * Args:
  *   ctx: The evaluation context. Raw and filtered output go to `.work/context/<name>.*.txt`.
@@ -139,12 +147,10 @@ async function judge(
  *   What the run observed, including the predicate on both the raw and filtered output.
  */
 export async function runFilter(ctx: EvalCtx, filter: ContextFilter): Promise<FilterRun> {
-  const cwd = ctx.cfg.repoPath;
-  const [program, ...args] = commandArgv(filter);
-  const command = await ctx.run(program, args, { cwd, timeoutMs: COMMAND_TIMEOUT_MS });
+  const command = await runGuarded(ctx, commandArgv(filter), COMMAND_TIMEOUT_MS);
   const rawPath = await ctx.writeWorkFile(`context/${filter.name}.raw.txt`, command.stdout);
   const [filterTool, filterArgs] = filterArgv(filter, rawPath);
-  const filterResult = await ctx.run(filterTool, filterArgs, { cwd, timeoutMs: TOOL_TIMEOUT_MS });
+  const filterResult = await runGuarded(ctx, [filterTool, ...filterArgs], TOOL_TIMEOUT_MS);
   const filtered = filterResult.stdout;
   const filteredPath = await ctx.writeWorkFile(`context/${filter.name}.filtered.txt`, filtered);
   const noLineMatched = filterTool === "grep" && filterResult.code === 1;

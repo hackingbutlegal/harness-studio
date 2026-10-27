@@ -6,6 +6,7 @@ import type {
 } from "@/lib/components/context-management/config";
 import { shellQuote } from "@/lib/components/local-validation/scripts";
 import type { TargetConfig } from "@/lib/config/target-config";
+import { GIT_GUARD_ENV } from "@/lib/evidence/git";
 
 export const NAME = "context-management";
 
@@ -100,6 +101,8 @@ export function filterScript(filter: ContextFilter): string {
       ? ["# grep exits 1 when no line matched: that is an empty answer, not an error."]
       : []),
     CD_REPO,
+    "# core.fsmonitor is forced off for any git the command or the filter runs in this repo.",
+    `export ${GIT_GUARD_ENV.join(" ")}`,
     "# Each word is single-quoted on purpose: it is literal argv, never expanded.",
     "# shellcheck disable=SC2016,SC2088",
     `${commandArgv(filter).map(shellQuote).join(" ")} | ${filterStage(filter)}`,
