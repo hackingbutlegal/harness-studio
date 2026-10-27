@@ -71,13 +71,18 @@ export const defaultRunner: Runner = (cmd, args, opts = {}) =>
     }, timeoutMs);
   });
 
-/** Returns the target repo's HEAD SHA, or "unknown" if it cannot be determined. */
+/**
+ * Returns the target repo's HEAD SHA, or "unknown" if it cannot be determined.
+ *
+ * fsmonitor is disabled so a repo-configured monitor program never runs.
+ */
 export async function targetRevision(
   repoPath: string,
   run: Runner = defaultRunner,
 ): Promise<string> {
   try {
-    const { code, stdout } = await run("git", ["-C", repoPath, "rev-parse", "HEAD"]);
+    const args = ["-C", repoPath, "-c", "core.fsmonitor=false", "rev-parse", "HEAD"];
+    const { code, stdout } = await run("git", args);
     const sha = stdout.trim();
     return code === 0 && SHA_PATTERN.test(sha) ? sha : "unknown";
   } catch {

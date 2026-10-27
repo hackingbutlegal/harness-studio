@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { parseBody } from "@/lib/api/errors";
 import { handleJson } from "@/lib/api/http";
+import { LAB_JOB_KINDS } from "@/lib/api/lab";
 import { jobEventStream } from "@/lib/api/job-stream";
 import { cancelJob, getJob } from "@/lib/jobs/job-runner";
 import { authorizeRequest } from "@/lib/safety/auth";
@@ -34,12 +35,19 @@ export async function GET(req: Request, ctx: Ctx): Promise<Response> {
   });
 }
 
-/** Cancels a running job when the body is `{ action: "cancel" }`. */
+/**
+ * Cancels a running job when the body is `{ action: "cancel" }`. Lab jobs are refused:
+ * interrupting the adapter mid-start or mid-stop could leave containers without a record.
+ */
 export async function POST(req: Request, ctx: Ctx): Promise<Response> {
   const { id } = await ctx.params;
   return handleJson(req, "run", async (body) => {
     parseBody(cancelBody, body, "jobs");
-    if (getJob(id) === undefined) return unknownJob(id);
+    const job = getJob(id);
+    if (job === undefined) return unknownJob(id);
+    if (LAB_JOB_KINDS.includes(job.kind)) {
+      return { refused: id, reason: "lab jobs cannot be interrupted; wait for the adapter" };
+    }
     cancelJob(id);
     return { ok: true };
   });

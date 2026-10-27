@@ -65,7 +65,9 @@ export interface HandlerDeps {
 
 export type Refused = { refused: string; reason: string };
 export type ConfirmResult = { stored: TargetConfig; notes: string[] } | Refused;
-export type PlanResult = GenerationPlan & { diffs: Record<string, string> };
+export type PlanResult =
+  | (GenerationPlan & { diffs: Record<string, string>; unchanged: string[] })
+  | Refused;
 export type LabResult = (StatusResult & { jobId?: string }) | Refused;
 export type EvaluateResult = ResultRecord | Refused;
 
@@ -98,12 +100,18 @@ function unauthorized(auth: AuthResult): Refused | undefined {
   return auth.ok ? undefined : { refused: "unauthorized", reason: auth.reason };
 }
 
-function diffsOf(plan: GenerationPlan): Record<string, string> {
+/** Builds a unified diff per changed path; paths whose content would not change are listed. */
+function diffsOf(plan: GenerationPlan): { diffs: Record<string, string>; unchanged: string[] } {
   const diffs: Record<string, string> = Object.create(null);
+  const unchanged: string[] = [];
   for (const change of plan.changes) {
-    diffs[change.path] = buildDiff(change);
+    if (change.before === change.after) {
+      unchanged.push(change.path);
+    } else {
+      diffs[change.path] = buildDiff(change);
+    }
   }
-  return diffs;
+  return { diffs, unchanged };
 }
 
 /** Refuses at confirm a config whose adapter is unknown or whose handle that adapter rejects. */
@@ -159,8 +167,9 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
  * Returns:
  *   `handleOnboard` (read tier): `{ repoPath }` to the detected draft config.
  *   `handleConfirm` (write tier): `{ confirm }` validated and stored as the target config.
- *   `handlePlan`: `{ targetId, component }` to the component's plan plus a unified diff per
- *     path; the plan is kept for `handleApply`. Planning writes nothing.
+ *   `handlePlan` (write tier): `{ targetId, component }` to the component's plan, a unified
+ *     diff per changed path, and the `unchanged` paths; the plan is kept for `handleApply`.
+ *     Planning writes nothing.
  *   `handleApply` (write tier): `{ targetId, planId }` applies a plan kept for that target
  *     and repo path, refusing if any base file changed. A successful apply forgets the
  *     plan; a refused one keeps it.
@@ -187,14 +196,16 @@ export function createHandlers(deps: HandlerDeps) {
       return { stored: cfg, notes };
     },
 
-    async handlePlan(body: unknown): Promise<PlanResult> {
+    async handlePlan(body: unknown, auth: AuthResult): Promise<PlanResult> {
+      const refusal = unauthorized(auth);
+      if (refusal !== undefined) return refusal;
       const { targetId, component } = parseBody(componentBody, body, "plan");
       const planner = getComponent(component);
       const cfg = await deps.readConfig(targetId);
       const readFile = (p: string) => deps.readRepoFile(cfg.repoPath, p);
       const plan = await planner.plan({ cfg, readFile });
       planStore().set(planKey(cfg.id, plan.id), { repoPath: cfg.repoPath, plan });
-      return { ...plan, diffs: diffsOf(plan) };
+      return { ...plan, ...diffsOf(plan) };
     },
 
     async handleApply(body: unknown, auth: AuthResult): Promise<ApplyResult> {

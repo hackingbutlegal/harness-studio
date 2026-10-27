@@ -193,19 +193,37 @@ describe("compose start preconditions", () => {
   });
 });
 
+const RUN_IDS = ["abc123", "def456"];
+
+/** Answers the labelled ps with the run's container ids; every other call succeeds silently. */
+function labelledIdsRunner(calls: string[][]): Runner {
+  return scriptedRunner(calls, (argv) =>
+    argv.join("\0") === LABELLED_PS.join("\0") ? { stdout: `${RUN_IDS.join("\n")}\n` } : undefined,
+  );
+}
+
+function isLabelFilteredOrOnRunIds(argv: string[]): boolean {
+  const labelFiltered =
+    argv.includes("--filter") && argv.includes("label=io.harness-studio.run=RUN1");
+  const verb = argv[1];
+  const onRunIds =
+    (verb === "stop" || verb === "rm") && argv.slice(2).join("\0") === RUN_IDS.join("\0");
+  return labelFiltered || onRunIds;
+}
+
 describe("compose stop", () => {
   test("compose stop filters by the run label only", async () => {
     const calls: string[][] = [];
-    await composeAdapter.stop(cfg, "RUN1", recordingRunner(calls));
-    expect(calls.some((a) => a.join(" ").includes("io.harness-studio.run=RUN1"))).toBe(true);
+    await composeAdapter.stop(cfg, "RUN1", labelledIdsRunner(calls));
+    expect(calls.length).toBeGreaterThan(1);
+    expect(calls.every(isLabelFilteredOrOnRunIds)).toBe(true);
   });
 
   test("compose stop never issues a bare 'compose down' without the label filter", async () => {
     const calls: string[][] = [];
-    await composeAdapter.stop(cfg, "RUN1", recordingRunner(calls));
-    expect(
-      calls.every((a) => !(a.includes("down") && !a.join(" ").includes("io.harness-studio.run"))),
-    ).toBe(true);
+    await composeAdapter.stop(cfg, "RUN1", labelledIdsRunner(calls));
+    expect(calls.some((a) => a.includes("down") || a.includes("compose"))).toBe(false);
+    expect(calls.every(isLabelFilteredOrOnRunIds)).toBe(true);
   });
 
   test("issues only the labelled ps, and neither stop nor rm, when nothing matches", async () => {
@@ -339,6 +357,22 @@ describe("compose status", () => {
     expect(await composeAdapter.status(cfg, psRunner([], stdout))).toEqual({
       running: false,
       detail: "web: running (unhealthy), db: running (healthy), cache: running",
+    });
+  });
+});
+
+describe("compose status health", () => {
+  const psRunner = (calls: string[][], stdout: string): Runner =>
+    scriptedRunner(calls, () => ({ stdout }));
+
+  test("a null Health (no healthcheck) is treated as absent", async () => {
+    const stdout = JSON.stringify([
+      { Service: "web", State: "running", Health: null },
+      { Service: "db", State: "running" },
+    ]);
+    expect(await composeAdapter.status(cfg, psRunner([], stdout))).toEqual({
+      running: true,
+      detail: "web: running, db: running",
     });
   });
 

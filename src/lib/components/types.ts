@@ -10,7 +10,7 @@ export type GenCtx = {
   readFile: (p: string) => Promise<string | null>;
 };
 
-/** Inputs for evaluating a component against a live target. `readFile` takes repo-relative paths. */
+/** Inputs for evaluating a component against a live target; `readFile` takes repo paths. */
 export type EvalCtx = {
   cfg: TargetConfig;
   adapter: Adapter;

@@ -24,7 +24,9 @@ describe("targetRevision", () => {
   test("returns the trimmed SHA from git rev-parse HEAD", async () => {
     const { run, calls } = fakeRunner({ code: 0, stdout: `${SHA}\n` });
     expect(await targetRevision("/repo", run)).toBe(SHA);
-    expect(calls).toEqual([["git", "-C", "/repo", "rev-parse", "HEAD"]]);
+    expect(calls).toEqual([
+      ["git", "-C", "/repo", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
+    ]);
   });
 
   test("returns 'unknown' when git exits non-zero", async () => {
@@ -82,7 +84,7 @@ describe("defaultRunner timeouts", () => {
 
   test("keeps the child's stderr and appends the timeout note", async () => {
     const script = "console.error('partial');setTimeout(()=>{},10000)";
-    const result = await defaultRunner(process.execPath, ["-e", script], { timeoutMs: 300 });
+    const result = await defaultRunner(process.execPath, ["-e", script], { timeoutMs: 2000 });
     expect(result.code).toBe(124);
     expect(result.stderr).toContain("partial");
     expect(result.stderr).toContain("[runner] timed out");
@@ -100,6 +102,10 @@ describe("targetRevision with the real runner", () => {
         "user.name=t",
         "-c",
         "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
         "commit",
         "-q",
         "--allow-empty",

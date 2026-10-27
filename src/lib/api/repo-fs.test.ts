@@ -1,4 +1,14 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -74,12 +84,13 @@ describe("writeRepoFile", () => {
     await symlink(join(outside, "secret.txt"), join(repo, "link.txt"));
     await expect(writeRepoFile(repo, "link.txt", "pwned")).rejects.toThrow("link.txt");
     expect(await readFile(join(outside, "secret.txt"), "utf8")).toBe("secret");
+    expect(await readdir(outside)).toEqual(["secret.txt"]);
   });
 
   test("refuses writing through a symlinked directory", async () => {
     await symlink(outside, join(repo, "out"));
     await expect(writeRepoFile(repo, "out/deep/new.txt", "x")).rejects.toThrow("out/deep");
-    await expect(readFile(join(outside, "deep/new.txt"), "utf8")).rejects.toThrow();
+    expect(await readdir(outside)).toEqual(["secret.txt"]);
   });
 });
 
@@ -105,12 +116,13 @@ describe("ensureRepoDir", () => {
     await mkdir(join(repo, ".work"));
     await symlink(outside, join(repo, ".work", "results"));
     await expect(ensureRepoDir(repo, ".work/results")).rejects.toThrow(".work/results");
+    expect(await readdir(outside)).toEqual(["secret.txt"]);
   });
 
   test("refuses a symlinked parent before creating anything under it", async () => {
     await symlink(outside, join(repo, ".work"));
     await expect(ensureRepoDir(repo, ".work/jobs")).rejects.toThrow(".work is a symlink");
-    await expect(stat(join(outside, "jobs"))).rejects.toThrow();
+    expect(await readdir(outside)).toEqual(["secret.txt"]);
   });
 
   test("refuses a file in the way", async () => {

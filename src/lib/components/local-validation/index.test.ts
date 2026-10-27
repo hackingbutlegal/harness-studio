@@ -60,8 +60,13 @@ function scriptedAdapter(probes: ProbeResult[], readinessCalls: string[] = []): 
 }
 
 const BUILT: Record<string, string> = {
-  "CLAUDE.md":
-    "# C\n<!-- harness-studio:local-validation -->\nbody\n<!-- /harness-studio:local-validation -->\n",
+  "CLAUDE.md": [
+    "# C",
+    "<!-- harness-studio:local-validation -->",
+    "body",
+    "<!-- /harness-studio:local-validation -->",
+    "",
+  ].join("\n"),
   "scripts/lab-up.sh": "#!/usr/bin/env bash\n",
   "scripts/readiness.sh": "#!/usr/bin/env bash\n",
   "scripts/stop.sh": "#!/usr/bin/env bash\n",
@@ -71,8 +76,10 @@ function readFrom(files: Record<string, string>): EvalCtx["readFile"] {
   return async (p) => files[p] ?? null;
 }
 
+const REV_PARSE_ARGS = ["-C", "/repo", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"];
+
 const shaRunner: Runner = async (cmd, args) => {
-  if (cmd === "git" && args.includes("rev-parse")) {
+  if (cmd === "git" && args.join("\0") === REV_PARSE_ARGS.join("\0")) {
     return { code: 0, stdout: `${SHA}\n`, stderr: "" };
   }
   return { code: 1, stdout: "", stderr: `unexpected command ${cmd}` };

@@ -8,6 +8,7 @@ import { BadRequestError } from "@/lib/api/errors";
 import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
 import { ensureRepoDir } from "@/lib/api/repo-fs";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
+import { localValidation } from "@/lib/components/local-validation";
 import type { RunRecord } from "@/lib/config/app-store";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
@@ -140,6 +141,14 @@ function setRepoFile(targetId: string, rel: string, content: string): void {
   files.set(`${join(workRoot, targetId)}::${rel}`, content);
 }
 
+type Handlers = ReturnType<typeof createHandlers>;
+
+async function planned(handlers: Handlers, body: unknown) {
+  const res = await handlers.handlePlan(body, OK);
+  if ("refused" in res) throw new Error(`plan refused: ${res.reason}`);
+  return res;
+}
+
 function seedBuilt(targetId: string): void {
   const block =
     "<!-- harness-studio:local-validation -->\nx\n<!-- /harness-studio:local-validation -->";
@@ -258,7 +267,7 @@ describe("handlePlan and handleApply", () => {
 
   test("an unauthorized apply of a real plan writes nothing and keeps the plan", async () => {
     const handlers = h();
-    const plan = await handlers.handlePlan(planBody);
+    const plan = await planned(handlers, planBody);
     const body = { targetId: "t", planId: plan.id };
     expect(await handlers.handleApply(body, DENIED)).toEqual({
       refused: "unauthorized",
@@ -271,7 +280,7 @@ describe("handlePlan and handleApply", () => {
   test("plans with diffs, applies once, then the plan id is gone", async () => {
     setRepoFile("t", "CLAUDE.md", "# Existing\n");
     const handlers = h();
-    const plan = await handlers.handlePlan(planBody);
+    const plan = await planned(handlers, planBody);
     const paths = plan.changes.map((c) => c.path);
     expect(paths).toContain("CLAUDE.md");
     expect(Object.keys(plan.diffs).toSorted()).toEqual(paths.toSorted());
@@ -289,7 +298,7 @@ describe("handlePlan and handleApply", () => {
   test("a base-change refusal keeps the plan, so it applies once the base is restored", async () => {
     setRepoFile("t", "CLAUDE.md", "# Base\n");
     const handlers = h();
-    const plan = await handlers.handlePlan(planBody);
+    const plan = await planned(handlers, planBody);
     const body = { targetId: "t", planId: plan.id };
     setRepoFile("t", "CLAUDE.md", "# Edited meanwhile\n");
     expect(await handlers.handleApply(body, OK)).toEqual({
@@ -299,7 +308,9 @@ describe("handlePlan and handleApply", () => {
     setRepoFile("t", "CLAUDE.md", "# Base\n");
     expect(await handlers.handleApply(body, OK)).toMatchObject({ applied: expect.any(Array) });
   });
+});
 
+describe("handlePlan and handleApply refusals", () => {
   test("an unknown plan id is refused", async () => {
     const res = await h().handleApply(validApplyBody(), OK);
     expect(res).toEqual({ refused: "0".repeat(64), reason: "unknown plan id" });
@@ -307,7 +318,7 @@ describe("handlePlan and handleApply", () => {
 
   test("a plan made for another target is unknown to it and writes nothing", async () => {
     const handlers = h();
-    const plan = await handlers.handlePlan(planBody);
+    const plan = await planned(handlers, planBody);
     const res = await handlers.handleApply({ targetId: "other", planId: plan.id }, OK);
     expect(res).toEqual({ refused: plan.id, reason: "unknown plan id" });
     expect(calls.filter((c) => c.method === "writeRepoFile")).toEqual([]);
@@ -316,8 +327,8 @@ describe("handlePlan and handleApply", () => {
   test("identical plans for two targets on one repo stay independent", async () => {
     configs.set("twin", { ...cfgFor("t"), id: "twin" });
     const handlers = h();
-    const forT = await handlers.handlePlan(planBody);
-    const forTwin = await handlers.handlePlan({ ...planBody, targetId: "twin" });
+    const forT = await planned(handlers, planBody);
+    const forTwin = await planned(handlers, { ...planBody, targetId: "twin" });
     expect(forTwin.id).toBe(forT.id);
     const applyT = await handlers.handleApply({ targetId: "t", planId: forT.id }, OK);
     expect(applyT).toMatchObject({ applied: expect.any(Array) });
@@ -330,16 +341,41 @@ describe("handlePlan and handleApply", () => {
 
   test("a plan is refused when the target's repo path changed since planning", async () => {
     const handlers = h();
-    const plan = await handlers.handlePlan(planBody);
+    const plan = await planned(handlers, planBody);
     configs.set("t", { ...cfgFor("t"), repoPath: join(workRoot, "other") });
     const res = await handlers.handleApply({ targetId: "t", planId: plan.id }, OK);
     expect(res).toEqual({ refused: plan.id, reason: expect.stringContaining("plan again") });
     expect(calls.filter((c) => c.method === "writeRepoFile")).toEqual([]);
   });
 
+  test("handlePlan refuses when unauthorized and keeps no plan", async () => {
+    const handlers = h();
+    expect(await handlers.handlePlan(planBody, DENIED)).toEqual({
+      refused: "unauthorized",
+      reason: "no token",
+    });
+    const plan = await localValidation.plan({ cfg: cfgFor("t"), readFile: async () => null });
+    expect(await handlers.handleApply({ targetId: "t", planId: plan.id }, OK)).toEqual({
+      refused: plan.id,
+      reason: "unknown plan id",
+    });
+  });
+
+  test("diffs cover only changed paths; unchanged paths are listed", async () => {
+    const handlers = h();
+    const first = await planned(handlers, planBody);
+    for (const change of first.changes) setRepoFile("t", change.path, change.after);
+    setRepoFile("t", "scripts/stop.sh", "# edited\n");
+    const second = await planned(handlers, planBody);
+    expect(Object.keys(second.diffs)).toEqual(["scripts/stop.sh"]);
+    expect(second.unchanged.toSorted()).toEqual(
+      ["CLAUDE.md", "scripts/lab-up.sh", "scripts/readiness.sh"].toSorted(),
+    );
+  });
+
   test("throws on invalid bodies", async () => {
-    await expect(h().handlePlan({ targetId: "t" })).rejects.toThrow("component");
-    await expect(h().handlePlan({ ...planBody, targetId: "../x" })).rejects.toThrow("slug");
+    await expect(h().handlePlan({ targetId: "t" }, OK)).rejects.toThrow("component");
+    await expect(h().handlePlan({ ...planBody, targetId: "../x" }, OK)).rejects.toThrow("slug");
     await expect(h().handleApply({ planId: 3 }, OK)).rejects.toThrow(BadRequestError);
   });
 });
@@ -378,8 +414,22 @@ describe("handleLab", () => {
   test("start is refused while a run is already recorded", async () => {
     runRecords.set("t", { runId: "r1", startedAt: "x", jobId: "gone" });
     const res = await h().handleLab({ targetId: "t", action: "start" }, OK);
-    expect(res).toEqual({ refused: "t", reason: expect.stringContaining("r1") });
+    expect(res).toEqual({
+      refused: "t",
+      reason: "run r1 was recorded by job gone, which is unknown; run stop to clear it",
+    });
     expect(calls.filter((c) => c.method === "adapter.start")).toEqual([]);
+  });
+
+  test("a second start after a finished start names the finished job's state", async () => {
+    const handlers = h();
+    const jobId = jobIdOf(await handlers.handleLab({ targetId: "t", action: "start" }, OK));
+    await waitForJob(jobId);
+    const runId = runRecords.get("t")?.runId;
+    expect(await handlers.handleLab({ targetId: "t", action: "start" }, OK)).toEqual({
+      refused: "t",
+      reason: `run ${runId} was recorded by job ${jobId}, which is done; run stop to clear it`,
+    });
   });
 });
 

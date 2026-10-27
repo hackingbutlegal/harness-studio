@@ -102,6 +102,22 @@ describe("jobs cancel with the token", () => {
     expect((await waitForJob(job.id)).state).toBe("cancelled");
   });
 
+  test.each(["lab-start", "lab-stop"])("refuses to cancel a %s job", async (kind) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const job = startJob(workDir, kind, async () => gate);
+    const res = await jobPost(post({ action: "cancel" }, authed), ctx(job.id));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      refused: job.id,
+      reason: "lab jobs cannot be interrupted; wait for the adapter",
+    });
+    release();
+    expect((await waitForJob(job.id)).state).toBe("done");
+  });
+
   test("is 404 for an unknown job and 400 for a bad body", async () => {
     expect((await jobPost(post({ action: "cancel" }, authed), ctx("nope"))).status).toBe(404);
     expect((await jobPost(post({ action: "stop" }, authed), ctx("nope"))).status).toBe(400);

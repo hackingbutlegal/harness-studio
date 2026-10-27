@@ -26,7 +26,8 @@ const RM_TIMEOUT_MS = 60_000;
 const psEntrySchema = z.object({
   Service: z.string(),
   State: z.string(),
-  Health: z.string().optional(),
+  /** Absent, empty or null when the service has no healthcheck. */
+  Health: z.string().nullish(),
 });
 const psOutputSchema = z.array(psEntrySchema);
 type PsEntry = z.infer<typeof psEntrySchema>;
@@ -171,7 +172,7 @@ function isHealthyRunning(entry: PsEntry): boolean {
 }
 
 function describeEntry(entry: PsEntry): string {
-  const health = entry.Health === undefined || entry.Health === "" ? "" : ` (${entry.Health})`;
+  const health = (entry.Health ?? "") === "" ? "" : ` (${entry.Health})`;
   return `${entry.Service}: ${entry.State}${health}`;
 }
 

@@ -8,6 +8,9 @@ import type { TargetConfig } from "@/lib/config/target-config";
 import type { JobFn } from "@/lib/jobs/job-runner";
 
 export const LAB_ACTIONS = ["start", "stop", "status"] as const;
+
+/** Job kinds that drive the adapter; cancelling one could leave a half-started run. */
+export const LAB_JOB_KINDS: readonly string[] = ["lab-start", "lab-stop"];
 export type LabAction = (typeof LAB_ACTIONS)[number];
 
 const LOCKS_KEY = Symbol.for("harness-studio.lab-locks");
@@ -34,9 +37,18 @@ async function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return result;
 }
 
+function recordedReason(deps: HandlerDeps, record: RunRecord): string {
+  const job = deps.jobs.getJob(record.jobId);
+  const which = job === undefined ? "is unknown" : `is ${job.state}`;
+  return (
+    `run ${record.runId} was recorded by job ${record.jobId}, which ${which}; ` +
+    "run stop to clear it"
+  );
+}
+
 function busyReason(deps: HandlerDeps, record: RunRecord): string | undefined {
   if (deps.jobs.getJob(record.jobId)?.state !== "running") return undefined;
-  return `job ${record.jobId} is still running for run ${record.runId}; wait for it or cancel it`;
+  return `job ${record.jobId} is still running for run ${record.runId}; wait for it to finish`;
 }
 
 /**
@@ -79,8 +91,7 @@ async function startLab(
 ): Promise<LabResult> {
   const existing = await deps.readRunRecord(cfg.id);
   if (existing !== undefined) {
-    const reason =
-      busyReason(deps, existing) ?? `run ${existing.runId} is already recorded; stop it first`;
+    const reason = busyReason(deps, existing) ?? recordedReason(deps, existing);
     return { refused: cfg.id, reason };
   }
   const runId = randomUUID();
