@@ -113,16 +113,27 @@ async function differing(ctx: EvalCtx, files: [string, string][]): Promise<strin
   return found;
 }
 
+/**
+ * Names the instruction file when its marker block is not what `plan()` would write now,
+ * including when the file cannot be read or its markers are malformed.
+ */
+async function markerDrift(run: CheckRun): Promise<string | null> {
+  const { ctx, settings } = run;
+  const file = ctx.cfg.agentInstructionFile;
+  try {
+    const instruction = (await ctx.readFile(file)) ?? "";
+    const planned = upsertMarkerBlock(instruction, NAME, instructionBody(settings));
+    return planned === instruction ? null : `${file} (${NAME} marker block)`;
+  } catch (error) {
+    return `${file} (${truncate(errorText(error))})`;
+  }
+}
+
 /** Lists generated files whose content differs from what `plan()` would write now. */
 async function driftedFiles(run: CheckRun): Promise<string[]> {
-  const { ctx, settings } = run;
-  const drifted = await differing(ctx, generatedFiles(settings));
-  const instructionFile = ctx.cfg.agentInstructionFile;
-  const instruction = (await ctx.readFile(instructionFile)) ?? "";
-  if (upsertMarkerBlock(instruction, NAME, instructionBody(settings)) !== instruction) {
-    drifted.push(`${instructionFile} (${NAME} marker block)`);
-  }
-  return drifted;
+  const drifted = await differing(run.ctx, generatedFiles(run.settings));
+  const marker = await markerDrift(run);
+  return marker === null ? drifted : [...drifted, marker];
 }
 
 async function checkDrift(run: CheckRun): Promise<Outcome | null> {
@@ -198,6 +209,28 @@ async function checkInputsUnchanged(run: CheckRun): Promise<Outcome | null> {
   );
 }
 
+/**
+ * The outcome when `writeWorkFile` refuses or fails to save `.work/<rel>`: the file is then
+ * missing or left from an earlier run, so nothing may be read from it.
+ *
+ * Args:
+ *   rel: The path relative to `.work/`, as `writeWorkFile` took it.
+ *   error: What `writeWorkFile` threw.
+ *
+ * Returns:
+ *   A `not-established` outcome naming the path and the error.
+ */
+export function unsavedEvidence(rel: string, error: unknown): Outcome {
+  const outcome = notRun(
+    "not-established",
+    `cannot save .work/${rel}: ${truncate(errorText(error))}`,
+    [`.work/${rel} is missing or left from an earlier run; do not read this result from it`],
+    ["is a directory under .work/ a symlink, or is .work/ not writable?"],
+  );
+  outcome.scan.analysis_status = "blocked";
+  return outcome;
+}
+
 /** Runs one scan and saves its raw output; a change to Semgrep's inputs meanwhile blocks. */
 async function scanOnce(
   run: CheckRun,
@@ -206,7 +239,11 @@ async function scanOnce(
   rawWork: string,
 ): Promise<RunResult | Outcome> {
   const res = await semgrep(run, targets, timeoutMs);
-  run.evidencePaths.push(await run.ctx.writeWorkFile(rawWork, res.stdout));
+  try {
+    run.evidencePaths.push(await run.ctx.writeWorkFile(rawWork, res.stdout));
+  } catch (error) {
+    return unsavedEvidence(rawWork, error);
+  }
   return (await checkInputsUnchanged(run)) ?? res;
 }
 

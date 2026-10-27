@@ -84,8 +84,9 @@ a failed scan keeps the previous output and leaves no partial file.
 
 The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
 
-1. Not built (no config entry, no marker block, or a generated file missing):
-   `not-established`.
+1. Not built (no config entry, no marker block, a malformed marker block, or a generated
+   file missing): `not-established`. A malformed block is named with the reason; fix the
+   markers by hand, then generate and apply.
 2. Any generated file, or the marker block, differs from what plan produces now: `failed`,
    naming each file. Nothing runs.
 3. `semgrep --version` fails: `not-established` ("semgrep is not installed; install it and
@@ -112,7 +113,13 @@ The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
 | `established`     | No errors, every expected file scanned, source unchanged, any match count. |
 | `blocked`         | A scan ran and hit one of the blockers below.                              |
 | `failed`          | A drifted generated file, or a failing regression case.                    |
-| `not-established` | Not built, semgrep missing, a git failure, or no expected files.           |
+| `not-established` | Not built, semgrep missing, a git failure, no expected files, or unsaved.  |
+
+"Unsaved" means `writeWorkFile` refused or failed to write `.work/scans/<id>.raw.json`,
+`.work/scans/<id>.regression.raw.json` or `.work/scans/<id>.json` (for example through a
+symlink under `.work/`). The `gap` names the path and the error, since the file on disk is
+then missing or left from an earlier run. For the scan record, `interpreted` also says how
+the check had ended before the save failed.
 
 ### Git commands
 
@@ -136,7 +143,8 @@ first is the record's `gap`.
 ## The saved comparison
 
 Every evaluation with a config entry writes `.work/scans/<id>.json`, so a stale result never
-outlives the run that replaced it:
+outlives the run that replaced it; when that write fails the result is `not-established`
+(see above):
 
 ```json
 {

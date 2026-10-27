@@ -16,7 +16,9 @@ import {
   SETTINGS,
   SHA,
   type Hit,
+  type World,
 } from "@/lib/components/deterministic-tools/test-world";
+import type { EvalCtx } from "@/lib/components/types";
 
 describe("deterministicTools.plan", () => {
   test("is the registered deterministic-tools component", () => {
@@ -133,6 +135,83 @@ describe("deterministicTools.evaluate before running anything", () => {
     expect(r.observed).toEqual(["semgrep --version exited 1: spawn semgrep ENOENT"]);
     expect(scanCalls(world)).toEqual([]);
     expect(scanRecord(world)).toMatchObject({ analysis_status: "not-run", needs_review: null });
+  });
+});
+
+const REFUSED = "it is a symlink; refusing to write through it";
+
+/** An eval context whose `writeWorkFile` refuses `rel`, as it does for a symlink under .work/. */
+function refusingWrite(world: World, rel: string): EvalCtx {
+  const ctx = evalCtx(world);
+  const write = ctx.writeWorkFile;
+  ctx.writeWorkFile = async (path, content) => {
+    if (path === rel) throw new Error(REFUSED);
+    return write(path, content);
+  };
+  return ctx;
+}
+
+const MALFORMED =
+  'malformed marker block for component "deterministic-tools": expected exactly one ' +
+  '"<!-- harness-studio:deterministic-tools -->" … "<!-- /harness-studio:deterministic-tools -->" ' +
+  "pair, found 2 open and 1 close";
+
+describe("deterministicTools reports what it cannot save or read", () => {
+  test.each([PATHS.regressionRawWork, PATHS.rawWork])(
+    "a refused write of .work/%s is not established and names it",
+    async (rel) => {
+      const world = await makeWorld();
+      const r = await deterministicTools.evaluate(refusingWrite(world, rel));
+      expect(r.state).toBe("not-established");
+      expect(r.gap).toBe(`cannot save .work/${rel}: ${REFUSED}`);
+      expect(r.evidencePaths).not.toContain(`/repo/.work/${rel}`);
+      expect(scanRecord(world)).toMatchObject({ reason: r.gap, needs_review: null, matches: [] });
+    },
+  );
+
+  test("a refused write of the scan record is not established and keeps the outcome", async () => {
+    const world = await makeWorld();
+    const r = await deterministicTools.evaluate(refusingWrite(world, PATHS.recordWork));
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toBe(`cannot save .work/${PATHS.recordWork}: ${REFUSED}`);
+    expect(r.interpreted).toContain("before the save failed, the check ended established");
+    expect(r.evidencePaths).toEqual([
+      `/repo/.work/${PATHS.regressionRawWork}`,
+      `/repo/.work/${PATHS.rawWork}`,
+    ]);
+  });
+
+  test("a malformed marker block is reported by missing() and evaluate(), not thrown", async () => {
+    const world = await makeWorld();
+    const open = "<!-- harness-studio:deterministic-tools -->";
+    world.files["CLAUDE.md"] = `${world.files["CLAUDE.md"] ?? ""}${open}\n`;
+    const part = `CLAUDE.md (${MALFORMED}; fix the markers by hand)`;
+    expect(await deterministicTools.missing(genCtx(world.files))).toEqual([part]);
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toBe(`component not built: ${part}; run Generate and apply first`);
+    expect(scanCalls(world)).toEqual([]);
+  });
+
+  test("a marker block that turns malformed after the build check is drift", async () => {
+    const world = await makeWorld();
+    const ctx = evalCtx(world);
+    const read = ctx.readFile;
+    let reads = 0;
+    ctx.readFile = async (p) => {
+      const content = await read(p);
+      if (p !== "CLAUDE.md") return content;
+      reads += 1;
+      return reads === 1
+        ? content
+        : `${content ?? ""}<!-- /harness-studio:deterministic-tools -->\n`;
+    };
+    const r = await deterministicTools.evaluate(ctx);
+    expect(r.state).toBe("failed");
+    expect(r.gap).toContain(
+      'CLAUDE.md (malformed marker block for component "deterministic-tools"',
+    );
+    expect(scanCalls(world)).toEqual([]);
   });
 });
 
