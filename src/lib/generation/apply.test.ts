@@ -3,15 +3,16 @@ import { describe, expect, test } from "vitest";
 import { applyPlan, planChanges, sha256 } from "@/lib/generation/apply";
 import { buildDiff } from "@/lib/generation/diff";
 
-function memoryFs(files: Record<string, string>) {
+function memoryFs(initial: Record<string, string>) {
+  const files = new Map(Object.entries(initial));
   const writes: string[] = [];
   return {
     files,
     writes,
-    readFile: async (p: string) => files[p] ?? null,
+    readFile: async (p: string) => files.get(p) ?? null,
     writeFile: async (p: string, s: string) => {
       writes.push(p);
-      files[p] = s;
+      files.set(p, s);
     },
   };
 }
@@ -106,14 +107,14 @@ describe("applyPlan", () => {
     const fs = memoryFs({ f: "old" });
     const plan = planChanges([{ path: "f", before: "old", after: "new" }]);
     expect(await applyPlan(plan, fs.readFile, fs.writeFile)).toEqual({ applied: ["f"] });
-    expect(fs.files["f"]).toBe("new");
+    expect(fs.files.get("f")).toBe("new");
   });
 
   test("creates a file that was absent at planning time", async () => {
     const fs = memoryFs({});
     const plan = planChanges([{ path: "new.md", before: null, after: "hi" }]);
     expect(await applyPlan(plan, fs.readFile, fs.writeFile)).toEqual({ applied: ["new.md"] });
-    expect(fs.files["new.md"]).toBe("hi");
+    expect(fs.files.get("new.md")).toBe("hi");
   });
 
   test("refuses to create a file that appeared since planning", async () => {
@@ -134,7 +135,7 @@ describe("applyPlan", () => {
     const res = await applyPlan(plan, fs.readFile, fs.writeFile);
     expect(res).toMatchObject({ refused: "second" });
     expect(fs.writes).toEqual([]);
-    expect(fs.files["first"]).toBe("old1");
+    expect(fs.files.get("first")).toBe("old1");
   });
 
   test("writes only the files whose content changes", async () => {
@@ -161,5 +162,49 @@ describe("applyPlan", () => {
       throw new Error("disk full");
     };
     await expect(applyPlan(plan, async () => "old", failingWrite)).rejects.toThrow("disk full");
+  });
+});
+
+describe("applyPlan plan integrity", () => {
+  test("refuses a missing base hash for a path named like an Object member", async () => {
+    const fs = memoryFs({ constructor: "old" });
+    const changes = [{ path: "constructor", before: "old", after: "new" }];
+    const plan = { ...planChanges(changes), baseHashes: {} };
+    const res = await applyPlan(plan, fs.readFile, fs.writeFile);
+    expect(res).toEqual({ refused: "constructor", reason: expect.stringMatching(/no base hash/) });
+    expect(fs.writes).toEqual([]);
+  });
+
+  test("plans and applies a change to a path named __proto__", async () => {
+    const fs = memoryFs({});
+    fs.files.set("__proto__", "old");
+    const plan = planChanges([{ path: "__proto__", before: "old", after: "new" }]);
+    expect(Object.hasOwn(plan.baseHashes, "__proto__")).toBe(true);
+    expect(await applyPlan(plan, fs.readFile, fs.writeFile)).toEqual({ applied: ["__proto__"] });
+    expect(fs.files.get("__proto__")).toBe("new");
+  });
+
+  test("refuses a plan whose changes no longer match its id", async () => {
+    const fs = memoryFs({ f: "old" });
+    const plan = planChanges([{ path: "f", before: "old", after: "new" }]);
+    const tampered = { ...plan, changes: [{ path: "f", before: "old", after: "EVIL" }] };
+    const res = await applyPlan(tampered, fs.readFile, fs.writeFile);
+    expect(res).toEqual({ refused: plan.id, reason: expect.stringMatching(/plan id mismatch/) });
+    expect(fs.writes).toEqual([]);
+  });
+
+  test("refuses a plan with duplicate paths", async () => {
+    const fs = memoryFs({ f: "old" });
+    const plan = {
+      id: "forged",
+      changes: [
+        { path: "f", before: "old", after: "1" },
+        { path: "f", before: "old", after: "2" },
+      ],
+      baseHashes: { f: sha256("old") },
+    };
+    const res = await applyPlan(plan, fs.readFile, fs.writeFile);
+    expect(res).toEqual({ refused: "forged", reason: expect.stringMatching(/duplicate path "f"/) });
+    expect(fs.writes).toEqual([]);
   });
 });

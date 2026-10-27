@@ -77,6 +77,17 @@ describe("upsertMarkerBlock", () => {
     );
   });
 
+  test("rejects a body containing this component's close marker on the first call", () => {
+    expect(() => upsertMarkerBlock("# Doc\n", "local-validation", `X\n${CLOSE}\nY`)).toThrow(
+      /local-validation.*marker/,
+    );
+  });
+
+  test("rejects a body containing another component's open marker", () => {
+    const body = "see <!-- harness-studio:other -->";
+    expect(() => upsertMarkerBlock("", "local-validation", body)).toThrow(/local-validation/);
+  });
+
   test("throws when only a close marker is present", () => {
     expect(() => upsertMarkerBlock(`# Doc\n${CLOSE}\n`, "local-validation", "Y")).toThrow(
       /local-validation/,

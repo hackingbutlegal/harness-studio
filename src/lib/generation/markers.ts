@@ -1,3 +1,5 @@
+const MARKER_PREFIXES = ["<!-- harness-studio:", "<!-- /harness-studio:"];
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -20,21 +22,30 @@ function appendBlock(content: string, block: string): string {
  * The block is `<!-- harness-studio:<component> -->`, the body, then
  * `<!-- /harness-studio:<component> -->`, each on its own line. An existing block is
  * replaced in place; otherwise the block is appended after a blank line. Calling it
- * again with the same body returns the content unchanged.
+ * again with the same body returns the content unchanged. LF line endings are assumed:
+ * the block is joined with `\n` whatever the file's existing line endings are.
  *
  * Args:
  *   content: Current file content (empty for a new file).
  *   component: Component name used in the markers, matched exactly.
- *   body: Text placed between the markers.
+ *   body: Text placed between the markers. Must not contain any harness-studio marker.
  *
  * Returns:
  *   The updated file content.
  *
  * Raises:
- *   Error: If the component's markers are malformed: an open marker without a close
- *     marker, a close marker before the open marker, or more than one block.
+ *   Error: If `body` contains a harness-studio open or close marker prefix (for any
+ *     component), or if the component's markers in `content` are malformed: an open
+ *     marker without a close marker, a close marker before the open marker, or more
+ *     than one block.
  */
 export function upsertMarkerBlock(content: string, component: string, body: string): string {
+  if (MARKER_PREFIXES.some((prefix) => body.includes(prefix))) {
+    throw new Error(
+      `marker block body for component "${component}" contains a harness-studio marker ` +
+        `("${MARKER_PREFIXES.join('" or "')}"); remove it from the body`,
+    );
+  }
   const open = `<!-- harness-studio:${component} -->`;
   const close = `<!-- /harness-studio:${component} -->`;
   const block = `${open}\n${body}\n${close}`;
