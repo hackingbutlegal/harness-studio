@@ -127,13 +127,54 @@ describe("detectTarget: run-method candidates", () => {
     const repo = await tempRepo({ "deploy/compose.yaml": "# only stack\n" });
     const d = await detectTemp(repo, { tracked: ["deploy/compose.yaml"] });
     expect(d.orchestration?.adapter).toBe("compose");
-    expect(d.orchestration?.handle).toEqual({
-      file: "deploy/compose.yaml",
-      project: repo.split("/").at(-1),
-    });
-    expect(d.ambiguities.some((a) => a.includes("compose"))).toBe(false);
+    expect(d.orchestration?.handle).toEqual({ file: "deploy/compose.yaml", project: "deploy" });
+    expect(d.ambiguities.filter((a) => a.includes("compose"))).toEqual([
+      'compose project name "deploy" is a guess (compose default; a top-level name: key ' +
+        "overrides it); confirm",
+    ]);
+  });
+});
+
+describe("detectTarget: compose project name", () => {
+  test("a root compose file's project is the normalized repo directory name", async () => {
+    const parent = await tempRepo({});
+    const repo = join(parent, "My App.v2");
+    await writeFiles(repo, { "compose.yml": "# x\n" });
+    const d = await detectTemp(repo, { tracked: ["compose.yml"] });
+    expect(d.orchestration?.handle["project"]).toBe("my-app-v2");
+    expect(d.ambiguities).toContain(
+      'compose project name "my-app-v2" is a guess (compose default; a top-level name: key ' +
+        "overrides it); confirm",
+    );
   });
 
+  test("a project name is trimmed to start with a letter or digit", async () => {
+    const repo = await tempRepo({ "_.stack/compose.yml": "# x\n" });
+    const d = await detectTemp(repo, { tracked: ["_.stack/compose.yml"] });
+    expect(d.orchestration?.handle["project"]).toBe("stack");
+  });
+
+  test("a directory name with no usable characters leaves the project for the user", async () => {
+    const repo = await tempRepo({ "__/compose.yml": "# x\n" });
+    const d = await detectTemp(repo, { tracked: ["__/compose.yml"] });
+    expect(d.orchestration?.handle).toEqual({ file: "__/compose.yml" });
+    expect(d.ambiguities).toContain(
+      'no compose project name can be derived from directory "__"; set ' +
+        "orchestration.handle.project",
+    );
+  });
+
+  test("choosing compose over other run methods says so", async () => {
+    const repo = await tempRepo({ "compose.yml": "# x\n", "dev/start.sh": "# y\n" });
+    const d = await detectTemp(repo, { tracked: ["compose.yml", "dev/start.sh"] });
+    expect(d.orchestration?.adapter).toBe("compose");
+    expect(d.ambiguities).toContain(
+      "chose compose compose.yml; other run methods found: dev-script dev/start.sh; confirm",
+    );
+  });
+});
+
+describe("detectTarget: run-method candidates, continued", () => {
   test("a sole untracked compose file is used but flagged for confirmation", async () => {
     const repo = await tempRepo({ "compose.yml": "# local only\n" });
     const d = await detectTemp(repo, { tracked: [] });
@@ -319,7 +360,6 @@ describe("detectTarget: instruction file containment", () => {
     await symlink(join(parent, "outdir"), join(repo, ".claude"));
     const d = await detectTemp(repo);
     expect(d.agentInstructionFile).toBeUndefined();
-    expect(d.hooksFile).toBeUndefined();
     expect(d.ambiguities).toContain(
       "instruction file .claude/CLAUDE.md is outside the repo; refusing to read it",
     );
@@ -349,19 +389,28 @@ describe("detectTarget: instruction file containment", () => {
     expect(d.ambiguities).toContain("unresolved @import: @docs/x.md");
   });
 
-  test("a repo without an instruction file says so", async () => {
+  test("without an instruction file, CLAUDE.md is proposed and flagged as new", async () => {
     const d = await detectTarget(fixture("two-compose"), fakeGitRunner);
-    expect(d.agentInstructionFile).toBeUndefined();
-    expect(d.ambiguities.some((a) => a.startsWith("no agent instruction file"))).toBe(true);
+    expect(d.agentInstructionFile).toBe("CLAUDE.md");
+    expect(d.ambiguities).toContain(
+      "no agent instruction file found (looked for .claude/CLAUDE.md, CLAUDE.md, AGENTS.md, " +
+        ".cursorrules); CLAUDE.md will be created",
+    );
   });
 });
 
 describe("detectTarget: draft fields", () => {
-  test("hooksFile defaults under .claude/ only when it exists", async () => {
+  test("hooksFile defaults to .claude/settings.local.json with or without .claude/", async () => {
     const withDir = await detectTarget(fixture("claude-dir"), fakeGitRunner);
     expect(withDir.hooksFile).toBe(".claude/settings.local.json");
     const without = await detectTarget(fixture("two-compose"), fakeGitRunner);
-    expect(without.hooksFile).toBeUndefined();
+    expect(without.hooksFile).toBe(".claude/settings.local.json");
+  });
+
+  test("returns the resolved absolute repoPath", async () => {
+    const repo = fixture("claude-dir");
+    const d = await detectTarget(`${repo}${sep}.${sep}sub${sep}..`, fakeRunner({ repo }));
+    expect(d.repoPath).toBe(repo);
   });
 
   test("fills the remaining draft fields and leaves id and task for the user", async () => {

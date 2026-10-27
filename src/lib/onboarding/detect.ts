@@ -39,7 +39,12 @@ interface RepoRoot {
 
 type FileCheck = { ok: true; real: string } | { ok: false; reason: string };
 
+/** The orchestration detection proposes, if any, and the lines the user must confirm. */
+type Chosen = { orchestration?: Orchestration; notes: string[] };
+
 const INSTRUCTION_FILES = [".claude/CLAUDE.md", "CLAUDE.md", "AGENTS.md", ".cursorrules"];
+const NEW_INSTRUCTION_FILE = "CLAUDE.md";
+const HOOKS_FILE = ".claude/settings.local.json";
 const IMPORT_TOKEN = /(?:^|\s)@(\S+)/g;
 const LS_FILES_ARGS = ["-c", "core.fsmonitor=false", "ls-files", "-z"];
 const PLURAL: Record<Exclude<CandidateKind, "compose" | "no-runtime">, string> = {
@@ -135,14 +140,49 @@ function soleCompose(candidates: Candidate[]): Candidate | undefined {
   return compose.length === 1 ? compose[0] : undefined;
 }
 
-function chooseOrchestration(candidates: Candidate[], project: string): Orchestration | undefined {
+/**
+ * Normalizes a name the way compose does for a default project name: lowercase, every
+ * character outside `[a-z0-9_-]` replaced with `-`, and leading characters dropped until
+ * it starts with a letter or digit. May return an empty string.
+ */
+function composeProjectName(name: string): string {
+  return name
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9_-]/g, "-")
+    .replace(/^[^a-z0-9]+/, "");
+}
+
+function composeChoice(repoPath: string, compose: Candidate, others: Candidate[]): Chosen {
+  const dir = basename(dirname(join(repoPath, compose.path)));
+  const project = composeProjectName(dir);
+  const notes: string[] = [];
+  if (project === "") {
+    notes.push(
+      `no compose project name can be derived from directory ${JSON.stringify(dir)}; set ` +
+        "orchestration.handle.project",
+    );
+  } else {
+    notes.push(
+      `compose project name ${JSON.stringify(project)} is a guess (compose default; a ` +
+        "top-level name: key overrides it); confirm",
+    );
+  }
+  if (others.length > 0) {
+    const list = others.map((c) => `${c.kind} ${c.path}`).join(", ");
+    notes.push(`chose compose ${compose.path}; other run methods found: ${list}; confirm`);
+  }
+  const handle = project === "" ? { file: compose.path } : { file: compose.path, project };
+  return { orchestration: { adapter: "compose", handle }, notes };
+}
+
+function chooseOrchestration(repoPath: string, candidates: Candidate[]): Chosen {
   if (candidates.length === 1 && candidates[0]?.kind === "no-runtime") {
-    return { adapter: "no-runtime", handle: {} };
+    return { orchestration: { adapter: "no-runtime", handle: {} }, notes: [] };
   }
   const only = soleCompose(candidates);
-  return only === undefined
-    ? undefined
-    : { adapter: "compose", handle: { file: only.path, project } };
+  if (only === undefined) return { notes: [] };
+  const others = candidates.filter((c) => c.kind !== "compose");
+  return composeChoice(repoPath, only, others);
 }
 
 async function detectEngine(run: Runner): Promise<ContainerEngine | undefined> {
@@ -205,7 +245,10 @@ async function detectInstructions(
   const [file, ...others] = await presentInstructionFiles(repo);
   if (file === undefined) {
     const tried = INSTRUCTION_FILES.join(", ");
-    return { notes: [`no agent instruction file found (looked for ${tried})`] };
+    const note =
+      `no agent instruction file found (looked for ${tried}); ` +
+      `${NEW_INSTRUCTION_FILE} will be created`;
+    return { agentInstructionFile: NEW_INSTRUCTION_FILE, notes: [note] };
   }
   const notes: string[] = [];
   if (others.length > 0) {
@@ -253,8 +296,12 @@ async function detectCandidates(
  * targets are read only when they are regular files (not symlinks) whose real
  * location is inside the repo; anything else is reported as an ambiguity.
  *
+ * When no instruction file exists the draft proposes `CLAUDE.md`, to be created. A sole
+ * compose file's project name is compose's own default (the normalized name of the
+ * directory holding the file) and is always flagged as a guess.
+ *
  * Args:
- *   repoPath: Absolute path to the target repo, returned unchanged as `repoPath`.
+ *   repoPath: Path to the target repo; the draft's `repoPath` is its resolved absolute form.
  *   run: Process runner used for `git ls-files` and container-engine probes.
  *
  * Returns:
@@ -270,26 +317,24 @@ export async function detectTarget(repoPath: string, run: Runner): Promise<Draft
     throw new Error(`repoPath ${repoPath} does not exist or is not a directory`);
   }
   const repo: RepoRoot = { path, real: await realpath(path) };
-  const label = basename(path);
-  const [found, instructions, containerEngine, hasClaudeDir] = await Promise.all([
+  const [found, instructions, containerEngine] = await Promise.all([
     detectCandidates(path, run),
     detectInstructions(repo),
     detectEngine(run),
-    isDirectory(join(path, ".claude"), false),
   ]);
   const { notes: instructionNotes, ...instructionFields } = instructions;
-  const ambiguities = [...found.notes, ...instructionNotes];
+  const { orchestration, notes: orchestrationNotes } = chooseOrchestration(path, found.candidates);
+  const ambiguities = [...found.notes, ...orchestrationNotes, ...instructionNotes];
   if (containerEngine === undefined) {
     ambiguities.push("no container engine found");
   }
-  const orchestration = chooseOrchestration(found.candidates, label);
   return {
-    repoPath,
-    label,
+    repoPath: path,
+    label: basename(path),
     readiness: [],
     commandAllowlist: [],
     ...instructionFields,
-    ...(hasClaudeDir ? { hooksFile: ".claude/settings.local.json" } : {}),
+    hooksFile: HOOKS_FILE,
     ...(orchestration === undefined ? {} : { orchestration }),
     ...(containerEngine === undefined ? {} : { containerEngine }),
     candidates: found.candidates,
