@@ -366,7 +366,7 @@ describe("operationalInterfaces.evaluate status view", () => {
     );
   });
 
-  test("an unreadable record must appear as unreadable in the view", async () => {
+  test("an unreadable record leaves the view unproven, even when the view names it", async () => {
     const files = { ...(await applied()), ".work/results/local-validation.json": "{" };
     const line = "local-validation.json unreadable: not a result record";
     const scripted = {
@@ -374,8 +374,30 @@ describe("operationalInterfaces.evaluate status view", () => {
       "scripts/status.sh": { code: 1, stdout: `${line}\n`, stderr: "" },
     };
     const r = await operationalInterfaces.evaluate(harness(files, scripted).ctx);
-    expect(r.state).toBe("established");
+    const reason =
+      "result record .work/results/local-validation.json is unreadable, so the view cannot " +
+      "be compared with it";
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toBe(reason);
+    expect(r.interpreted).toContain(reason);
+    expect(r.interpreted.join(" ")).not.toMatch(/named the state of every component record/);
+    expect(r.openQuestions.join(" ")).not.toMatch(/does not observe an agent/);
     expect(r.interpreted.join(" ")).toMatch(/Local Validation is unreadable in \.work\/results/);
+  });
+
+  test("a readable record the view omits is failed even beside an unreadable one", async () => {
+    const files = {
+      ...(await applied()),
+      ...LV_RESULT,
+      ".work/results/context-management.json": "[]",
+    };
+    const scripted = {
+      ...PASSING,
+      "scripts/status.sh": ok("context-management.json unreadable: not a result record\n"),
+    };
+    const r = await operationalInterfaces.evaluate(harness(files, scripted).ctx);
+    expect(r.state).toBe("failed");
+    expect(r.gap).toBe(`status view disagrees with .work/results: its output lacks "${LV_LINE}"`);
   });
 
   test("a view that cannot find node is blocked with a next permitted action", async () => {

@@ -79,7 +79,8 @@ runs if any file differs. Otherwise it runs, with the repo as working directory 
 timeout:
 
 1. `scripts/status.sh`, and compares its output with the result files of the five registered
-   components: each file's line must appear.
+   components: each record's line must appear. A result file that is not a readable record has
+   no state to compare, so the view naming it unreadable proves nothing.
 2. Each command marked `safe`, from its recipe. It must exit 0.
 
 Recipes run as `env <guard> bash -c <approved content> scripts/<name>.sh`: the content that
@@ -93,7 +94,7 @@ is written to `.work/operational-interfaces/<name>.txt`.
 | `established`     | Every file matches, the view names every result record, and every safe command (one or more) exits 0.                                               |
 | `failed`          | A generated file differs from what the config generates (named; regenerate and apply), or the view's output lacks a record's line.                  |
 | `blocked`         | The view could not run (bash or node missing, timeout), or a safe command exited non-zero. The record keeps the output and a next permitted action. |
-| `not-established` | Not built or no config; no command is marked `safe`; or there are no result records to compare the view with.                                       |
+| `not-established` | Not built or no config; no command is marked `safe`; there are no result records to compare the view with; or a result file is unreadable.          |
 
 When several apply, `failed` wins over `blocked`, which wins over `not-established`. If Local
 Validation's result is missing or not `established`, the record adds an interpreted line and an

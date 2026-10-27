@@ -36,6 +36,9 @@ export type ResultFile = { component: string; content: string };
 /** What one part of the live check observed, and the state it alone would give. */
 type Check = Omit<Outcome, "limit">;
 
+/** A check's state and reading, before what it observed is attached. */
+type Verdict = Omit<Check, "observed" | "evidencePaths">;
+
 type Ran = { result: RunResult; output: string; evidencePath: string };
 
 function truncate(text: string): string {
@@ -98,7 +101,7 @@ function viewRan(result: RunResult): boolean {
   return (result.code === 0 || result.code === 1) && !SPAWN_FAILED.test(result.stderr);
 }
 
-function viewBlocked(ran: Ran): Omit<Check, "observed" | "evidencePaths"> {
+function viewBlocked(ran: Ran): Verdict {
   const { code } = ran.result;
   return {
     state: "blocked",
@@ -114,7 +117,7 @@ function viewBlocked(ran: Ran): Omit<Check, "observed" | "evidencePaths"> {
   };
 }
 
-const NO_RECORDS: Omit<Check, "observed" | "evidencePaths"> = {
+const NO_RECORDS: Verdict = {
   state: "not-established",
   interpreted: [
     "no component record exists in .work/results yet, so the view had nothing to report and " +
@@ -126,7 +129,22 @@ const NO_RECORDS: Omit<Check, "observed" | "evidencePaths"> = {
     "evaluate Local Validation first",
 };
 
-function viewAgreement(absent: string[], total: number): Omit<Check, "observed" | "evidencePaths"> {
+function unreadableRecords(paths: string[]): Verdict {
+  const reasons = paths.map(
+    (path) => `result record ${path} is unreadable, so the view cannot be compared with it`,
+  );
+  return {
+    state: "not-established",
+    interpreted: reasons,
+    openQuestions: [
+      `what wrote ${paths.join(", ")}? Evaluate that component again so the studio rewrites ` +
+        "its record, then re-run this check",
+    ],
+    gap: reasons[0] ?? null,
+  };
+}
+
+function viewAgreement(absent: string[], total: number): Verdict {
   if (absent.length === 0) {
     return {
       state: "established",
@@ -150,6 +168,23 @@ function viewAgreement(absent: string[], total: number): Omit<Check, "observed" 
   };
 }
 
+/** One result file, the line the view should print for it, and whether it is a record. */
+type Expected = { path: string; line: string; readable: boolean };
+
+/**
+ * Compares the view's output with the readable records. An unreadable file has no state to
+ * compare, so the view printing its "unreadable" line proves nothing: when every readable
+ * line appears but a file is unreadable, the comparison is `not-established`.
+ */
+function compareView(expected: Expected[], stdout: string): Verdict {
+  const printed = new Set(stdout.split("\n"));
+  const readable = expected.filter((file) => file.readable);
+  const absent = readable.map(({ line }) => line).filter((line) => !printed.has(line));
+  const unreadable = expected.filter((file) => !file.readable).map(({ path }) => path);
+  if (absent.length === 0 && unreadable.length > 0) return unreadableRecords(unreadable);
+  return viewAgreement(absent, readable.length);
+}
+
 /**
  * Runs the approved status view and compares its output with the result files.
  *
@@ -159,17 +194,19 @@ function viewAgreement(absent: string[], total: number): Omit<Check, "observed" 
  *   results: The result files read before the view ran.
  *
  * Returns:
- *   `established` when every file's line appears in the output, `failed` when one does not,
- *   `blocked` when the view could not run, `not-established` when there was nothing to show.
+ *   `established` when every record's line appears in the output, `failed` when one does
+ *   not, `blocked` when the view could not run, `not-established` when there was nothing to
+ *   show or a result file is unreadable.
  */
 export async function viewCheck(
   ctx: EvalCtx,
   content: string,
   results: ResultFile[],
 ): Promise<Check> {
-  const expected = results.map((file) => ({
+  const expected: Expected[] = results.map((file) => ({
     path: `.work/results/${file.component}.json`,
     line: expectedViewLine(`${file.component}.json`, file.content),
+    readable: viewFields(file.content) !== null,
   }));
   const ran = await runApproved(ctx, STATUS_PATH, content);
   const observed = [
@@ -179,9 +216,7 @@ export async function viewCheck(
   const evidencePaths = [ran.evidencePath];
   if (!viewRan(ran.result)) return { observed, evidencePaths, ...viewBlocked(ran) };
   if (expected.length === 0) return { observed, evidencePaths, ...NO_RECORDS };
-  const printed = new Set(ran.result.stdout.split("\n"));
-  const absent = expected.map(({ line }) => line).filter((line) => !printed.has(line));
-  return { observed, evidencePaths, ...viewAgreement(absent, expected.length) };
+  return { observed, evidencePaths, ...compareView(expected, ran.result.stdout) };
 }
 
 function commandCheck(name: string, ran: Ran): Check {
