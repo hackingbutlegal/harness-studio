@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -41,6 +41,29 @@ export function appStorePaths(targetId: string, root: string = homedir()): AppSt
     allowlistPath: join(dir, `${targetId}.allowlist.json`),
     labRunPath: join(dir, `${targetId}.lab-run.json`),
   };
+}
+
+/**
+ * Lists the ids of every stored target config, sorted.
+ *
+ * Returns:
+ *   Ids whose `<id>.json` sits in the store; an absent store is an empty list.
+ */
+export async function listTargetIds(root: string = homedir()): Promise<string[]> {
+  const dir = join(root, ".harness-studio", "targets");
+  let names: string[];
+  try {
+    // The path is a per-user store chosen at runtime, not a project file to trace.
+    names = await readdir(/*turbopackIgnore: true*/ dir);
+  } catch (error) {
+    if (isMissing(error)) return [];
+    throw new Error(`Cannot list target configs in ${dir}`, { cause: error });
+  }
+  return names
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => name.slice(0, -".json".length))
+    .filter((id) => TARGET_ID_PATTERN.test(id))
+    .toSorted();
 }
 
 async function writeJson(path: string, value: unknown): Promise<void> {

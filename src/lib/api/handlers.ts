@@ -21,6 +21,7 @@ import type { Adapter, StatusResult } from "@/lib/adapters/types";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
 import type { Component, EvalCtx } from "@/lib/components/types";
 import {
+  listTargetIds,
   readAuthoritativeConfig,
   readRunRecord,
   removeRunRecord,
@@ -46,6 +47,7 @@ export interface HandlerDeps {
   run: Runner;
   getAdapter: (name: string) => Adapter;
   readConfig: (targetId: string) => Promise<TargetConfig>;
+  listTargetIds: () => Promise<string[]>;
   /**
    * Stores a confirmed config: the authoritative copy, its repo mirror and the `.work/`
    * exclude entry. Returns notes for the user (empty when nothing needs their attention).
@@ -321,6 +323,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     run: defaultRunner,
     getAdapter,
     readConfig: (targetId) => readAuthoritativeConfig(targetId, storeRoot),
+    listTargetIds: () => listTargetIds(storeRoot),
     writeConfig: (cfg, run) => writeConfirmedConfig(cfg, run, storeRoot),
     detect: detectTarget,
     readRepoFile,
@@ -335,4 +338,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
   };
 }
 
-export const defaultHandlers: Handlers = createHandlers(createProductionDeps());
+/** The production dependencies, shared by the handlers and the read views. */
+export const defaultDeps: HandlerDeps = createProductionDeps();
+
+export const defaultHandlers: Handlers = createHandlers(defaultDeps);

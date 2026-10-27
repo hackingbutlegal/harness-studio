@@ -1,0 +1,237 @@
+/**
+ * Read-tier views for the UI and the evaluate-all run. Everything shown is recomputed from the
+ * app-owned config and the target's `.work/` files, so the UI never holds data the files do
+ * not.
+ */
+import { join } from "node:path";
+
+import { z } from "zod";
+
+import { BadRequestError, NotFoundError, parseBody } from "@/lib/api/errors";
+import { evaluateAndRecord, type HandlerDeps } from "@/lib/api/handlers";
+import { workRelPath } from "@/lib/api/repo-fs";
+import { listComponents } from "@/lib/components/registry";
+import type { Component, GenCtx } from "@/lib/components/types";
+import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
+import { targetRevision } from "@/lib/evidence/git";
+import { parseResultRecord, type ResultRecord } from "@/lib/evidence/record";
+import { renderReportMarkdown } from "@/lib/report/render";
+import {
+  orderByDependencies,
+  summarize,
+  type Summary,
+  type SummaryEntry,
+} from "@/lib/report/summary";
+
+/** Largest `.work/` file the file view returns, in characters. */
+export const MAX_FILE_CHARS = 256 * 1024;
+
+export interface TargetListItem {
+  id: string;
+  label?: string;
+  repoPath?: string;
+  task?: string;
+  /** Set when the stored config cannot be read or is invalid. */
+  error?: string;
+}
+
+export interface ComponentView {
+  name: string;
+  title: string;
+  describe: string;
+  dependsOn: readonly string[];
+  missing: string[];
+  result: ResultRecord | null;
+  /** Why the stored result could not be read, when it exists but is invalid. */
+  resultError?: string;
+}
+
+export interface TargetView {
+  config: TargetConfig;
+  components: ComponentView[];
+  summary: Summary;
+}
+
+export interface EvaluateAllResult extends Summary {
+  ranAt: string;
+  targetRevision: string;
+  reportPath: string;
+}
+
+export interface FileView {
+  path: string;
+  content: string;
+  truncated: boolean;
+}
+
+const evaluateAllBody = z.object({
+  targetId: z.string().regex(TARGET_ID_PATTERN, "targetId must be a slug"),
+});
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function configFor(deps: HandlerDeps, targetId: string): Promise<TargetConfig> {
+  if (!TARGET_ID_PATTERN.test(targetId) || !(await deps.listTargetIds()).includes(targetId)) {
+    throw new NotFoundError(`unknown target ${JSON.stringify(targetId)}; onboard it first`);
+  }
+  return deps.readConfig(targetId);
+}
+
+function genContext(deps: HandlerDeps, cfg: TargetConfig): GenCtx {
+  return { cfg, readFile: (p) => deps.readRepoFile(cfg.repoPath, p) };
+}
+
+async function missingOf(component: Component, ctx: GenCtx): Promise<string[]> {
+  try {
+    return await component.missing(ctx);
+  } catch (error) {
+    return [`cannot check files: ${message(error)}`];
+  }
+}
+
+async function storedResult(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  name: string,
+): Promise<{ result: ResultRecord | null; resultError?: string }> {
+  let text: string | null;
+  try {
+    text = await deps.readRepoFile(cfg.repoPath, `.work/results/${name}.json`);
+  } catch (error) {
+    return { result: null, resultError: message(error) };
+  }
+  if (text === null) return { result: null };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { result: null, resultError: "result file is not valid JSON" };
+  }
+  const parsed = parseResultRecord(raw);
+  return "error" in parsed ? { result: null, resultError: parsed.error } : { result: parsed };
+}
+
+/**
+ * Lists every stored target with its label, repo path and task.
+ *
+ * Returns:
+ *   One item per stored config; an unreadable or invalid config is listed with `error`.
+ */
+export async function listTargets(deps: HandlerDeps): Promise<TargetListItem[]> {
+  const items: TargetListItem[] = [];
+  for (const id of await deps.listTargetIds()) {
+    try {
+      const { label, repoPath, task } = await deps.readConfig(id);
+      items.push({ id, label, repoPath, task });
+    } catch (error) {
+      items.push({ id, error: message(error) });
+    }
+  }
+  return items;
+}
+
+/**
+ * Builds the dashboard view for one target from its config and `.work/` files. Runs no
+ * processes.
+ *
+ * Throws:
+ *   NotFoundError when no config is stored for `targetId`.
+ */
+export async function targetView(deps: HandlerDeps, targetId: string): Promise<TargetView> {
+  const cfg = await configFor(deps, targetId);
+  const ctx = genContext(deps, cfg);
+  const components: ComponentView[] = [];
+  for (const component of orderByDependencies(listComponents())) {
+    components.push({
+      name: component.name,
+      title: component.title,
+      describe: component.describe(),
+      dependsOn: component.dependsOn,
+      missing: await missingOf(component, ctx),
+      ...(await storedResult(deps, cfg, component.name)),
+    });
+  }
+  const entries: SummaryEntry[] = components.map((c) => ({
+    node: c,
+    missing: c.missing,
+    result: c.result,
+  }));
+  return { config: cfg, components, summary: summarize(entries) };
+}
+
+async function evaluateEntry(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  component: Component,
+): Promise<SummaryEntry> {
+  const missing = await missingOf(component, genContext(deps, cfg));
+  if (missing.length > 0) return { node: component, missing, result: null };
+  try {
+    return { node: component, missing, result: await evaluateAndRecord(deps, cfg, component) };
+  } catch (error) {
+    return { node: component, missing, result: null, error: message(error) };
+  }
+}
+
+/**
+ * Evaluates every built component in dependency order, then writes the report to
+ * `.work/evaluation-YYYY-MM-DD.md` (UTC date; a later run that day replaces it).
+ *
+ * A component that is not built is listed as not built and not run. A component whose
+ * evaluation throws is listed with the error; the others still run.
+ *
+ * Throws:
+ *   BadRequestError for an invalid body; NotFoundError for an unknown target.
+ */
+export async function evaluateAll(deps: HandlerDeps, body: unknown): Promise<EvaluateAllResult> {
+  const { targetId } = parseBody(evaluateAllBody, body, "evaluate-all");
+  const cfg = await configFor(deps, targetId);
+  const entries: SummaryEntry[] = [];
+  for (const component of orderByDependencies(listComponents())) {
+    entries.push(await evaluateEntry(deps, cfg, component));
+  }
+  const summary = summarize(entries);
+  const ranAt = deps.now().toISOString();
+  const revision = await targetRevision(cfg.repoPath, deps.run);
+  const rel = `.work/evaluation-${ranAt.slice(0, 10)}.md`;
+  const header = { targetId, label: cfg.label, ranAt, targetRevision: revision };
+  await deps.writeRepoFile(cfg.repoPath, rel, renderReportMarkdown(header, summary));
+  return { ...summary, ranAt, targetRevision: revision, reportPath: join(cfg.repoPath, rel) };
+}
+
+function workRel(path: string): string {
+  if (!path.startsWith(".work/")) {
+    throw new BadRequestError(`file path ${JSON.stringify(path)} must start with .work/`);
+  }
+  try {
+    return workRelPath(path.slice(".work/".length));
+  } catch (error) {
+    throw new BadRequestError(message(error), { cause: error });
+  }
+}
+
+/**
+ * Reads one file under the target's `.work/` for the Evidence tab, at most
+ * `MAX_FILE_CHARS` characters.
+ *
+ * Args:
+ *   path: Repo-relative path that starts with `.work/`.
+ *
+ * Throws:
+ *   BadRequestError for a path outside `.work/`; NotFoundError for an unknown target or a
+ *   missing file; Error when the path resolves outside the repo through a symlink.
+ */
+export async function workFile(
+  deps: HandlerDeps,
+  targetId: string,
+  path: string,
+): Promise<FileView> {
+  const cfg = await configFor(deps, targetId);
+  const rel = workRel(path);
+  const content = await deps.readRepoFile(cfg.repoPath, rel);
+  if (content === null) throw new NotFoundError(`no file ${rel} in target ${targetId}`);
+  const truncated = content.length > MAX_FILE_CHARS;
+  return { path: rel, content: truncated ? content.slice(0, MAX_FILE_CHARS) : content, truncated };
+}

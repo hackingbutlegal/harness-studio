@@ -1,5 +1,7 @@
 import { join } from "node:path";
 
+import { z } from "zod";
+
 import { writeFileAtomic } from "@/lib/fs/atomic";
 
 export const COMPONENT_STATES = [
@@ -27,9 +29,34 @@ export interface ResultRecord {
 
 const COMPONENT_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
+const resultRecordSchema = z.object({
+  component: z.string().regex(COMPONENT_PATTERN),
+  state: z.enum(COMPONENT_STATES),
+  observed: z.array(z.string()),
+  interpreted: z.array(z.string()),
+  openQuestions: z.array(z.string()),
+  limit: z.string(),
+  evidencePaths: z.array(z.string()),
+  gap: z.string().nullable(),
+  ranAt: z.string(),
+  targetRevision: z.string(),
+});
+
+/**
+ * Validates a result record read back from `.work/results/`, which the target can rewrite.
+ *
+ * Returns:
+ *   The record, or an error message naming each failing field.
+ */
+export function parseResultRecord(raw: unknown): ResultRecord | { error: string } {
+  const parsed = resultRecordSchema.safeParse(raw);
+  return parsed.success ? parsed.data : { error: z.prettifyError(parsed.error) };
+}
+
 const LINE_TERMINATORS = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
 
-function oneLine(text: string): string {
+/** Replaces every line terminator with a space, so untrusted text stays on one line. */
+export function oneLine(text: string): string {
   return text.replace(LINE_TERMINATORS, " ");
 }
 

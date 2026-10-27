@@ -113,6 +113,7 @@ function fakeDeps(): HandlerDeps {
       if (cfg === undefined) throw new Error(`no config ${targetId}`);
       return cfg;
     },
+    listTargetIds: async () => [...configs.keys()].toSorted(),
     writeConfig: async (cfg) => {
       calls.push({ method: "writeConfig", args: [cfg] });
       configs.set(cfg.id, cfg);

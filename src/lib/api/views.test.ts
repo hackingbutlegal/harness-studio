@@ -1,0 +1,175 @@
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+
+import { BadRequestError, NotFoundError } from "@/lib/api/errors";
+import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
+import { evaluateAll, listTargets, targetView, workFile, MAX_FILE_CHARS } from "@/lib/api/views";
+import type { Adapter, ProbeResult } from "@/lib/adapters/types";
+import { COMPONENT_NAMES } from "@/lib/components/registry";
+import type { TargetConfig } from "@/lib/config/target-config";
+import { defaultRunner, type Runner } from "@/lib/evidence/git";
+
+const OK = { ok: true } as const;
+
+const PROBES: ProbeResult[] = [
+  { kind: "reach", ok: true, output: "HTTP 200" },
+  { kind: "tool", ok: true, output: "curl 8" },
+  { kind: "normal-operation", ok: false, output: "500: db down" },
+];
+
+const adapter: Adapter = {
+  start: async (_cfg, runId) => ({ runId, label: `io.harness-studio.run=${runId}` }),
+  stop: async () => {},
+  status: async () => ({ running: true, detail: "no-runtime" }),
+  readiness: async () => PROBES,
+};
+
+/** Real git; every other program is absent, so no test touches containers or the network. */
+const run: Runner = async (cmd, args, opts) => {
+  if (cmd === "git") return defaultRunner(cmd, args, opts);
+  return { code: 127, stdout: "", stderr: `${cmd}: not available in this test` };
+};
+
+let store: string;
+let repo: string;
+let deps: HandlerDeps;
+
+function config(): TargetConfig {
+  return {
+    id: "demo",
+    repoPath: repo,
+    label: "Demo",
+    task: "validate locally",
+    agentInstructionFile: "CLAUDE.md",
+    hooksFile: ".claude/settings.local.json",
+    orchestration: { adapter: "no-runtime", handle: {} },
+    readiness: [{ kind: "reach", run: { command: "true" } }],
+    commandAllowlist: [],
+    containerEngine: "docker",
+  };
+}
+
+async function onboardAndBuildValidation(): Promise<void> {
+  const handlers = createHandlers(deps);
+  const stored = await handlers.handleConfirm({ confirm: config() }, OK);
+  if ("refused" in stored) throw new Error(stored.reason);
+  const plan = await handlers.handlePlan({ targetId: "demo", component: "local-validation" }, OK);
+  if ("refused" in plan) throw new Error(plan.reason);
+  const applied = await handlers.handleApply({ targetId: "demo", planId: plan.id }, OK);
+  if ("refused" in applied) throw new Error(applied.reason);
+}
+
+beforeEach(async () => {
+  store = await mkdtemp(join(tmpdir(), "hs-views-store-"));
+  repo = await realpath(await mkdtemp(join(tmpdir(), "hs-views-repo-")));
+  await defaultRunner("git", ["-C", repo, "init", "-q"]);
+  deps = {
+    ...createProductionDeps(store),
+    run,
+    getAdapter: () => adapter,
+    now: () => new Date("2026-10-27T12:00:00.000Z"),
+  };
+});
+
+afterEach(async () => {
+  await rm(store, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true });
+});
+
+describe("listTargets", () => {
+  test("is empty before onboarding and lists a confirmed target after", async () => {
+    expect(await listTargets(deps)).toEqual([]);
+    await onboardAndBuildValidation();
+    expect(await listTargets(deps)).toEqual([
+      { id: "demo", label: "Demo", repoPath: repo, task: "validate locally" },
+    ]);
+  });
+
+  test("lists an invalid stored config with its error instead of failing", async () => {
+    await mkdir(join(store, ".harness-studio", "targets"), { recursive: true });
+    await writeFile(join(store, ".harness-studio", "targets", "bad.json"), "{", "utf8");
+    const [item] = await listTargets(deps);
+    expect(item?.id).toBe("bad");
+    expect(item?.error).toMatch(/Invalid JSON/);
+  });
+});
+
+describe("targetView", () => {
+  test("refuses an unknown target with NotFoundError", async () => {
+    await expect(targetView(deps, "nope")).rejects.toThrow(NotFoundError);
+    await expect(targetView(deps, "../x")).rejects.toThrow(NotFoundError);
+  });
+
+  test("lists every component in dependency order with built state and no result", async () => {
+    await onboardAndBuildValidation();
+    const view = await targetView(deps, "demo");
+    expect(view.components.map((c) => c.name)).toEqual([...COMPONENT_NAMES]);
+    const lv = view.components[0];
+    expect(lv?.missing).toEqual([]);
+    expect(lv?.result).toBeNull();
+    expect(view.summary.rows[0]?.gap).toBe("built but not evaluated yet");
+  });
+
+  test("reports an invalid stored result instead of trusting it", async () => {
+    await onboardAndBuildValidation();
+    await mkdir(join(repo, ".work", "results"), { recursive: true });
+    await writeFile(
+      join(repo, ".work", "results", "local-validation.json"),
+      JSON.stringify({ component: "local-validation", state: "established" }),
+      "utf8",
+    );
+    const lv = (await targetView(deps, "demo")).components[0];
+    expect(lv?.result).toBeNull();
+    expect(lv?.resultError).toMatch(/observed/);
+  });
+});
+
+describe("evaluateAll", () => {
+  test("evaluates built components, skips unbuilt ones and writes the dated report", async () => {
+    await onboardAndBuildValidation();
+    const report = await evaluateAll(deps, { targetId: "demo" });
+    const lv = report.rows[0];
+    expect(lv?.component).toBe("local-validation");
+    expect(lv?.state).toBe("blocked");
+    expect(report.rows.slice(1).every((r) => !r.built && r.state === "not-established")).toBe(true);
+    expect(report.topGap?.component).toBe("local-validation");
+    expect(report.reportPath).toBe(join(repo, ".work", "evaluation-2026-10-27.md"));
+    const md = await readFile(report.reportPath, "utf8");
+    expect(md).toContain("| Local Validation | blocked |");
+    const view = await targetView(deps, "demo");
+    expect(view.summary.rows[0]?.state).toBe("blocked");
+  });
+
+  test("refuses an invalid body and an unknown target", async () => {
+    await expect(evaluateAll(deps, {})).rejects.toThrow(BadRequestError);
+    await expect(evaluateAll(deps, { targetId: "nope" })).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("workFile", () => {
+  test("reads a .work file and truncates a large one", async () => {
+    await onboardAndBuildValidation();
+    await writeFile(join(repo, ".work", "big.txt"), "x".repeat(MAX_FILE_CHARS + 5), "utf8");
+    const small = await workFile(deps, "demo", ".work/setup-record.md");
+    expect(small.truncated).toBe(false);
+    const big = await workFile(deps, "demo", ".work/big.txt");
+    expect(big.truncated).toBe(true);
+    expect(big.content).toHaveLength(MAX_FILE_CHARS);
+  });
+
+  test.each(["CLAUDE.md", ".work/../CLAUDE.md", "/etc/passwd"])(
+    "refuses %j outside .work/",
+    async (path) => {
+      await onboardAndBuildValidation();
+      await expect(workFile(deps, "demo", path)).rejects.toThrow(BadRequestError);
+    },
+  );
+
+  test("answers a missing file with NotFoundError", async () => {
+    await onboardAndBuildValidation();
+    await expect(workFile(deps, "demo", ".work/none.md")).rejects.toThrow(NotFoundError);
+  });
+});
