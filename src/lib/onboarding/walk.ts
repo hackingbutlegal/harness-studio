@@ -1,0 +1,163 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export type CandidateKind =
+  | "compose"
+  | "dockerfile"
+  | "dev-script"
+  | "package-task"
+  | "makefile-task"
+  | "no-runtime";
+
+/** A run-method candidate found in the target repo, before tracked status is known. */
+export interface RawCandidate {
+  kind: CandidateKind;
+  path: string;
+  what: string;
+  ref: string;
+}
+
+/** Candidates plus problems found while reading candidate files. */
+export interface Classified {
+  candidates: RawCandidate[];
+  problems: string[];
+}
+
+const MAX_DEPTH = 4;
+const SKIPPED_DIRS = new Set([".git", "node_modules", ".work"]);
+const COMPOSE_NAMES = new Set([
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "compose.yml",
+  "compose.yaml",
+]);
+const SCRIPT_DIRS = new Set(["dev", "scripts", "bin"]);
+const SCRIPT_WORDS = ["dev", "start", "run", "up", "setup"];
+const PACKAGE_SCRIPTS = ["dev", "start", "serve"];
+const MAKE_TARGET = /^(dev|run|up|start|serve)\s*:(?!=)/;
+
+/**
+ * Lists regular files under `root`, descending into directories up to depth 4.
+ *
+ * Root is depth 0, so `a/b/c/d/file` is found and `a/b/c/d/e/file` is not.
+ * Symlinks are neither followed nor listed.
+ *
+ * Args:
+ *   root: Absolute repo directory.
+ *
+ * Returns:
+ *   Repo-relative paths with forward slashes, sorted.
+ */
+export async function walkRepo(root: string): Promise<string[]> {
+  const found: string[] = [];
+  async function visit(relDir: string, depth: number): Promise<void> {
+    const entries = await readdir(join(root, relDir), { withFileTypes: true });
+    for (const entry of entries) {
+      const rel = relDir === "" ? entry.name : `${relDir}/${entry.name}`;
+      if (entry.isFile()) {
+        found.push(rel);
+      } else if (entry.isDirectory() && depth < MAX_DEPTH && !SKIPPED_DIRS.has(entry.name)) {
+        await visit(rel, depth + 1);
+      }
+    }
+  }
+  await visit("", 0);
+  return found.toSorted();
+}
+
+function baseName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+function isDevScript(path: string): boolean {
+  const parts = path.split("/");
+  const [dir, name] = parts;
+  if (parts.length !== 2 || dir === undefined || name === undefined) {
+    return false;
+  }
+  const lower = name.toLowerCase();
+  return (
+    SCRIPT_DIRS.has(dir) && lower.endsWith(".sh") && SCRIPT_WORDS.some((w) => lower.includes(w))
+  );
+}
+
+function classifyByName(path: string): RawCandidate | undefined {
+  const name = baseName(path);
+  if (COMPOSE_NAMES.has(name)) {
+    return { kind: "compose", path, what: "compose file", ref: path };
+  }
+  if (name === "Dockerfile" || name.endsWith(".Dockerfile")) {
+    return { kind: "dockerfile", path, what: "Dockerfile", ref: path };
+  }
+  if (isDevScript(path)) {
+    return { kind: "dev-script", path, what: "dev script", ref: path };
+  }
+  return undefined;
+}
+
+async function packageTasks(root: string, path: string): Promise<RawCandidate[] | string> {
+  const raw = await readFile(join(root, path), "utf8");
+  let scripts: unknown;
+  try {
+    scripts = (JSON.parse(raw) as { scripts?: unknown }).scripts;
+  } catch (error) {
+    return `unreadable package.json: ${path} (${String(error)})`;
+  }
+  if (scripts === null || typeof scripts !== "object") {
+    return [];
+  }
+  const tasks: RawCandidate[] = [];
+  for (const name of PACKAGE_SCRIPTS) {
+    const command: unknown = (scripts as Record<string, unknown>)[name];
+    if (typeof command === "string") {
+      const what = `package.json script ${name}: ${command}`;
+      tasks.push({ kind: "package-task", path, what, ref: `${path} (${name})` });
+    }
+  }
+  return tasks;
+}
+
+async function makefileTasks(root: string): Promise<RawCandidate[]> {
+  const raw = await readFile(join(root, "Makefile"), "utf8");
+  const tasks: RawCandidate[] = [];
+  for (const line of raw.split("\n")) {
+    const target = MAKE_TARGET.exec(line)?.[1];
+    if (target !== undefined) {
+      const what = `Makefile target ${target}`;
+      tasks.push({ kind: "makefile-task", path: "Makefile", what, ref: `Makefile (${target})` });
+    }
+  }
+  return tasks;
+}
+
+/**
+ * Classifies walked files into run-method candidates.
+ *
+ * Args:
+ *   root: Absolute repo directory, used to read package.json and Makefile contents.
+ *   files: Repo-relative paths from `walkRepo`.
+ *
+ * Returns:
+ *   Candidates in path order (empty when nothing looks like a run method), and one
+ *   problem line per package.json that is not valid JSON.
+ */
+export async function classifyFiles(root: string, files: string[]): Promise<Classified> {
+  const candidates: RawCandidate[] = [];
+  const problems: string[] = [];
+  for (const path of files) {
+    const byName = classifyByName(path);
+    if (byName !== undefined) {
+      candidates.push(byName);
+    } else if (baseName(path) === "package.json") {
+      const tasks = await packageTasks(root, path);
+      if (typeof tasks === "string") {
+        problems.push(tasks);
+      } else {
+        candidates.push(...tasks);
+      }
+    } else if (path === "Makefile") {
+      candidates.push(...(await makefileTasks(root)));
+    }
+  }
+  return { candidates, problems };
+}
