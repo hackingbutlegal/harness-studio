@@ -34,6 +34,8 @@ type Call = { cmd: string; args: string[]; opts: RunOptions | undefined };
 type Fakes = {
   docker?: (args: string[]) => Reply;
   jq?: (args: string[], input: string) => Reply;
+  /** Replaces the grep filter run; the fake grep matches lines otherwise. */
+  grep?: Reply;
   grepVersion?: Reply;
   jqVersion?: Reply;
 };
@@ -80,8 +82,10 @@ const unexpected = (cmd: string, args: string[]): Reply => ({
 const HANDLERS: Record<string, Handler> = {
   git: (args) => (args.join(" ") === REV_PARSE ? { stdout: `${SHA}\n` } : undefined),
   docker: (args, fakes) => fakes.docker?.(args) ?? { stdout: LOGS },
-  grep: (args, fakes, work) =>
-    args[0] === "--version" && fakes.grepVersion ? fakes.grepVersion : fakeGrep(args, work),
+  grep: (args, fakes, work) => {
+    const override = args[0] === "--version" ? fakes.grepVersion : fakes.grep;
+    return override ?? fakeGrep(args, work);
+  },
   jq: (args, fakes, work) => {
     if (args[0] === "--version") {
       return fakes.jqVersion ?? { stdout: "jq-1.7.1\n" };
@@ -431,6 +435,48 @@ describe("contextManagement.evaluate blocked and not-established", () => {
         .filter((c) => c.cmd === "jq")
         .map((c) => c.args),
     ).toEqual([["--version"]]);
+  });
+});
+
+describe("contextManagement.evaluate a program that does not start", () => {
+  test("a command that is not installed (env exit 127) is not-established, not blocked", async () => {
+    const docker = () => ({ code: 127, stderr: "env: docker: No such file or directory\n" });
+    const { record, calls } = await evaluate([GREP], { docker });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toBe(
+      "errors: docker could not be started, so the filter could not be checked; install it " +
+        "or put it on PATH, then evaluate again",
+    );
+    expect(record.observed).toContain(
+      "errors: docker did not start (exit 127): env: docker: No such file or directory",
+    );
+    const greps = programs(calls).filter((c) => c.cmd === "grep");
+    expect(greps.map((c) => c.args)).toEqual([["--version"]]);
+    expect(record.evidencePaths).toEqual([]);
+  });
+
+  test("a command that cannot be spawned at all is not-established, not blocked", async () => {
+    const docker = () => ({ code: 1, stderr: "spawn env ENOENT" });
+    const { record } = await evaluate([GREP], { docker });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toMatch(/^errors: docker could not be started/);
+    expect(record.observed).toContain("errors: docker did not start (exit 1): spawn env ENOENT");
+  });
+
+  test("a grep filter that is not found when it runs is not-established, not failed", async () => {
+    const grep = { code: 127, stderr: "env: grep: No such file or directory" };
+    const { record } = await evaluate([GREP], { grep });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toMatch(/^errors: grep could not be started/);
+    expect(record.evidencePaths).toEqual(["/repo/.work/context/errors.raw.txt"]);
+  });
+
+  test("a jq predicate that is not found when it runs is not-established", async () => {
+    const filter = { ...GREP, predicate: JQ.predicate };
+    const jq = () => ({ code: 127, stderr: "env: jq: No such file or directory" });
+    const { record } = await evaluate([filter], { jq });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toMatch(/^errors: jq could not be started/);
   });
 });
 

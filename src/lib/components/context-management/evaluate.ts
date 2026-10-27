@@ -8,6 +8,7 @@ import {
   truncate,
   type Classification,
   type FilterRun,
+  type StoppedRun,
   type Tool,
   type ToolStatus,
   type Verdict,
@@ -63,19 +64,24 @@ function driftOutcome(name: string, paths: string[]): FilterOutcome {
   };
 }
 
+/** A filter that could not be checked: a tool was missing or a step of the run stopped. */
+function notCheckedOutcome(name: string, stop: Omit<StoppedRun, "stopped">): FilterOutcome {
+  return {
+    name,
+    state: "not-established",
+    reason: stop.reason,
+    observed: [`${name}: ${stop.observed}`],
+    interpreted: [`${name}: not-established: ${stop.reason}`],
+    openQuestions: [],
+    evidencePaths: stop.evidencePaths,
+  };
+}
+
 function toolOutcome(name: string, status: ToolStatus): FilterOutcome {
   const reason =
     `${status.tool} is not available, so the filter was not run; install ${status.tool} ` +
     "and evaluate again";
-  return {
-    name,
-    state: "not-established",
-    reason,
-    observed: [`${name}: ${status.detail}`],
-    interpreted: [`${name}: not-established: ${reason}`],
-    openQuestions: [],
-    evidencePaths: [],
-  };
+  return notCheckedOutcome(name, { observed: status.detail, reason, evidencePaths: [] });
 }
 
 function verdictText(verdict: Verdict): string {
@@ -178,7 +184,8 @@ async function checkFilter(
   if (unavailable !== undefined) {
     return toolOutcome(filter.name, unavailable);
   }
-  return runOutcome(filter, await runFilter(ctx, filter));
+  const run = await runFilter(ctx, filter);
+  return "stopped" in run ? notCheckedOutcome(filter.name, run) : runOutcome(filter, run);
 }
 
 async function instructionDrift(

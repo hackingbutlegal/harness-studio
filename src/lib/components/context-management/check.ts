@@ -7,6 +7,10 @@ import type { ComponentState } from "@/lib/evidence/record";
 const COMMAND_TIMEOUT_MS = 60_000;
 const TOOL_TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_CHARS = 500;
+/** `env` exits 127 when it cannot find the program it was asked to run. */
+const NOT_FOUND = 127;
+/** The runner's message when the process could not be spawned at all. */
+const SPAWN_FAILED = /^spawn \S+ E[A-Z]+/;
 
 /** The external programs a filter needs. */
 export type Tool = "jq" | "grep";
@@ -31,8 +35,27 @@ export type FilterRun = {
   onFiltered: Verdict;
 };
 
+/** A run that stopped before the filter could be judged: what happened and what it means. */
+export type StoppedRun = {
+  stopped: true;
+  observed: string;
+  reason: string;
+  /** The work files saved before the run stopped. */
+  evidencePaths: string[];
+};
+
 /** The state one filter earned and why. */
 export type Classification = { state: ComponentState; reason: string };
+
+/** Thrown inside one filter run when a step could not happen; `runFilter` records it. */
+class StopRun extends Error {
+  readonly observed: string;
+
+  constructor(observed: string, reason: string) {
+    super(reason);
+    this.observed = observed;
+  }
+}
 
 /** Cuts process output to the length a record carries. */
 export function truncate(output: string): string {
@@ -96,9 +119,22 @@ export async function probeTools(ctx: EvalCtx, tools: Tool[]): Promise<Map<Tool,
 /**
  * Runs argv in the repo under `env` with `core.fsmonitor` forced off, so a git the program
  * runs there never starts a monitor program named in the repo's `.git/config`.
+ *
+ * Throws:
+ *   StopRun when the program did not start (not found, or not spawned): nothing was observed.
  */
-function runGuarded(ctx: EvalCtx, argv: string[], timeoutMs: number): Promise<RunResult> {
-  return ctx.run("env", [...GIT_GUARD_ENV, ...argv], { cwd: ctx.cfg.repoPath, timeoutMs });
+async function runGuarded(ctx: EvalCtx, argv: string[], timeoutMs: number): Promise<RunResult> {
+  const env = [...GIT_GUARD_ENV, ...argv];
+  const result = await ctx.run("env", env, { cwd: ctx.cfg.repoPath, timeoutMs });
+  if (result.code === NOT_FOUND || SPAWN_FAILED.test(result.stderr)) {
+    const [program = ""] = argv;
+    throw new StopRun(
+      `${program} did not start (exit ${result.code}): ${truncate(result.stderr.trim())}`,
+      `${program} could not be started, so the filter could not be checked; install it or put ` +
+        "it on PATH, then evaluate again",
+    );
+  }
+  return result;
 }
 
 function filterArgv(filter: ContextFilter, rawPath: string): [Tool, string[]] {
@@ -134,25 +170,15 @@ async function judge(
   };
 }
 
-/**
- * Runs one filter live: the noisy command as argv, then the filter and the predicate over
- * the saved output, each under `env` with `core.fsmonitor` off. Never runs a repo file; the
- * filter comes from the app-owned config.
- *
- * Args:
- *   ctx: The evaluation context. Raw and filtered output go to `.work/context/<name>.*.txt`.
- *   filter: The configured filter.
- *
- * Returns:
- *   What the run observed, including the predicate on both the raw and filtered output.
- */
-export async function runFilter(ctx: EvalCtx, filter: ContextFilter): Promise<FilterRun> {
+async function observe(ctx: EvalCtx, filter: ContextFilter, saved: string[]): Promise<FilterRun> {
   const command = await runGuarded(ctx, commandArgv(filter), COMMAND_TIMEOUT_MS);
   const rawPath = await ctx.writeWorkFile(`context/${filter.name}.raw.txt`, command.stdout);
+  saved.push(rawPath);
   const [filterTool, filterArgs] = filterArgv(filter, rawPath);
   const filterResult = await runGuarded(ctx, [filterTool, ...filterArgs], TOOL_TIMEOUT_MS);
   const filtered = filterResult.stdout;
   const filteredPath = await ctx.writeWorkFile(`context/${filter.name}.filtered.txt`, filtered);
+  saved.push(filteredPath);
   const noLineMatched = filterTool === "grep" && filterResult.code === 1;
   return {
     predicateKind: filter.predicate.kind,
@@ -165,6 +191,34 @@ export async function runFilter(ctx: EvalCtx, filter: ContextFilter): Promise<Fi
     onRaw: await judge(ctx, filter, command.stdout, rawPath),
     onFiltered: await judge(ctx, filter, filtered, filteredPath),
   };
+}
+
+/**
+ * Runs one filter live: the noisy command as argv, then the filter and the predicate over
+ * the saved output, each under `env` with `core.fsmonitor` off. Never runs a repo file; the
+ * filter comes from the app-owned config.
+ *
+ * Args:
+ *   ctx: The evaluation context. Raw and filtered output go to `.work/context/<name>.*.txt`.
+ *   filter: The configured filter.
+ *
+ * Returns:
+ *   What the run observed, including the predicate on both the raw and filtered output; or,
+ *   when a program did not start, a `StoppedRun` saying which, since nothing could be judged.
+ */
+export async function runFilter(
+  ctx: EvalCtx,
+  filter: ContextFilter,
+): Promise<FilterRun | StoppedRun> {
+  const saved: string[] = [];
+  try {
+    return await observe(ctx, filter, saved);
+  } catch (error) {
+    if (!(error instanceof StopRun)) {
+      throw error;
+    }
+    return { stopped: true, observed: error.observed, reason: error.message, evidencePaths: saved };
+  }
 }
 
 function lostAnswer(run: FilterRun): string {
