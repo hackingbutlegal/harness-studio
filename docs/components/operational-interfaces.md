@@ -43,6 +43,11 @@ The names `status`, `lab-up`, `readiness`, `stop` and `gh-fact` are reserved bec
 generated scripts use them. A command or description containing a `harness-studio` marker is
 rejected. Planning without this entry fails with a 400 that shows an example.
 
+A safe command runs in the target checkout with that repo's own config and tools. A command
+that names a repo file, such as `./x.sh` or `make`, runs that repo's code. Git honors the
+repo's `.git/config` beyond `core.fsmonitor`, which is the only setting the check turns off.
+Mark a command `safe` only if you would run it by hand in that checkout.
+
 ## What gets generated
 
 | Path                     | Content                                                                                  |
@@ -77,9 +82,11 @@ timeout:
    components: each file's line must appear.
 2. Each command marked `safe`, from its recipe. It must exit 0.
 
-Recipes run as `bash -c <approved content> scripts/<name>.sh`: the content that passed the
-comparison, so the file cannot change between the check and the run. Each run's full output is
-written to `.work/operational-interfaces/<name>.txt`.
+Recipes run as `env <guard> bash -c <approved content> scripts/<name>.sh`: the content that
+passed the comparison, so the file cannot change between the check and the run. The guard is
+`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false`, so a git the
+recipe runs never starts a monitor program named in the target's config. Each run's full output
+is written to `.work/operational-interfaces/<name>.txt`.
 
 | State             | Condition                                                                                                                                           |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |

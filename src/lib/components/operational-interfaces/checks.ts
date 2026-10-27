@@ -11,12 +11,12 @@ import {
   viewFields,
 } from "@/lib/components/operational-interfaces/view";
 import type { EvalCtx } from "@/lib/components/types";
-import type { RunResult } from "@/lib/evidence/git";
+import { GIT_GUARD_ENV, type RunResult } from "@/lib/evidence/git";
 import type { ComponentState, ResultRecord } from "@/lib/evidence/record";
 
 const EVIDENCE_DIR = "operational-interfaces";
 const MAX_OUTPUT_CHARS = 500;
-const SPAWN_FAILED = /^spawn bash E[A-Z]+/;
+const SPAWN_FAILED = /^spawn env E[A-Z]+/;
 const PRECEDENCE: readonly ComponentState[] = [
   "failed",
   "blocked",
@@ -45,7 +45,7 @@ function truncate(text: string): string {
 function transcript(path: string, result: RunResult): string {
   return [
     `$ bash ${path}`,
-    `(the approved content, run as: bash -c <content> ${path})`,
+    `(the approved content, run as: env ${GIT_GUARD_ENV.join(" ")} bash -c <content> ${path})`,
     `exit: ${result.code}`,
     "",
     "--- stdout ---",
@@ -58,10 +58,12 @@ function transcript(path: string, result: RunResult): string {
 
 /**
  * Runs a recipe's approved content, not the file, so nothing can change between the drift
- * check and the run. `$0` is the recipe's path, so its `cd` lands on the repo root.
+ * check and the run. `$0` is the recipe's path, so its `cd` lands on the repo root. `env`
+ * forces `core.fsmonitor` off, so a git the recipe runs never starts a monitor program that
+ * the target repo's config names.
  */
 async function runApproved(ctx: EvalCtx, path: string, content: string): Promise<Ran> {
-  const result = await ctx.run("bash", ["-c", content, path], {
+  const result = await ctx.run("env", [...GIT_GUARD_ENV, "bash", "-c", content, path], {
     cwd: ctx.cfg.repoPath,
     timeoutMs: RUN_TIMEOUT_MS,
   });
@@ -75,7 +77,7 @@ async function runApproved(ctx: EvalCtx, path: string, content: string): Promise
 }
 
 function exitNote(result: RunResult): string {
-  if (SPAWN_FAILED.test(result.stderr)) return ", bash could not start";
+  if (SPAWN_FAILED.test(result.stderr)) return ", env could not start";
   if (result.code === 124) return ", timed out";
   if (result.code === 127) return ", command not found";
   return "";
