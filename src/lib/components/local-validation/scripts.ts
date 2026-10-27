@@ -101,7 +101,8 @@ type UrlRun = Extract<ReadinessProbe["run"], { url: string }>;
 /** The same curl call the studio's own URL probe makes, as shell-quoted text. */
 function curlCommand(run: UrlRun): string {
   const withStatus = run.expectStatus !== undefined;
-  const parts = ["curl", "-sS", ...(withStatus ? [] : ["-f"])];
+  const parts = ["curl", "-sS", ...(run.insecureTls === true ? ["-k"] : [])];
+  if (!withStatus) parts.push("-f");
   parts.push("--max-time", "15", "--proto", "=http,https");
   if (withStatus) parts.push("-o", "-", "-w", shellQuote("\\n%{http_code}"));
   if (run.method === "POST") parts.push("-X", "POST");

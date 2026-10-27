@@ -452,6 +452,39 @@ describe("localValidation.plan url probes", () => {
   });
 });
 
+describe("localValidation.plan insecureTls probes", () => {
+  test("an insecureTls probe passes -k to curl and says so in the instructions", async () => {
+    const cfg: TargetConfig = {
+      ...baseCfg,
+      readiness: [
+        {
+          kind: "reach",
+          run: {
+            url: "https://localhost:8443/health",
+            insecureTls: true,
+            identityField: "name",
+            identityEquals: "app",
+          },
+        },
+      ],
+    };
+    const { changes } = await localValidation.plan(genCtx({}, cfg));
+    expect(changeFor(changes, "scripts/readiness.sh")).toContain(
+      "curl -sS -k -f --max-time 15 --proto =http,https -- 'https://localhost:8443/health'",
+    );
+    expect(changeFor(changes, "CLAUDE.md")).toContain(
+      "- reach: fetches https://localhost:8443/health (TLS certificate not verified) and " +
+        'expects field "name" to be app',
+    );
+  });
+
+  test("a probe without insecureTls passes no -k and no TLS note", async () => {
+    const { changes } = await localValidation.plan(genCtx({}));
+    expect(changeFor(changes, "scripts/readiness.sh")).not.toContain(" -k ");
+    expect(changeFor(changes, "CLAUDE.md")).not.toContain("TLS certificate not verified");
+  });
+});
+
 describe("localValidation.evaluate", () => {
   test(
     "evaluate on a 200-while-db-down target yields a blocked ResultRecord " +

@@ -14,8 +14,9 @@ function probeLine(probe: ReadinessProbe): string {
   if ("command" in probe.run) {
     return `- ${probe.kind}: runs ${text(probe.run.command)}`;
   }
-  const { url, method, expectStatus, identityField, identityEquals } = probe.run;
-  const request = method === "POST" ? `POSTs to ${text(url)}` : `fetches ${text(url)}`;
+  const { url, method, expectStatus, identityField, identityEquals, insecureTls } = probe.run;
+  const target = insecureTls === true ? `${text(url)} (TLS certificate not verified)` : text(url);
+  const request = method === "POST" ? `POSTs to ${target}` : `fetches ${target}`;
   const expects =
     expectStatus === undefined ? "expects field" : `expects HTTP ${expectStatus} with field`;
   return (

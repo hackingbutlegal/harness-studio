@@ -15,6 +15,8 @@ const urlRun = z
     body: z.string().optional(),
     /** Exact HTTP status required; any 2xx is required when omitted. */
     expectStatus: z.number().int().min(100).max(599).optional(),
+    /** Skip TLS certificate verification (curl `-k`), for self-signed HTTPS; false when omitted. */
+    insecureTls: z.boolean().optional(),
     identityField: z.string().min(1),
     identityEquals: z.string().min(1),
   })
