@@ -8,9 +8,11 @@ import { shellQuote } from "@/lib/components/local-validation/scripts";
 
 /** Repo-relative path of the generated fetcher. */
 export const SCRIPT_PATH = "scripts/gh-fact.sh";
+const SCRIPT_DIR = ".work/integrations";
 /** Where the script saves the raw response body and the record it prints. */
-export const SCRIPT_RESPONSE = ".work/integrations/gh-fact.response.txt";
-export const SCRIPT_RECORD = ".work/integrations/gh-fact.md";
+export const SCRIPT_RESPONSE = `${SCRIPT_DIR}/gh-fact.response.txt`;
+export const SCRIPT_RECORD = `${SCRIPT_DIR}/gh-fact.md`;
+const TEMP_FILE = `tmp=$(mktemp ${SCRIPT_DIR}/gh-fact.XXXXXX)`;
 
 const LINE_TERMINATORS = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
 const SAFE_WORD = /^[A-Za-z0-9_.,:=%+/-]+$/;
@@ -18,8 +20,8 @@ const SAFE_WORD = /^[A-Za-z0-9_.,:=%+/-]+$/;
 /**
  * Reads a JSON body on stdin; argv is the slug then the required fields. Prints one record
  * line per field (`full_name` first) and a blocker line, and exits 0 only when `full_name`
- * equals the slug case-insensitively and every field is present. Constant text: config
- * values reach it only as quoted argv.
+ * equals the slug case-insensitively and every field is present; a `null` value counts as
+ * missing, as in `assessResponse`. Constant text: config values reach it only as quoted argv.
  */
 export const FACT_CHECK_SNIPPET = [
   "const [slug, ...fields] = process.argv.slice(1);",
@@ -34,7 +36,7 @@ export const FACT_CHECK_SNIPPET = [
   "    }",
   "    current = current[key];",
   "  }",
-  "  return current;",
+  "  return current === null ? undefined : current;",
   "};",
   "const missing = [];",
   'for (const field of ["full_name", ...fields]) {',
@@ -103,11 +105,28 @@ function slugCheckLines(): string[] {
   ];
 }
 
+function guardLines(): string[] {
+  const paths = [".work", SCRIPT_DIR, SCRIPT_RESPONSE, SCRIPT_RECORD].join(" ");
+  return [
+    "# A symlink committed to the repo could send these writes outside it: refuse any on the way.",
+    `for path in ${paths}; do`,
+    '  if [ -L "$path" ]; then',
+    '    echo "gh-fact: refusing to write through the symlink $path; remove it and run again" >&2',
+    "    exit 2",
+    "  fi",
+    "done",
+    `mkdir -p ${SCRIPT_DIR}`,
+    "# Each output is written to a temp file beside it, then moved into place; the trap removes",
+    "# a temp file a failed write leaves behind.",
+    "tmp=''",
+    `trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT`,
+  ];
+}
+
 function fetchLines(): string[] {
   const curl = ["curl", ...FETCH_FLAGS.map(word), "--", '"$url"'].join(" ");
   return [
     `url="${API_BASE}$slug"`,
-    "mkdir -p .work/integrations",
     "retrieved_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
     "code=0",
     `response=$(${curl}) || code=$?`,
@@ -118,7 +137,9 @@ function fetchLines(): string[] {
     "# curl appends the HTTP status on its own line; split it off the body.",
     `status=\${response##*$'\\n'}`,
     `body=\${response%$'\\n'*}`,
-    `printf '%s\\n' "$body" >${SCRIPT_RESPONSE}`,
+    TEMP_FILE,
+    `printf '%s\\n' "$body" >"$tmp"`,
+    `mv -f -- "$tmp" ${SCRIPT_RESPONSE}`,
   ];
 }
 
@@ -126,21 +147,23 @@ function recordLines(requiredFields: string[]): string[] {
   const args = ['"$slug"', ...requiredFields.map(shellQuote)].join(" ");
   const check = `node -e ${shellQuote(FACT_CHECK_SNIPPET)} -- ${args}`;
   return [
+    TEMP_FILE,
     "{",
     `  printf 'Question: %s\\n\\n' "$question"`,
     `  printf -- '- source_url: %s\\n' "$url"`,
     `  printf -- '- http_status: %s\\n' "$status"`,
     `  printf -- '- retrieved_at: %s\\n' "$retrieved_at"`,
-    `} >${SCRIPT_RECORD}`,
+    '} >"$tmp"',
     "result=0",
     "if [[ $status =~ ^2[0-9][0-9]$ ]]; then",
     "  # The identity and field check requires Node, which runs the studio on this machine.",
-    `  printf '%s' "$body" | ${check} >>${SCRIPT_RECORD} || result=$?`,
+    `  printf '%s' "$body" | ${check} >>"$tmp" || result=$?`,
     "else",
     "  printf -- '- blocker: GitHub answered HTTP %s, not a success status\\n' \"$status\" \\",
-    `    >>${SCRIPT_RECORD}`,
+    '    >>"$tmp"',
     "  result=1",
     "fi",
+    `mv -f -- "$tmp" ${SCRIPT_RECORD}`,
     `cat ${SCRIPT_RECORD}`,
     'exit "$result"',
   ];
@@ -152,6 +175,8 @@ function recordLines(requiredFields: string[]): string[] {
  * It sends one unauthenticated GET for the repo record with `FETCH_FLAGS`, saves the body
  * to `SCRIPT_RESPONSE`, then prints the record (question first) and saves it to
  * `SCRIPT_RECORD`. It exits 0 only on HTTP 2xx, the right identity and every required field.
+ * Before fetching it refuses (exit 2) when `.work`, `.work/integrations` or an output path is
+ * a symlink; each output is written to a `mktemp` file beside it and moved into place.
  *
  * Args:
  *   settings: The component settings; every value is single-quoted as data.
@@ -169,6 +194,7 @@ export function ghFactScript(settings: Settings): string {
     `question=${shellQuote(oneLine(settings.question))}`,
     ...slugLines(settings.slug),
     ...slugCheckLines(),
+    ...guardLines(),
     ...fetchLines(),
     ...recordLines(settings.requiredFields),
   ];

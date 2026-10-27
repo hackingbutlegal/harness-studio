@@ -139,7 +139,7 @@ function missingBlocker(missing: string[]): Blocker {
     what: `the response lacks required field(s): ${missing.join(", ")}`,
     next:
       "check requiredFields against GitHub's repository response (names are case-sensitive, " +
-      "dotted for nested fields), then plan and apply again",
+      "dotted for nested fields; a null value counts as missing), then plan and apply again",
   };
 }
 
@@ -172,8 +172,8 @@ function successBlocker(
  *   requiredFields: Fields required besides `full_name`.
  *
  * Returns:
- *   The fields found (`full_name` first), those missing, and the first blocker among: a
- *   non-2xx status, a body that is not JSON, a wrong identity, missing fields.
+ *   The fields found (`full_name` first), those missing (absent or `null`), and the first
+ *   blocker among: a non-2xx status, a body that is not JSON, a wrong identity, missing fields.
  */
 export function assessResponse(
   response: { status: number; body: string },
@@ -185,7 +185,7 @@ export function assessResponse(
   const missing: string[] = [];
   for (const name of ["full_name", ...requiredFields]) {
     const value = parsed.ok ? lookupField(parsed.value, name) : undefined;
-    if (value === undefined) missing.push(name);
+    if (value === undefined || value === null) missing.push(name);
     else fields.push({ name, value });
   }
   const { status } = response;

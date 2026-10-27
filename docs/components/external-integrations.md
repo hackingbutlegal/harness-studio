@@ -12,12 +12,12 @@ bounded way to ask GitHub, and a live check that the answer describes this repo.
 Stored in the app-owned target config under `components["external-integrations"]`. Plan
 refuses with a 400 and an example when the entry is absent. Unknown keys are rejected.
 
-| Field             | Required | Default                           | Meaning                                                                         |
-| ----------------- | -------- | --------------------------------- | ------------------------------------------------------------------------------- |
-| `question`        | yes      |                                   | The question the checkout cannot answer. Every record starts with it.           |
-| `slug`            | no       | derived from the origin remote    | `owner/repo`; letters, digits, `_`, `.` or `-`, and neither part `.` or `..`.   |
-| `requiredFields`  | no       | `["default_branch", "pushed_at"]` | Response fields required besides `full_name`; dotted paths reach nested fields. |
-| `staleAfterHours` | no       | `24`                              | Age after which a record is stale, not current.                                 |
+| Field             | Required | Default                           | Meaning                                                                                                           |
+| ----------------- | -------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `question`        | yes      |                                   | The question the checkout cannot answer. Every record starts with it.                                             |
+| `slug`            | no       | derived from the origin remote    | `owner/repo`; letters, digits, `_`, `.` or `-`, and neither part `.` or `..`.                                     |
+| `requiredFields`  | no       | `["default_branch", "pushed_at"]` | Response fields required besides `full_name`; dotted paths reach nested fields. A `null` value counts as missing. |
+| `staleAfterHours` | no       | `24`                              | Age after which a record is stale, not current.                                                                   |
 
 ```json
 {
@@ -75,10 +75,15 @@ Question: <question>
 - blocker: (none)
 ```
 
+Before the request it refuses, with exit 2, when `.work`, `.work/integrations` or either
+output path is a symlink, since a symlink committed to the repo would send the write outside
+it. Each output is written to a `mktemp` file in the same directory and moved into place with
+`mv -f`, so an existing file is replaced, never written through.
+
 It exits 0 only on HTTP 2xx, a `full_name` equal to the slug (case-insensitively) and every
-required field; 1 on a transport failure, a non-2xx status, a body that is not JSON, a wrong
-identity or a missing field; 2 when no acceptable slug is found. The identity and field check
-uses `node -e`, so Node must be on `PATH`.
+required field with a non-null value; 1 on a transport failure, a non-2xx status, a body that
+is not JSON, a wrong identity or a missing field; 2 when no acceptable slug is found or a path
+it writes is a symlink. The identity and field check uses `node -e`, so Node must be on `PATH`.
 
 ## Live check
 
@@ -89,12 +94,12 @@ Before fetching, it reads the previous `.work/integrations/github-repo.json`, if
 reports its age in `observed`, marked "stale, not current" when older than `staleAfterHours`.
 The fresh fetch decides the state.
 
-| State             | Condition                                                                                                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `established`     | HTTP 2xx, `full_name` equals the slug (case-insensitively; the observed value is recorded), every required field present, script unchanged.                                           |
-| `blocked`         | Transport failure (curl non-zero or timed out), non-2xx status, a body that is not JSON, wrong identity, or a missing field. Carries the observed output and a next permitted action. |
-| `failed`          | `scripts/gh-fact.sh` differs from the generated content. It is not run and nothing is fetched.                                                                                        |
-| `not-established` | Not built, no config entry, no slug configured and no GitHub origin remote, or curl not installed.                                                                                    |
+| State             | Condition                                                                                                                                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `established`     | HTTP 2xx, `full_name` equals the slug (case-insensitively; the observed value is recorded), every required field present and not `null`, script unchanged.                                                                                           |
+| `blocked`         | Transport failure (curl non-zero or timed out), non-2xx status, a body that is not JSON, wrong identity, or a missing field. Carries the observed output and a next permitted action.                                                                |
+| `failed`          | `scripts/gh-fact.sh` differs from the generated content. It is not run and nothing is fetched.                                                                                                                                                       |
+| `not-established` | Not built (a malformed marker block counts as missing and is named), no config entry, no slug configured and no GitHub origin remote, curl not installed, or a file under `.work/integrations/` could not be written (the path and error are named). |
 
 When GitHub answered (any status), evaluate writes, under `.work/integrations/`:
 
@@ -104,8 +109,11 @@ When GitHub answered (any status), evaluate writes, under `.work/integrations/`:
 | `github-repo.md`           | The same record as markdown, starting with the question.                                        |
 | `github-repo.response.txt` | The raw response body.                                                                          |
 
-A transport failure writes none of them, so an earlier record stays in place and is reported by
-age on the next run. Output copied into the result record is cut to 500 characters.
+The raw response is written first, then the JSON and markdown records. A write that fails
+stops the rest: the result is then `not-established`, naming the path and the error, with the
+files already written in `evidencePaths`. A transport failure writes none of them, so an
+earlier record stays in place and is reported by age on the next run. Output copied into the
+result record is cut to 500 characters.
 
 ## Limits
 

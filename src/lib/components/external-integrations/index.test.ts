@@ -233,6 +233,15 @@ describe("externalIntegrations.missing", () => {
     ]);
     expect(await externalIntegrations.missing(genCtx(await built(DERIVED)))).toEqual([]);
   });
+
+  test("a malformed marker block is a missing part with the reason, not a throw", async () => {
+    const files = await built(DERIVED);
+    files["CLAUDE.md"] = `${files["CLAUDE.md"]}<!-- harness-studio:external-integrations -->\n`;
+    const parts = await externalIntegrations.missing(genCtx(files));
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatch(/^CLAUDE\.md \(malformed marker block for component "external-/);
+    expect(parts[0]).toMatch(/found 2 open and 1 close; fix the markers by hand\)$/);
+  });
 });
 
 describe("externalIntegrations.evaluate when it cannot observe", () => {
@@ -245,6 +254,19 @@ describe("externalIntegrations.evaluate when it cannot observe", () => {
     expect(r.state).toBe("not-established");
     expect(r.gap).toBe(message);
     expect(r.targetRevision).toBe(SHA);
+    expect(h.calls.map((c) => c.args)).toEqual([REV_PARSE]);
+  });
+
+  test("a malformed marker block: not-established naming it, without fetching", async () => {
+    const files = await built(DERIVED);
+    files["CLAUDE.md"] = `<!-- /harness-studio:external-integrations -->\n${files["CLAUDE.md"]}`;
+    const h = harness(DERIVED, files, { remote: GITHUB_ORIGIN, fetch: http(REPO) });
+    const r = await externalIntegrations.evaluate(h.ctx);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(
+      /^component not built: CLAUDE\.md \(malformed marker block for component/,
+    );
+    expect(r.gap).toMatch(/found 1 open and 2 close; fix the markers by hand\); run Generate/);
     expect(h.calls.map((c) => c.args)).toEqual([REV_PARSE]);
   });
 
@@ -409,6 +431,17 @@ describe("externalIntegrations.evaluate blocked", () => {
     expect(written["integrations/github-repo.md"]).toContain("- pushed_at: (missing)");
   });
 
+  test("a required field that is null is blocked as missing", async () => {
+    const fetch = http({ ...REPO, pushed_at: null });
+    const { r, written } = await evaluateWith(PINNED, { fetch });
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("the response lacks required field(s): pushed_at");
+    expect(r.observed).toContain("pushed_at: (missing)");
+    expect(JSON.parse(written["integrations/github-repo.json"] ?? "").missing_fields).toEqual([
+      "pushed_at",
+    ]);
+  });
+
   test("a 2xx body that is not JSON is blocked", async () => {
     const { r } = await evaluateWith(PINNED, { fetch: http("<html>rate limited</html>") });
     expect(r.state).toBe("blocked");
@@ -474,6 +507,44 @@ describe("externalIntegrations.evaluate previous record", () => {
     await externalIntegrations.evaluate(second.ctx);
     const again = await externalIntegrations.evaluate(second.ctx);
     expect(again.observed[2]).toMatch(/0\.0 h old: within 6 h/);
+  });
+});
+
+describe("externalIntegrations.evaluate saving the record", () => {
+  async function failingWrite(failing: string, fetch: RunResult): Promise<Harness["ctx"]> {
+    const h = harness(PINNED, await built(PINNED), { fetch });
+    const write = h.ctx.writeWorkFile;
+    h.ctx.writeWorkFile = async (rel, content) => {
+      if (rel === failing) throw new Error(`refusing to write through a symlink at .work/${rel}`);
+      return write(rel, content);
+    };
+    return h.ctx;
+  }
+
+  test("an unwritable record is not-established, naming the path and error", async () => {
+    const ctx = await failingWrite("integrations/github-repo.json", http(REPO));
+    const r = await externalIntegrations.evaluate(ctx);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(
+      /^could not write \.work\/integrations\/github-repo\.json: refusing to write through a sym/,
+    );
+    expect(r.observed).toContain(
+      "could not write .work/integrations/github-repo.json: " +
+        "refusing to write through a symlink at .work/integrations/github-repo.json",
+    );
+    expect(r.observed).toContain(
+      "GET https://api.github.com/repos/octo/hello at " + "2026-10-27T12:00:00.000Z: HTTP 200",
+    );
+    expect(r.evidencePaths).toEqual(["/repo/.work/integrations/github-repo.response.txt"]);
+    expect(r.targetRevision).toBe(SHA);
+  });
+
+  test("a failed write after a blocked response is not-established too", async () => {
+    const ctx = await failingWrite("integrations/github-repo.response.txt", http({}, 404));
+    const r = await externalIntegrations.evaluate(ctx);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(/^could not write \.work\/integrations\/github-repo\.response\.txt: /);
+    expect(r.evidencePaths).toEqual([]);
   });
 });
 

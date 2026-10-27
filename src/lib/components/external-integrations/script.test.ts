@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { fetchArgs } from "@/lib/components/external-integrations/github";
+import { assessResponse, fetchArgs } from "@/lib/components/external-integrations/github";
+import { factMarkdown } from "@/lib/components/external-integrations/record";
 import {
   ghFactScript,
   SCRIPT_RECORD,
@@ -121,6 +122,22 @@ describe("gh-fact.sh with a configured slug", () => {
     );
   });
 
+  test("a null required field counts as missing and exits 1", async () => {
+    await respond(JSON.stringify({ ...REPO, pushed_at: null }), 200);
+    const run = await runScript(PINNED);
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("- pushed_at: (missing)");
+    expect(run.stdout).toContain("- blocker: the response lacks required field(s): pushed_at");
+  });
+
+  test("a null full_name is a missing identity and exits 1", async () => {
+    await respond(JSON.stringify({ ...REPO, full_name: null }), 200);
+    const run = await runScript(PINNED);
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("- full_name: (missing)");
+    expect(run.stdout).toContain("- blocker: wrong identity: full_name is missing, not octo/hello");
+  });
+
   test("a 2xx body that is not JSON exits 1", async () => {
     await respond("<html>", 200);
     const run = await runScript(PINNED);
@@ -195,6 +212,108 @@ describe("gh-fact.sh deriving the slug from origin", () => {
       expect(await curlArgs()).toBeNull();
     },
   );
+});
+
+describe("gh-fact.sh output paths", () => {
+  let outside = "";
+
+  beforeEach(async () => {
+    outside = await mkdtemp(join(tmpdir(), "gh-fact-outside-"));
+    await writeFile(join(outside, "victim.txt"), "keep\n", "utf8");
+  });
+
+  afterEach(async () => {
+    await rm(outside, { recursive: true, force: true });
+  });
+
+  async function outsideUntouched(): Promise<void> {
+    expect(await readdir(outside)).toEqual(["victim.txt"]);
+    expect(await readFile(join(outside, "victim.txt"), "utf8")).toBe("keep\n");
+  }
+
+  test.each([".work", ".work/integrations"])(
+    "refuses a symlinked %s before fetching and writes nothing outside the repo",
+    async (linked) => {
+      await mkdir(join(dir, dirname(linked)), { recursive: true });
+      await symlink(outside, join(dir, linked));
+      await respond(JSON.stringify(REPO), 200);
+      const run = await runScript(PINNED);
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(`gh-fact: refusing to write through the symlink ${linked}`);
+      expect(await curlArgs()).toBeNull();
+      await outsideUntouched();
+    },
+  );
+
+  test.each([SCRIPT_RESPONSE, SCRIPT_RECORD])(
+    "refuses a symlink at %s before fetching and leaves its target alone",
+    async (linked) => {
+      await mkdir(join(dir, ".work", "integrations"), { recursive: true });
+      await symlink(join(outside, "victim.txt"), join(dir, linked));
+      await respond(JSON.stringify(REPO), 200);
+      const run = await runScript(PINNED);
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(`gh-fact: refusing to write through the symlink ${linked}`);
+      expect(await curlArgs()).toBeNull();
+      await outsideUntouched();
+    },
+  );
+
+  test("moves each output into place, so a hard link is not written through", async () => {
+    await mkdir(join(dir, ".work", "integrations"), { recursive: true });
+    for (const output of [SCRIPT_RESPONSE, SCRIPT_RECORD]) {
+      await link(join(outside, "victim.txt"), join(dir, output));
+    }
+    await respond(JSON.stringify(REPO), 200);
+    const run = await runScript(PINNED);
+    expect(run.status).toBe(0);
+    await outsideUntouched();
+    expect(await readOrNull(SCRIPT_RECORD)).toBe(run.stdout);
+    expect((await readdir(join(dir, ".work", "integrations"))).sort()).toEqual([
+      "gh-fact.md",
+      "gh-fact.response.txt",
+    ]);
+  });
+
+  test("a write that fails leaves no temp file behind", async () => {
+    await mkdir(join(dir, ".work", "integrations"), { recursive: true });
+    await mkdir(join(dir, SCRIPT_RESPONSE), { mode: 0o500 });
+    await respond(JSON.stringify(REPO), 200);
+    const run = await runScript(PINNED);
+    expect(run.status).not.toBe(0);
+    expect(await readdir(join(dir, ".work", "integrations"))).toEqual(["gh-fact.response.txt"]);
+  });
+});
+
+describe("gh-fact.sh and the studio's check agree", () => {
+  function afterRetrievedAt(record: string): string[] {
+    const lines = record.split("\n");
+    return lines.slice(lines.findIndex((line) => line.startsWith("- retrieved_at: ")) + 1);
+  }
+
+  test.each([
+    ["the right identity and fields", REPO],
+    ["a null required field", { ...REPO, default_branch: null }],
+    ["a null full_name", { ...REPO, full_name: null }],
+    ["a numeric full_name", { ...REPO, full_name: 7 }],
+    ["another repo", { ...REPO, full_name: "other/repo" }],
+    ["absent fields", { full_name: "octo/hello" }],
+  ])("on %s: the same field lines, blocker and verdict", async (_, repo) => {
+    const body = JSON.stringify(repo);
+    await respond(body, 200);
+    const run = await runScript(PINNED);
+    const assessment = assessResponse({ status: 200, body }, "octo/hello", PINNED.requiredFields);
+    const studio = factMarkdown({
+      question: QUESTION,
+      url: "https://api.github.com/repos/octo/hello",
+      status: 200,
+      retrievedAt: "2026-10-27T12:00:00.000Z",
+      fieldNames: ["full_name", ...PINNED.requiredFields],
+      assessment,
+    });
+    expect(afterRetrievedAt(run.stdout)).toEqual(afterRetrievedAt(studio));
+    expect(run.status).toBe(assessment.blocker === undefined ? 0 : 1);
+  });
 });
 
 describe("ghFactScript text", () => {
