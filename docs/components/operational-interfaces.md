@@ -39,8 +39,10 @@ Stored in the app-owned target config under `components["operational-interfaces"
 | `description` | One line of text for the instruction block, the script and the justfile.                      |
 | `safe`        | `true` only for a read-only, harmless command: the live check runs it. Omitted means `false`. |
 
-The names `status`, `lab-up`, `readiness`, `stop` and `gh-fact` are reserved because other
-generated scripts use them. A command or description containing a `harness-studio` marker is
+The names `status`, `lab-up`, `readiness`, `stop` and `gh-fact`, and names starting with
+`filter-` or `scan-`, are reserved because other generated scripts use them (Context
+Management writes `scripts/filter-<name>.sh`, Deterministic Tools `scripts/scan-<id>.sh`). A
+command or description containing a `harness-studio` marker is
 rejected. Planning without this entry fails with a 400 that shows an example.
 
 A safe command runs in the target checkout with that repo's own config and tools. A command
