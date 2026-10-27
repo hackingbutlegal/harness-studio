@@ -400,28 +400,6 @@ describe("operationalInterfaces.evaluate status view", () => {
     expect(r.gap).toBe(`status view disagrees with .work/results: its output lacks "${LV_LINE}"`);
   });
 
-  test("a view that cannot find node is blocked with a next permitted action", async () => {
-    const notFound = { code: 127, stdout: "", stderr: "bash: line 6: node: command not found" };
-    const { ctx } = await builtHarness({ ...PASSING, "scripts/status.sh": notFound });
-    const r = await operationalInterfaces.evaluate(ctx);
-    expect(r.state).toBe("blocked");
-    expect(r.gap).toBe(
-      "status view could not run (exit 127, command not found): " +
-        "bash: line 6: node: command not found",
-    );
-    expect(r.interpreted.join(" ")).toMatch(
-      /Next permitted action: run `bash scripts\/status\.sh`/,
-    );
-  });
-
-  test("env that cannot start is blocked, not a view mismatch", async () => {
-    const enoent = { code: 1, stdout: "", stderr: "spawn env ENOENT" };
-    const scripted = { "scripts/status.sh": enoent, "scripts/changes.sh": enoent };
-    const r = await operationalInterfaces.evaluate((await builtHarness(scripted)).ctx);
-    expect(r.state).toBe("blocked");
-    expect(r.gap).toBe("status view could not run (exit 1, env could not start): spawn env ENOENT");
-  });
-
   test("with no result records the view is unproven, so the state is not-established", async () => {
     const { ctx } = harness(await applied(), {
       ...PASSING,
@@ -434,6 +412,53 @@ describe("operationalInterfaces.evaluate status view", () => {
         "evaluate Local Validation first",
     );
     expect(r.interpreted.join(" ")).toMatch(/Local Validation has no result in \.work\/results/);
+  });
+});
+
+describe("operationalInterfaces.evaluate status view that cannot run", () => {
+  test("a view that cannot find node is not-established, naming what is missing", async () => {
+    const notFound = { code: 127, stdout: "", stderr: "bash: line 6: node: command not found" };
+    const { ctx } = await builtHarness({ ...PASSING, "scripts/status.sh": notFound });
+    const r = await operationalInterfaces.evaluate(ctx);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toBe(
+      "status view could not run, a program it needs is not installed " +
+        "(exit 127, command not found): bash: line 6: node: command not found",
+    );
+    expect(r.openQuestions).toContain("are bash and node on the PATH the studio runs with?");
+  });
+
+  test("env that is not installed is not-established, not a view mismatch", async () => {
+    const enoent = { code: 1, stdout: "", stderr: "spawn env ENOENT" };
+    const scripted = { "scripts/status.sh": enoent, "scripts/changes.sh": enoent };
+    const r = await operationalInterfaces.evaluate((await builtHarness(scripted)).ctx);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toBe(
+      "status view could not run, a program it needs is not installed " +
+        "(exit 1, env not found): spawn env ENOENT",
+    );
+  });
+
+  test("a view that times out or cannot start is blocked with a next action", async () => {
+    const timeout = { code: 124, stdout: "", stderr: "[runner] timed out after 30000ms\n" };
+    const timedOut = await operationalInterfaces.evaluate(
+      (await builtHarness({ ...PASSING, "scripts/status.sh": timeout })).ctx,
+    );
+    expect(timedOut.state).toBe("blocked");
+    expect(timedOut.gap).toBe(
+      "status view could not run (exit 124, timed out): [runner] timed out after 30000ms",
+    );
+    expect(timedOut.interpreted.join(" ")).toMatch(
+      /Next permitted action: run `bash scripts\/status\.sh`/,
+    );
+    const eacces = { code: 1, stdout: "", stderr: "spawn env EACCES" };
+    const denied = await operationalInterfaces.evaluate(
+      (await builtHarness({ ...PASSING, "scripts/status.sh": eacces })).ctx,
+    );
+    expect(denied.state).toBe("blocked");
+    expect(denied.gap).toBe(
+      "status view could not run (exit 1, env could not start): spawn env EACCES",
+    );
   });
 });
 
@@ -452,7 +477,7 @@ describe("operationalInterfaces.evaluate safe commands", () => {
     );
   });
 
-  test("a safe command that times out or is not installed is blocked and says which", async () => {
+  test("a safe command that times out is blocked and says so", async () => {
     const timeout = { code: 124, stdout: "", stderr: "[runner] timed out after 30000ms\n" };
     const timedOut = await operationalInterfaces.evaluate(
       (await builtHarness({ ...PASSING, "scripts/changes.sh": timeout })).ctx,
@@ -461,13 +486,41 @@ describe("operationalInterfaces.evaluate safe commands", () => {
     expect(timedOut.gap).toBe(
       "safe command changes exited 124, timed out: [runner] timed out after 30000ms",
     );
+  });
+
+  test("a safe command whose program is not installed is not-established", async () => {
     const missingTool = { code: 127, stdout: "", stderr: "exec: git: not found" };
     const notFound = await operationalInterfaces.evaluate(
       (await builtHarness({ ...PASSING, "scripts/changes.sh": missingTool })).ctx,
     );
+    expect(notFound.state).toBe("not-established");
     expect(notFound.gap).toBe(
-      "safe command changes exited 127, command not found: exec: git: not found",
+      "safe command changes could not run, a program it needs is not installed " +
+        "(exited 127, command not found): exec: git: not found",
     );
+    expect(notFound.openQuestions).toContain(
+      "is the program changes runs installed on the PATH the studio runs with?",
+    );
+    const enoent = { code: 1, stdout: "", stderr: "spawn env ENOENT" };
+    const noEnv = await operationalInterfaces.evaluate(
+      (await builtHarness({ ...PASSING, "scripts/changes.sh": enoent })).ctx,
+    );
+    expect(noEnv.state).toBe("not-established");
+    expect(noEnv.gap).toMatch(
+      /^safe command changes could not run, .* \(exited 1, env not found\)/,
+    );
+  });
+
+  test("a failing safe command outranks one whose program is not installed", async () => {
+    const cfg = withCommands([CHANGES, { ...LOGS, safe: true }]);
+    const scripted = {
+      ...PASSING,
+      "scripts/changes.sh": { code: 127, stdout: "", stderr: "exec: git: not found" },
+      "scripts/logs.sh": { code: 1, stdout: "", stderr: "no such service: api" },
+    };
+    const r = await operationalInterfaces.evaluate((await builtHarness(scripted, cfg)).ctx);
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("safe command logs exited 1: no such service: api");
   });
 
   test("with no safe command the interface is unproven and only the view runs", async () => {
@@ -569,6 +622,20 @@ describe("operationalInterfaces.evaluate against real files and bash", () => {
         /safe command changes \(bash scripts\/changes\.sh\) exit=0/,
       );
       expect(await readOrNull(marker)).toBeNull();
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("a safe command whose program is not on the PATH is not-established", async () => {
+    const repo = await realpath(await mkdtemp(join(tmpdir(), "oi-missing-")));
+    try {
+      const missingTool = { ...CHANGES, command: "harness-studio-no-such-program --version" };
+      const cfg = withCommands([missingTool], { ...baseCfg, repoPath: repo });
+      await writeApplied(repo, cfg);
+      const r = await operationalInterfaces.evaluate(realCtx(repo, cfg));
+      expect(r.state).toBe("not-established");
+      expect(r.gap).toMatch(/^safe command changes could not run, .* \(exited 127, command not/);
     } finally {
       await rm(repo, { recursive: true, force: true });
     }

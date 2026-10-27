@@ -91,12 +91,12 @@ passed the comparison, so the file cannot change between the check and the run. 
 recipe runs never starts a monitor program named in the target's config. Each run's full output
 is written to `.work/operational-interfaces/<name>.txt`.
 
-| State             | Condition                                                                                                                                           |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `established`     | Every file matches, the view names every result record, and every safe command (one or more) exits 0.                                               |
-| `failed`          | A generated file differs from what the config generates (named; regenerate and apply), or the view's output lacks a record's line.                  |
-| `blocked`         | The view could not run (bash or node missing, timeout), or a safe command exited non-zero. The record keeps the output and a next permitted action. |
-| `not-established` | Not built or no config; no command is marked `safe`; there are no result records to compare the view with; or a result file is unreadable.          |
+| State             | Condition                                                                                                                                                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `established`     | Every file matches, the view names every result record, and every safe command (one or more) exits 0.                                                                                                                                  |
+| `failed`          | A generated file differs from what the config generates (named; regenerate and apply), or the view's output lacks a record's line.                                                                                                     |
+| `blocked`         | The view could not run (timeout, or an exit other than 0, 1 or 127), or a safe command exited non-zero other than 127. The record keeps the output and a next permitted action.                                                        |
+| `not-established` | Not built or no config; no command is marked `safe`; there are no result records to compare the view with; a result file is unreadable; or a program the view or a safe command needs is not installed (`env` not found, or exit 127). |
 
 When several apply, `failed` wins over `blocked`, which wins over `not-established`. If Local
 Validation's result is missing or not `established`, the record adds an interpreted line and an
