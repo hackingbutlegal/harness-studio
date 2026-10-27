@@ -100,6 +100,7 @@ describe("runProbes URL probes", () => {
     expect(calls[0]?.argv).toEqual([
       "curl",
       "-sS",
+      "-f",
       "--max-time",
       "15",
       "--proto",
@@ -137,6 +138,18 @@ describe("runProbes URL probes", () => {
       ]);
     },
   );
+
+  test("an HTTP error (curl exit 22) is not ok even when the body identity matches", async () => {
+    const run = scriptedRunner([], {
+      code: 22,
+      stdout: JSON.stringify({ service: { name: "demo" } }),
+      stderr: "curl: (22) The requested URL returned error: 500\n",
+    });
+    const results = await runProbes(cfgWith([URL_PROBE]), run);
+    expect(results).toEqual([
+      { kind: "reach", ok: false, output: "curl: (22) The requested URL returned error: 500" },
+    ]);
+  });
 
   test("reports stderr when curl fails", async () => {
     const run = scriptedRunner([], { code: 7, stderr: "curl: (7) Failed to connect\n" });

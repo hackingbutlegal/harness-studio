@@ -115,6 +115,7 @@ async function urlProbe(
   }
   const args = [
     "-sS",
+    "-f",
     "--max-time",
     CURL_MAX_TIME_SECONDS,
     "--proto",
