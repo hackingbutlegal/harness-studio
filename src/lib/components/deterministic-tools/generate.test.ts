@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 
 import { BadRequestError } from "@/lib/api/errors";
 import { EXAMPLE_CONFIG } from "@/lib/components/deterministic-tools/config";
@@ -54,60 +54,143 @@ describe("ruleYaml", () => {
   });
 });
 
-/** Runs a generated scan script with a stub `semgrep` that records its argv and env. */
-async function runScriptWithStub(script: string): Promise<{ status: number | null; dir: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "scan-sh-"));
-  await mkdir(join(dir, "scripts"));
-  await mkdir(join(dir, "bin"));
-  await writeFile(join(dir, "scripts", "scan.sh"), script, "utf8");
+const RAW = ".work/scans/process-and-raw-sql.raw.json";
+
+/** A scan script run: `repo` holds the script, `outside` sits next to it, `stub` logs semgrep. */
+type ScriptRun = { status: number | null; stderr: string; repo: string; outside: string };
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+/**
+ * Runs a generated scan script in a fresh repo with a stub `semgrep` that records its argv
+ * and env in `<root>/stub-*`; `prepare` lays out the repo first.
+ */
+async function runScript(
+  script: string,
+  prepare: (run: ScriptRun) => Promise<void> = async () => undefined,
+): Promise<ScriptRun & { root: string }> {
+  const root = await mkdtemp(join(tmpdir(), "scan-sh-"));
+  roots.push(root);
+  const run: ScriptRun = {
+    status: null,
+    stderr: "",
+    repo: join(root, "repo"),
+    outside: join(root, "outside"),
+  };
+  for (const dir of [join(run.repo, "scripts"), join(root, "bin"), run.outside]) {
+    await mkdir(dir, { recursive: true });
+  }
+  await writeFile(join(run.repo, "scripts", "scan.sh"), script, "utf8");
   const stub = [
     "#!/bin/sh",
-    `printf '%s\\n' "$@" > "${dir}/args"`,
-    `printf '%s' "$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" > "${dir}/env"`,
+    `printf '%s\\n' "$@" > "${root}/stub-args"`,
+    `printf '%s' "$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" > "${root}/stub-env"`,
     `printf '{"results": []}'`,
   ].join("\n");
-  await writeFile(join(dir, "bin", "semgrep"), `${stub}\n`, { mode: 0o755 });
-  const path = [join(dir, "bin"), "/usr/bin", "/bin"].join(":");
-  const res = spawnSync("bash", [join(dir, "scripts", "scan.sh")], {
+  await writeFile(join(root, "bin", "semgrep"), `${stub}\n`, { mode: 0o755 });
+  await prepare(run);
+  const path = [join(root, "bin"), "/usr/bin", "/bin"].join(":");
+  const res = spawnSync("bash", [join(run.repo, "scripts", "scan.sh")], {
     env: { ...process.env, PATH: path },
+    encoding: "utf8",
   });
-  return { status: res.status, dir };
+  return { ...run, root, status: res.status, stderr: res.stderr };
 }
+
+async function filesUnder(dir: string): Promise<Record<string, string>> {
+  const found: Record<string, string> = {};
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    found[relative(dir, path)] = await readFile(path, "utf8");
+  }
+  return found;
+}
+
+const shellcheck = spawnSync("shellcheck", ["--version"]).status === 0;
 
 describe("scanScript", () => {
   test("is strict bash that cds to the repo and quotes every argument", () => {
     const script = scanScript({ ...EXAMPLE_CONFIG, paths: ["src", "it's"] });
     expect(script.startsWith("#!/usr/bin/env bash\nset -euo pipefail\n")).toBe(true);
     expect(script).toContain(`cd "$(dirname "$0")/.."`);
+    expect(script).toContain(`raw='${RAW}'`);
     expect(script).toContain(
       "'semgrep' 'scan' '--config' '.semgrep/process-and-raw-sql.yml' '--json' " +
         "'--metrics=off' '--disable-version-check' '--no-rewrite-rule-ids' '--disable-nosem' " +
-        "'src' 'it'\\''s' > '.work/scans/process-and-raw-sql.raw.json'",
+        `'src' 'it'\\''s' >"$tmp"`,
     );
   });
 
+  test.skipIf(!shellcheck)("passes shellcheck", () => {
+    const res = spawnSync("shellcheck", ["-"], { input: scanScript(EXAMPLE_CONFIG) });
+    expect(res.stdout.toString()).toBe("");
+    expect(res.status).toBe(0);
+  });
+
   test("runs the same scan the live check runs and saves the raw JSON", async () => {
-    const { status, dir } = await runScriptWithStub(scanScript(EXAMPLE_CONFIG));
-    try {
-      expect(status).toBe(0);
-      const args = (await readFile(join(dir, "args"), "utf8")).trim().split("\n");
-      expect(args).toEqual([
-        "scan",
-        "--config",
-        ".semgrep/process-and-raw-sql.yml",
-        "--json",
-        "--metrics=off",
-        "--disable-version-check",
-        "--no-rewrite-rule-ids",
-        "--disable-nosem",
-        "src",
-      ]);
-      expect(await readFile(join(dir, "env"), "utf8")).toBe("core.fsmonitor=false");
-      const raw = join(dir, ".work", "scans", "process-and-raw-sql.raw.json");
-      expect(await readFile(raw, "utf8")).toBe('{"results": []}');
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const run = await runScript(scanScript(EXAMPLE_CONFIG));
+    expect(run.status).toBe(0);
+    const args = (await readFile(join(run.root, "stub-args"), "utf8")).trim().split("\n");
+    expect(args).toEqual([
+      "scan",
+      "--config",
+      ".semgrep/process-and-raw-sql.yml",
+      "--json",
+      "--metrics=off",
+      "--disable-version-check",
+      "--no-rewrite-rule-ids",
+      "--disable-nosem",
+      "src",
+    ]);
+    expect(await readFile(join(run.root, "stub-env"), "utf8")).toBe("core.fsmonitor=false");
+    expect(await filesUnder(join(run.repo, ".work"))).toEqual({
+      "scans/process-and-raw-sql.raw.json": '{"results": []}',
+    });
+  });
+
+  test("a failed scan keeps the previous raw JSON and leaves no temp file", async () => {
+    const run = await runScript(scanScript(EXAMPLE_CONFIG), async ({ repo }) => {
+      await mkdir(join(repo, ".work", "scans"), { recursive: true });
+      await writeFile(join(repo, RAW), "previous\n");
+      const failing = "#!/bin/sh\nprintf 'partial'\nexit 2\n";
+      await writeFile(join(repo, "..", "bin", "semgrep"), failing, { mode: 0o755 });
+    });
+    expect(run.status).toBe(2);
+    expect(await filesUnder(join(run.repo, ".work"))).toEqual({
+      "scans/process-and-raw-sql.raw.json": "previous\n",
+    });
+  });
+
+  test.each([
+    [".work", (run: ScriptRun) => symlink(run.outside, join(run.repo, ".work")), {}],
+    [
+      ".work/scans",
+      async (run: ScriptRun) => {
+        await mkdir(join(run.repo, ".work"));
+        await symlink(run.outside, join(run.repo, ".work", "scans"));
+      },
+      {},
+    ],
+    [
+      RAW,
+      async (run: ScriptRun) => {
+        await mkdir(join(run.repo, ".work", "scans"), { recursive: true });
+        await writeFile(join(run.outside, "target"), "keep\n");
+        await symlink(join(run.outside, "target"), join(run.repo, RAW));
+      },
+      { target: "keep\n" },
+    ],
+  ])("refuses to write through a symlink at %s", async (path, prepare, outsideAfter) => {
+    const run = await runScript(scanScript(EXAMPLE_CONFIG), prepare);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(`refusing to write through the symlink ${path}`);
+    expect(await filesUnder(run.outside)).toEqual(outsideAfter);
+    await expect(readFile(join(run.root, "stub-args"), "utf8")).rejects.toThrow(/ENOENT/);
   });
 });
 

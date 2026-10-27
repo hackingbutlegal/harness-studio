@@ -75,6 +75,11 @@ semgrep scan --config .semgrep/<id>.yml --json --metrics=off --disable-version-c
 so the check (and the script) sets `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor
 GIT_CONFIG_VALUE_0=false`, the same guard the app's own git calls use.
 
+The script exits 1 without scanning when `.work`, `.work/scans` or
+`.work/scans/<id>.raw.json` is a symlink, since a committed one could point outside the
+repo. It writes the JSON to a `mktemp` file in `.work/scans` and renames it into place, so
+a failed scan keeps the previous output and leaves no partial file.
+
 ## The live check
 
 The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:

@@ -70,10 +70,13 @@ export function testCase(snippet: string): string {
   return snippet.endsWith("\n") ? snippet : `${snippet}\n`;
 }
 
-/** Builds `scripts/scan-<id>.sh`, which runs the same scan the live check runs. */
+/**
+ * Builds `scripts/scan-<id>.sh`, which runs the same scan the live check runs. It refuses a
+ * symlink at `.work`, `.work/scans` or the output, which a commit could point outside the
+ * repo, and writes through a temp file in the same directory that is then renamed into place.
+ */
 export function scanScript(settings: DeterministicToolsConfig): string {
   const paths = artifactPaths(settings);
-  const raw = `.work/${paths.rawWork}`;
   const command = ["semgrep", ...scanArgs(paths.rule, settings.paths)].map(shellQuote).join(" ");
   return [
     "#!/usr/bin/env bash",
@@ -83,9 +86,20 @@ export function scanScript(settings: DeterministicToolsConfig): string {
     "# core.fsmonitor is forced off for the git calls Semgrep makes in this repo.",
     `cd "$(dirname "$0")/.."`,
     `export ${GIT_GUARD_ENV.join(" ")}`,
+    `raw=${shellQuote(`.work/${paths.rawWork}`)}`,
+    "# A committed symlink on the output path could point outside the repo.",
+    `for path in .work .work/scans "$raw"; do`,
+    `  if [ -L "$path" ]; then`,
+    `    echo "refusing to write through the symlink $path; remove it and re-run" >&2`,
+    "    exit 1",
+    "  fi",
+    "done",
     "mkdir -p .work/scans",
-    `${command} > ${shellQuote(raw)}`,
-    `echo ${shellQuote(`wrote ${raw}`)}`,
+    `tmp="$(mktemp "$raw.XXXXXX")"`,
+    `trap 'rm -f "$tmp"' EXIT`,
+    `${command} >"$tmp"`,
+    `mv -f "$tmp" "$raw"`,
+    `echo "wrote $raw"`,
     "",
   ].join("\n");
 }
