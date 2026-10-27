@@ -81,8 +81,20 @@ describe("parseTargetConfig", () => {
     expect(parseTargetConfig(cfg).readiness[0]?.run).toEqual(run);
   });
 
+  test.each([true, false])("accepts a url probe with insecureTls %s", (insecureTls) => {
+    const run = {
+      url: "https://localhost:1/",
+      identityField: "a",
+      identityEquals: "b",
+      insecureTls,
+    };
+    const cfg = { ...baseCfg(), readiness: [{ kind: "reach", run }] };
+    expect(parseTargetConfig(cfg).readiness[0]?.run).toEqual(run);
+  });
+
   test.each([
     ["an unknown method", { method: "PUT" }],
+    ["a non-boolean insecureTls", { insecureTls: "yes" }],
     ["a body without POST", { body: "x" }],
     ["a non-integer status", { expectStatus: 4.5 }],
     ["an out-of-range status", { expectStatus: 99 }],

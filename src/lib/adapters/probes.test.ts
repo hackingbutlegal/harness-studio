@@ -158,6 +158,55 @@ describe("runProbes URL probes", () => {
   });
 });
 
+describe("runProbes URL probes with insecureTls", () => {
+  const httpsRun = { ...URL_PROBE.run, url: "https://localhost:8443/health" };
+
+  test("passes -k right after -sS when insecureTls is true", async () => {
+    const calls: Call[] = [];
+    const probe: ReadinessProbe = { kind: "reach", run: { ...httpsRun, insecureTls: true } };
+    await runProbes(cfgWith([probe]), scriptedRunner(calls, { stdout: "{}" }));
+    expect(calls[0]?.argv).toEqual([
+      "curl",
+      "-sS",
+      "-k",
+      "-f",
+      "--max-time",
+      "15",
+      "--proto",
+      "=http,https",
+      "--",
+      "https://localhost:8443/health",
+    ]);
+  });
+
+  test.each([false, undefined])("omits -k when insecureTls is %s", async (insecureTls) => {
+    const calls: Call[] = [];
+    const run = insecureTls === undefined ? httpsRun : { ...httpsRun, insecureTls };
+    await runProbes(cfgWith([{ kind: "reach", run }]), scriptedRunner(calls, { stdout: "{}" }));
+    expect(calls[0]?.argv).toEqual([
+      "curl",
+      "-sS",
+      "-f",
+      "--max-time",
+      "15",
+      "--proto",
+      "=http,https",
+      "--",
+      "https://localhost:8443/health",
+    ]);
+  });
+
+  test("keeps -k with an expected status, where -f is dropped", async () => {
+    const calls: Call[] = [];
+    const probe: ReadinessProbe = {
+      kind: "reach",
+      run: { ...httpsRun, expectStatus: 401, insecureTls: true },
+    };
+    await runProbes(cfgWith([probe]), scriptedRunner(calls, { stdout: "{}\n401" }));
+    expect(calls[0]?.argv.slice(0, 4)).toEqual(["curl", "-sS", "-k", "--max-time"]);
+  });
+});
+
 describe("runProbes error isolation", () => {
   test("a throwing probe becomes ok:false and the others still run", async () => {
     const calls: Call[] = [];

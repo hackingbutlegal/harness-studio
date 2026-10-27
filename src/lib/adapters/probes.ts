@@ -113,10 +113,12 @@ async function commandProbe(
  * Builds curl's argv. Without `expectStatus`, `-f` makes any non-2xx a failure; with it,
  * `-f` is dropped and `-w` appends the status on a line of its own after the body.
  * `--data-raw` sends the body verbatim (a leading `@` is not a file reference).
+ * `-k` skips certificate verification, only when `insecureTls` is true.
  */
 function curlArgs(probe: UrlRun): string[] {
   const withStatus = probe.expectStatus !== undefined;
-  const args = ["-sS", ...(withStatus ? [] : ["-f"])];
+  const args = ["-sS", ...(probe.insecureTls === true ? ["-k"] : [])];
+  if (!withStatus) args.push("-f");
   args.push("--max-time", CURL_MAX_TIME_SECONDS, "--proto", "=http,https");
   if (withStatus) args.push("-o", "-", "-w", STATUS_WRITE_OUT);
   if (probe.method === "POST") args.push("-X", "POST");
