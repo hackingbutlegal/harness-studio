@@ -1,7 +1,10 @@
+import { spawnSync } from "node:child_process";
+
 import { describe, expect, test } from "vitest";
 
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import { localValidation } from "@/lib/components/local-validation";
+import { IDENTITY_CHECK_SNIPPET } from "@/lib/components/local-validation/scripts";
 import { getComponent } from "@/lib/components/registry";
 import type { EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
@@ -22,7 +25,11 @@ const baseCfg: TargetConfig = {
     { kind: "tool", run: { command: "psql --version" } },
     {
       kind: "normal-operation",
-      run: { url: "http://localhost:8080/api/items", identityField: "app", identityEquals: "demo" },
+      run: {
+        url: "http://localhost:8080/api/items",
+        identityField: "meta.app",
+        identityEquals: "demo",
+      },
     },
   ],
   commandAllowlist: ["curl", "psql"],
@@ -65,6 +72,10 @@ function evalCtxFalse200(): EvalCtx {
   ]);
 }
 
+function shellQuoted(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 function changeFor(changes: { path: string; after: string }[], path: string): string {
   const change = changes.find((c) => c.path === path);
   if (change === undefined) {
@@ -74,14 +85,17 @@ function changeFor(changes: { path: string; after: string }[], path: string): st
 }
 
 describe("localValidation.plan", () => {
-  test("local-validation plan merges a marker block into the instruction file idempotently", async () => {
-    const p1 = await localValidation.plan(genCtxWithInstruction("# C\n"));
-    const after = p1.changes[0]?.after ?? "";
-    const p2 = await localValidation.plan(genCtxWithInstruction(after));
-    expect(p2.changes[0]?.after).toBe(after);
-    expect(after.startsWith("# C\n")).toBe(true);
-    expect(after).toContain("<!-- harness-studio:local-validation -->");
-  });
+  test(
+    "local-validation plan merges a marker block into the instruction file " + "idempotently",
+    async () => {
+      const p1 = await localValidation.plan(genCtxWithInstruction("# C\n"));
+      const after = p1.changes[0]?.after ?? "";
+      const p2 = await localValidation.plan(genCtxWithInstruction(after));
+      expect(p2.changes[0]?.after).toBe(after);
+      expect(after.startsWith("# C\n")).toBe(true);
+      expect(after).toContain("<!-- harness-studio:local-validation -->");
+    },
+  );
 
   test("proposes the instruction file, the three scripts, then the setup record", async () => {
     const plan = await localValidation.plan(genCtx({}));
@@ -136,6 +150,54 @@ describe("localValidation.plan", () => {
     }
     expect(body).toContain("io.harness-studio.run=");
     expect(body).toMatch(/blocked/);
+    expect(body).toContain("bash scripts/readiness.sh");
+    expect(body).toContain("bash scripts/lab-up.sh");
+    expect(body).toContain("bash scripts/stop.sh");
+    expect(body).toMatch(/plain argv: no pipes, globs, or `\$VAR`/);
+    expect(body).toContain("- network: only localhost:8080");
+    expect(body).toContain("Use only known-bad or seeded credentials; never real ones.");
+  });
+});
+
+describe("localValidation.plan boundary and determinism", () => {
+  test("the network boundary lists each url probe host once, or only localhost", async () => {
+    const urlProbe = (url: string) => ({
+      kind: "normal-operation" as const,
+      run: { url, identityField: "app", identityEquals: "demo" },
+    });
+    const withHosts: TargetConfig = {
+      ...baseCfg,
+      readiness: [
+        urlProbe("http://127.0.0.1:3000/a"),
+        urlProbe("https://api.localhost/b"),
+        urlProbe("http://127.0.0.1:3000/c"),
+      ],
+    };
+    const hosts = changeFor(
+      (await localValidation.plan(genCtx({}, withHosts))).changes,
+      "CLAUDE.md",
+    );
+    expect(hosts).toContain("- network: only 127.0.0.1:3000, api.localhost");
+    const none: TargetConfig = { ...baseCfg, readiness: [] };
+    const local = changeFor((await localValidation.plan(genCtx({}, none))).changes, "CLAUDE.md");
+    expect(local).toContain("- network: only localhost");
+  });
+
+  test("a url probe that does not parse makes plan throw naming the probe", async () => {
+    const cfg: TargetConfig = {
+      ...baseCfg,
+      readiness: [
+        { kind: "reach", run: { url: "not a url", identityField: "a", identityEquals: "b" } },
+      ],
+    };
+    await expect(localValidation.plan(genCtx({}, cfg))).rejects.toThrow(/probe 1 \(reach\)/);
+  });
+
+  test("planning is deterministic for the same config and files", async () => {
+    const files = { "CLAUDE.md": "# C\n" };
+    const first = await localValidation.plan(genCtx(files));
+    const second = await localValidation.plan(genCtx(files));
+    expect(second.id).toBe(first.id);
   });
 });
 
@@ -159,13 +221,54 @@ describe("localValidation.plan scripts", () => {
     const cfg: TargetConfig = {
       ...baseCfg,
       orchestration: { adapter: "compose", handle: { file: "it's.yml", project: "demo" } },
-      readiness: [{ kind: "tool", run: { command: "echo 'hi'; rm -rf /" } }],
+      readiness: [{ kind: "tool", run: { command: `echo "it's"; touch /x` } }],
     };
     const plan = await localValidation.plan(genCtx({}, cfg));
     expect(changeFor(plan.changes, "scripts/lab-up.sh")).toContain("-f 'it'\\''s.yml'");
     expect(changeFor(plan.changes, "scripts/readiness.sh")).toContain(
-      "bash -c 'echo '\\''hi'\\''; rm -rf /'",
+      "'echo' 'it'\\''s;' 'touch' '/x' || code=$?",
     );
+  });
+
+  test("command probes run as tokenized argv, never through a shell", async () => {
+    const plan = await localValidation.plan(genCtx({}));
+    const script = changeFor(plan.changes, "scripts/readiness.sh");
+    expect(script).toContain("'curl' '-sf' 'http://localhost:8080/' || code=$?");
+    expect(script).toContain("'psql' '--version' || code=$?");
+    expect(script).not.toContain("bash -c");
+  });
+
+  test("a command probe that cannot be tokenized makes plan throw naming the probe", async () => {
+    const cfg: TargetConfig = {
+      ...baseCfg,
+      readiness: [{ kind: "tool", run: { command: "psql 'unterminated" } }],
+    };
+    await expect(localValidation.plan(genCtx({}, cfg))).rejects.toThrow(/probe 1 \(tool\)/);
+  });
+
+  test("url probes fail on non-2xx and check identity with the fixed node snippet", async () => {
+    const plan = await localValidation.plan(genCtx({}));
+    const script = changeFor(plan.changes, "scripts/readiness.sh");
+    expect(script).toContain(
+      "curl -sS -f --max-time 15 --proto =http,https -- 'http://localhost:8080/api/items'",
+    );
+    expect(script).toContain("-- 'meta.app' 'demo' || code=1");
+    expect(script).toContain(`node -e ${shellQuoted(IDENTITY_CHECK_SNIPPET)}`);
+    expect(script).toMatch(/requires Node/);
+    expect(script).not.toContain("grep");
+  });
+
+  test("the identity snippet matches a dotted path by exact string equality", () => {
+    const check = (body: string, field: string, value: string): number | null =>
+      spawnSync(process.execPath, ["-e", IDENTITY_CHECK_SNIPPET, "--", field, value], {
+        input: body,
+      }).status;
+    expect(check('{"meta":{"app":"demo"}}', "meta.app", "demo")).toBe(0);
+    expect(check('{"meta":{"app":"demo2"}}', "meta.app", "demo")).toBe(1);
+    expect(check('{"meta":{"app":1}}', "meta.app", "1")).toBe(1);
+    expect(check('{"app":"demo"}', "meta.app", "demo")).toBe(1);
+    expect(check('{"toString":"x"}', "constructor", "x")).toBe(1);
+    expect(check("not json", "meta.app", "demo")).toBe(1);
   });
 
   test("no-runtime scripts exit cleanly without a managed runtime", async () => {
@@ -190,14 +293,18 @@ describe("localValidation.plan scripts", () => {
 });
 
 describe("localValidation.evaluate", () => {
-  test("evaluate on a 200-while-db-down target yields a blocked ResultRecord with a blocker in observed", async () => {
-    const r = await localValidation.evaluate(evalCtxFalse200());
-    expect(r.state).toBe("blocked");
-    expect(r.observed.join(" ")).toMatch(/normal operation|db|dependency/i);
-    expect(r.observed).toContain("normal-operation probe FAILED: 500: db connection refused");
-    expect(r.gap).toBe("500: db connection refused");
-    expect(r.openQuestions.join(" ")).toMatch(/dependency/);
-  });
+  test(
+    "evaluate on a 200-while-db-down target yields a blocked ResultRecord " +
+      "with a blocker in observed",
+    async () => {
+      const r = await localValidation.evaluate(evalCtxFalse200());
+      expect(r.state).toBe("blocked");
+      expect(r.observed.join(" ")).toMatch(/normal operation|db|dependency/i);
+      expect(r.observed).toContain("normal-operation probe FAILED: 500: db connection refused");
+      expect(r.gap).toBe("500: db connection refused");
+      expect(r.openQuestions.join(" ")).toMatch(/dependency/);
+    },
+  );
 
   test("evaluate is established when all three probes pass", async () => {
     const r = await localValidation.evaluate(
@@ -212,6 +319,25 @@ describe("localValidation.evaluate", () => {
     expect(r.component).toBe("local-validation");
     expect(r.evidencePaths).toEqual([]);
     expect(r.limit).toMatch(/run time/);
+  });
+
+  test("evaluate records an unknown revision when git rev-parse fails", async () => {
+    const failingGit: Runner = async () => ({ code: 128, stdout: "", stderr: "not a repo" });
+    const r = await localValidation.evaluate({ ...evalCtxFalse200(), run: failingGit });
+    expect(r.targetRevision).toBe("unknown");
+  });
+
+  test("a blocked record's gap is the normal-operation output; others are listed", async () => {
+    const r = await localValidation.evaluate(
+      evalCtx([
+        { kind: "reach", ok: true, output: "200" },
+        { kind: "tool", ok: false, output: "psql: not found" },
+        { kind: "normal-operation", ok: false, output: "db down" },
+      ]),
+    );
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("db down");
+    expect(r.interpreted.join(" ")).toMatch(/tool probe also failed/);
   });
 
   test("evaluate carries the target revision from the runner", async () => {

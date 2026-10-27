@@ -40,6 +40,31 @@ describe("classifyReadiness", () => {
     expect(classifyReadiness(probes)).toBe("not-established");
   });
 
+  test("reach failing with normal-operation ok is not-established", () => {
+    const probes = [probe("reach", false), probe("tool", true), probe("normal-operation", true)];
+    expect(classifyReadiness(probes)).toBe("not-established");
+  });
+
+  test("one failing reach probe among several is not-established, not blocked", () => {
+    const probes = [
+      probe("reach", true),
+      probe("reach", false),
+      probe("tool", true),
+      probe("normal-operation", false),
+    ];
+    expect(classifyReadiness(probes)).toBe("not-established");
+  });
+
+  test("every reach probe ok with normal-operation failing is blocked", () => {
+    const probes = [
+      probe("reach", true),
+      probe("reach", true),
+      probe("tool", true),
+      probe("normal-operation", false),
+    ];
+    expect(classifyReadiness(probes)).toBe("blocked");
+  });
+
   test("a failing tool probe with reach and normal-operation ok is not-established", () => {
     const probes = [probe("reach", true), probe("tool", false), probe("normal-operation", true)];
     expect(classifyReadiness(probes)).toBe("not-established");

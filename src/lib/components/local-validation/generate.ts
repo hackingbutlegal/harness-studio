@@ -1,5 +1,6 @@
 import { RUN_LABEL } from "@/lib/adapters/types";
 import { REQUIRED_KINDS } from "@/lib/components/local-validation/readiness";
+import { probeLabel } from "@/lib/components/local-validation/scripts";
 import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
 
 const MARKER_PATTERN = /<!-- \/?harness-studio/;
@@ -11,7 +12,7 @@ function text(value: string): string {
 
 function probeLine(probe: ReadinessProbe): string {
   if ("command" in probe.run) {
-    return `- ${probe.kind}: runs \`bash -c\` with: ${text(probe.run.command)}`;
+    return `- ${probe.kind}: runs ${text(probe.run.command)}`;
   }
   const { url, identityField, identityEquals } = probe.run;
   return (
@@ -30,7 +31,7 @@ function runtimeSection(cfg: TargetConfig): string[] {
     `- adapter: ${text(cfg.orchestration.adapter)}`,
     `- container engine: ${cfg.containerEngine}`,
     ...handle,
-    "- start with `scripts/lab-up.sh`; stop with `scripts/stop.sh`",
+    "- start with `bash scripts/lab-up.sh`; stop with `bash scripts/stop.sh`",
   ];
 }
 
@@ -50,7 +51,7 @@ function readinessSection(cfg: TargetConfig): string[] {
   return [
     "### Expected readiness result",
     "",
-    "Run `scripts/readiness.sh`. It runs these probes in order:",
+    "Run `bash scripts/readiness.sh`. It runs these probes in order:",
     "",
     ...cfg.readiness.map(probeLine),
     ...missing.map((kind) => `- ${kind}: no probe configured, so readiness cannot be established`),
@@ -58,19 +59,42 @@ function readinessSection(cfg: TargetConfig): string[] {
     "Readiness is established only when all three probes (reach, tool, normal-operation) pass.",
     "Reach passing while normal-operation fails is `blocked`: the app answers but a dependency",
     "in its chain is down. An HTTP 200 or a running container is not readiness.",
+    "",
+    "Probe commands are plain argv: no pipes, globs, or `$VAR`. Quotes only group words.",
   ];
 }
 
+function probeHosts(cfg: TargetConfig): string[] {
+  const hosts: string[] = [];
+  for (const [index, probe] of cfg.readiness.entries()) {
+    if ("command" in probe.run) {
+      continue;
+    }
+    if (!URL.canParse(probe.run.url)) {
+      throw new Error(
+        `local-validation: ${probeLabel(index, probe)} url ${JSON.stringify(probe.run.url)} ` +
+          "does not parse; use an absolute http:// or https:// url",
+      );
+    }
+    const { host } = new URL(probe.run.url);
+    if (!hosts.includes(host)) {
+      hosts.push(host);
+    }
+  }
+  return hosts;
+}
+
 function boundarySections(cfg: TargetConfig): string[] {
+  const hosts = probeHosts(cfg);
   return [
     "### Boundary",
     "",
     `- filesystem: ${text(cfg.repoPath)} only`,
-    "- network: localhost only",
+    `- network: only ${hosts.length === 0 ? "localhost" : text(hosts.join(", "))}`,
     "",
     "### Credentials",
     "",
-    "None. Probes use known-bad or seeded credentials only; never real ones.",
+    "Use only known-bad or seeded credentials; never real ones.",
     "",
     "### Owned resources",
     "",

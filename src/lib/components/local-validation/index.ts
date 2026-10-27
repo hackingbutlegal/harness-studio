@@ -67,11 +67,24 @@ function notEstablishedReasons(probes: ProbeResult[]): string[] {
   ];
 }
 
-function interpretation(state: ComponentState, probes: ProbeResult[]): string[] {
+function gapProbe(state: ComponentState, probes: ProbeResult[]): ProbeResult | undefined {
   if (state === "blocked") {
+    return probes.find((p) => p.kind === "normal-operation" && !p.ok);
+  }
+  return probes.find((p) => !p.ok);
+}
+
+function interpretation(
+  state: ComponentState,
+  probes: ProbeResult[],
+  gap: ProbeResult | undefined,
+): string[] {
+  if (state === "blocked") {
+    const others = probes.filter((p) => !p.ok && p !== gap);
     return [
       "app answers (reach ok) while the normal-operation probe fails: a dependency in the " +
         "chain is down; this is a preserved blocker, not a failure of the harness",
+      ...others.map((p) => `the ${p.kind} probe also failed`),
     ];
   }
   if (state === "established") {
@@ -87,22 +100,24 @@ function openQuestions(state: ComponentState): string[] {
   if (state === "established") {
     return ["does the normal-operation probe exercise every dependency the task relies on?"];
   }
-  return ["was the runtime started with scripts/lab-up.sh, and are all three probes configured?"];
+  return [
+    "was the runtime started with bash scripts/lab-up.sh, and are all three probes configured?",
+  ];
 }
 
 async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
   const probes = await runReadiness(ctx);
   const state = classifyReadiness(probes);
-  const firstFailure = probes.find((p) => !p.ok);
+  const gap = gapProbe(state, probes);
   return {
     component: NAME,
     state,
     observed: probes.map(observedLine),
-    interpreted: interpretation(state, probes),
+    interpreted: interpretation(state, probes, gap),
     openQuestions: openQuestions(state),
     limit: LIMIT,
     evidencePaths: [],
-    gap: firstFailure === undefined ? null : truncate(firstFailure.output),
+    gap: gap === undefined ? null : truncate(gap.output),
     ranAt: new Date().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };

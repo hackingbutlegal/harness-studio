@@ -20,12 +20,14 @@ export async function runReadiness(ctx: EvalCtx): Promise<ProbeResult[]> {
  *   probes: The probe results, in any order.
  *
  * Returns:
- *   `blocked` when a reach probe passed and a normal-operation probe failed;
+ *   `blocked` when at least one reach probe ran, every reach probe passed, and any
+ *   normal-operation probe failed;
  *   `established` when the list is non-empty, every probe passed and all three
  *   required kinds are present; otherwise `not-established`.
  */
 export function classifyReadiness(probes: ProbeResult[]): ComponentState {
-  const reachOk = probes.some((p) => p.kind === "reach" && p.ok);
+  const reach = probes.filter((p) => p.kind === "reach");
+  const reachOk = reach.length > 0 && reach.every((p) => p.ok);
   const normalFailed = probes.some((p) => p.kind === "normal-operation" && !p.ok);
   if (reachOk && normalFailed) {
     return "blocked";

@@ -1,6 +1,30 @@
+import { tokenizeCommand } from "@/lib/adapters/probes";
 import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
 
 const HEADER = ["#!/usr/bin/env bash", "set -euo pipefail"];
+
+/**
+ * Reads a JSON body on stdin and exits 0 only when the dotted path in argv[1] holds exactly
+ * the string in argv[2]. Constant text: config values reach it only as quoted argv.
+ */
+export const IDENTITY_CHECK_SNIPPET = [
+  "const [field, expected] = process.argv.slice(1);",
+  "let current;",
+  'try { current = JSON.parse(require("node:fs").readFileSync(0, "utf8")); }',
+  "catch { process.exit(1); }",
+  'for (const key of field.split(".")) {',
+  '  if (current === null || typeof current !== "object" || !Object.hasOwn(current, key)) {',
+  "    process.exit(1);",
+  "  }",
+  "  current = current[key];",
+  "}",
+  "process.exit(current === expected ? 0 : 1);",
+].join(" ");
+
+/** Names a readiness probe by its 1-based position and kind, for error messages. */
+export function probeLabel(index: number, probe: ReadinessProbe): string {
+  return `readiness probe ${index + 1} (${probe.kind})`;
+}
 
 /** Single-quotes a value for bash so it is always passed as data, never parsed. */
 export function shellQuote(value: string): string {
@@ -63,28 +87,41 @@ export function stopScript(cfg: TargetConfig): string {
   );
 }
 
-function probeBody(probe: ReadinessProbe): string[] {
+function commandLine(command: string, label: string): string {
+  try {
+    return tokenizeCommand(command).map(shellQuote).join(" ");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `local-validation: ${label} command cannot be tokenized (${message}); ` +
+        "probe commands are plain argv with balanced quotes",
+    );
+  }
+}
+
+function probeBody(probe: ReadinessProbe, label: string): string[] {
   if ("command" in probe.run) {
-    return [`bash -c ${shellQuote(probe.run.command)} || code=$?`];
+    return [`${commandLine(probe.run.command, label)} || code=$?`];
   }
   const { url, identityField, identityEquals } = probe.run;
+  const identityArgs = `-- ${shellQuote(identityField)} ${shellQuote(identityEquals)}`;
+  const identityCheck = `node -e ${shellQuote(IDENTITY_CHECK_SNIPPET)} ${identityArgs}`;
   return [
-    `body=$(curl -sS --max-time 15 --proto =http,https -- ${shellQuote(url)}) || code=$?`,
+    `body=$(curl -sS -f --max-time 15 --proto =http,https -- ${shellQuote(url)}) || code=$?`,
     `printf '%s\\n' "$body"`,
-    "# Best-effort text check: the field name and the expected value both appear in the body.",
-    "# It does not parse JSON, so it cannot prove the value belongs to that field.",
+    "# The identity check requires Node, which runs the studio on this machine. It does the",
+    "# same dotted-path lookup as the studio's own probe: exit 0 only on an exact string match.",
     `if [ "$code" -eq 0 ]; then`,
-    `  grep -qF -- ${shellQuote(`"${identityField}"`)} <<<"$body" &&`,
-    `    grep -qF -- ${shellQuote(identityEquals)} <<<"$body" || code=1`,
+    `  printf '%s' "$body" | ${identityCheck} || code=1`,
     "fi",
   ];
 }
 
-function probeBlock(probe: ReadinessProbe): string[] {
+function probeBlock(probe: ReadinessProbe, label: string): string[] {
   return [
     `echo ${shellQuote(`== ${probe.kind} ==`)}`,
     "code=0",
-    ...probeBody(probe),
+    ...probeBody(probe, label),
     `echo "exit=$code"`,
     `if [ "$code" -ne 0 ]; then failed=$((failed + 1)); fi`,
   ];
@@ -94,8 +131,8 @@ function probeBlock(probe: ReadinessProbe): string[] {
 export function readinessScript(cfg: TargetConfig): string {
   const total = cfg.readiness.length;
   const lines = [`cd ${shellQuote(cfg.repoPath)}`, "failed=0"];
-  for (const probe of cfg.readiness) {
-    lines.push(...probeBlock(probe));
+  for (const [index, probe] of cfg.readiness.entries()) {
+    lines.push(...probeBlock(probe, probeLabel(index, probe)));
   }
   if (total === 0) {
     lines.push("echo 'readiness: no probes configured; readiness cannot be established'");
