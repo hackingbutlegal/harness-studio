@@ -12,7 +12,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export type JobState = "running" | "done" | "error" | "cancelled";
 
@@ -61,10 +61,13 @@ function copyJob(job: Job): Job {
   return structuredClone(job);
 }
 
+function jobFilePath(workDir: string, id: string): string {
+  return join(workDir, "jobs", `${id}.json`);
+}
+
 async function writeJobFile(workDir: string, job: Job): Promise<void> {
-  const dir = join(workDir, "jobs");
-  await mkdir(dir, { recursive: true });
-  const path = join(dir, `${job.id}.json`);
+  const path = jobFilePath(workDir, job.id);
+  await mkdir(dirname(path), { recursive: true });
   const tmpPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmpPath, `${JSON.stringify(job, null, 2)}\n`, "utf8");
@@ -75,16 +78,24 @@ async function writeJobFile(workDir: string, job: Job): Promise<void> {
   }
 }
 
-/** Queues a write of the job's latest state; writes are serialized and coalesced. */
+/**
+ * Queues a write of the job's latest state; writes are serialized and coalesced.
+ *
+ * A failed write is logged and remembered until a later write succeeds, so `persistError`
+ * always reflects the most recent write.
+ */
 function schedulePersist(entry: JobEntry): void {
   if (entry.persistQueued) return;
   entry.persistQueued = true;
   entry.persistChain = entry.persistChain.then(async () => {
     entry.persistQueued = false;
+    const path = jobFilePath(entry.workDir, entry.job.id);
     try {
       await writeJobFile(entry.workDir, entry.job);
+      entry.persistError = undefined;
     } catch (error) {
-      entry.persistError = error;
+      entry.persistError = new Error(`Failed to write job file ${path}`, { cause: error });
+      console.error(`Job ${entry.job.id}: failed to write ${path}`, error);
     }
   });
 }
@@ -93,8 +104,9 @@ function notify(entry: JobEntry, event: JobEvent): void {
   for (const subscriber of entry.subscribers) {
     try {
       subscriber(event);
-    } catch {
-      // A faulty subscriber (for example a closed SSE stream) must not affect the job or others.
+    } catch (error) {
+      entry.subscribers.delete(subscriber);
+      console.error(`Job ${entry.job.id}: subscriber threw and was removed`, error);
     }
   }
 }
@@ -196,16 +208,19 @@ export function getJob(id: string): Job | undefined {
   return entry ? copyJob(entry.job) : undefined;
 }
 
-/** Returns copies of all known jobs, newest first. */
+/** Returns copies of all known jobs, newest first (registration order, reversed). */
 export function listJobs(): Job[] {
-  const jobs = [...registry().values()].map((entry) => copyJob(entry.job));
-  return jobs.toSorted((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const entries = [...registry().values()].toReversed();
+  return entries.map((entry) => copyJob(entry.job));
 }
 
 /**
  * Subscribes to a job's future events.
  *
  * When the job settles, the callback receives a final `job <state>` event and is removed.
+ * If the job has already settled, the callback receives that final event synchronously and
+ * the returned unsubscribe function is a no-op, so a late SSE reconnect ends instead of hanging.
+ * A callback that throws is removed and the error is logged.
  *
  * Returns:
  *   A function that unsubscribes the callback.
@@ -216,6 +231,15 @@ export function listJobs(): Job[] {
 export function subscribe(id: string, cb: (e: JobEvent) => void): () => void {
   const entry = registry().get(id);
   if (!entry) throw new Error(`Cannot subscribe: unknown job id ${JSON.stringify(id)}`);
+  if (entry.settled) {
+    const { job } = entry;
+    try {
+      cb({ at: job.endedAt ?? new Date().toISOString(), message: `job ${job.state}` });
+    } catch (error) {
+      console.error(`Job ${job.id}: subscriber threw on settled job`, error);
+    }
+    return () => {};
+  }
   entry.subscribers.add(cb);
   return () => {
     entry.subscribers.delete(cb);

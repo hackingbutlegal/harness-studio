@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   cancelJob,
@@ -43,6 +43,7 @@ describe("startJob", () => {
       emit("step-1");
     });
     await waitFor(() => getJob(job.id)?.state === "done");
+    await waitForJob(job.id);
     expect(getJob(job.id)?.events.map((e) => e.message)).toContain("step-1");
   });
 
@@ -119,6 +120,42 @@ describe("startJob", () => {
   });
 });
 
+describe("persistence failures", () => {
+  test("a failing write is logged and waitForJob rejects naming the path", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    await writeFile(join(tmp, "jobs"), "not a directory");
+    const job = startJob(tmp, "demo", async (emit) => {
+      emit("hello");
+    });
+    const rejection = waitForJob(job.id);
+    await expect(rejection).rejects.toThrow(/could not be saved/);
+    await expect(rejection).rejects.toMatchObject({
+      cause: { message: expect.stringContaining(join(tmp, "jobs", `${job.id}.json`)) },
+    });
+    expect(getJob(job.id)?.state).toBe("done");
+    expect(errorLog).toHaveBeenCalled();
+    errorLog.mockRestore();
+  });
+
+  test("an earlier write failure does not fail waitForJob when the final write succeeds", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    await writeFile(join(tmp, "jobs"), "not a directory");
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const job = startJob(tmp, "demo", async () => {
+      await gate;
+    });
+    await waitFor(() => errorLog.mock.calls.length > 0);
+    await rm(join(tmp, "jobs"));
+    release();
+    expect((await waitForJob(job.id)).state).toBe("done");
+    expect((await readPersisted(job)).state).toBe("done");
+    errorLog.mockRestore();
+  });
+});
+
 describe("cancelJob", () => {
   test("aborts the signal and marks cancelled", async () => {
     const job = startJob(tmp, "demo", async (_emit, signal) => {
@@ -136,6 +173,19 @@ describe("cancelJob", () => {
       throw new Error("aborted");
     });
     cancelJob(job.id);
+    expect((await waitForJob(job.id)).state).toBe("cancelled");
+  });
+
+  test("marks cancelled even when fn ignores the signal and resolves", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const job = startJob(tmp, "demo", async () => {
+      await gate;
+    });
+    cancelJob(job.id);
+    release();
     expect((await waitForJob(job.id)).state).toBe("cancelled");
   });
 
@@ -174,6 +224,7 @@ describe("subscribe", () => {
   });
 
   test("a throwing subscriber does not stop other subscribers", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -190,6 +241,39 @@ describe("subscribe", () => {
     release();
     await waitForJob(job.id);
     expect(received.map((e) => e.message)).toEqual(["x", "job done"]);
+    errorLog.mockRestore();
+  });
+
+  test("subscribing to a settled job delivers the final event synchronously", async () => {
+    const job = startJob(tmp, "demo", async () => {});
+    await waitForJob(job.id);
+    const messages: string[] = [];
+    const unsubscribe = subscribe(job.id, (e) => messages.push(e.message));
+    expect(messages).toEqual(["job done"]);
+    expect(() => unsubscribe()).not.toThrow();
+  });
+
+  test("a throwing subscriber is removed after its first failure", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const job = startJob(tmp, "demo", async (emit) => {
+      await gate;
+      emit("x");
+      emit("y");
+    });
+    let calls = 0;
+    subscribe(job.id, () => {
+      calls += 1;
+      throw new Error("bad subscriber");
+    });
+    release();
+    await waitForJob(job.id);
+    expect(calls).toBe(1);
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    errorLog.mockRestore();
   });
 
   test("subscribers are told when a job is cancelled", async () => {
@@ -227,7 +311,6 @@ describe("getJob and listJobs", () => {
 
   test("listJobs returns newest first", async () => {
     const first = startJob(tmp, "demo", async () => {});
-    await new Promise((resolve) => setTimeout(resolve, 5));
     const second = startJob(tmp, "demo", async () => {});
     await Promise.all([waitForJob(first.id), waitForJob(second.id)]);
     const ids = listJobs().map((j) => j.id);
