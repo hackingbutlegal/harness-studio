@@ -137,9 +137,18 @@ describe("assessResponse", () => {
     expect(a.blocker?.next).toMatch(/requiredFields/);
   });
 
-  test("a null field is present, not missing", () => {
-    const a = assessResponse(ok({ ...REPO, homepage: null }), "octo/hello", ["homepage"]);
-    expect(a.blocker).toBeUndefined();
+  test("a null required field counts as missing", () => {
+    const a = assessResponse(ok({ ...REPO, pushed_at: null }), "octo/hello", ["pushed_at"]);
+    expect(a.missing).toEqual(["pushed_at"]);
+    expect(a.fields.map((f) => f.name)).toEqual(["full_name"]);
+    expect(a.blocker?.what).toBe("the response lacks required field(s): pushed_at");
+    expect(a.blocker?.next).toMatch(/a null value counts as missing/);
+  });
+
+  test("a null full_name is a missing identity", () => {
+    const a = assessResponse(ok({ ...REPO, full_name: null }), "octo/hello", []);
+    expect(a.missing).toEqual(["full_name"]);
+    expect(a.blocker?.what).toBe("wrong identity: full_name is missing, not octo/hello");
   });
 
   test("a 2xx body that is not JSON blocks", () => {

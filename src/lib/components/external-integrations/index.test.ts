@@ -409,6 +409,17 @@ describe("externalIntegrations.evaluate blocked", () => {
     expect(written["integrations/github-repo.md"]).toContain("- pushed_at: (missing)");
   });
 
+  test("a required field that is null is blocked as missing", async () => {
+    const fetch = http({ ...REPO, pushed_at: null });
+    const { r, written } = await evaluateWith(PINNED, { fetch });
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("the response lacks required field(s): pushed_at");
+    expect(r.observed).toContain("pushed_at: (missing)");
+    expect(JSON.parse(written["integrations/github-repo.json"] ?? "").missing_fields).toEqual([
+      "pushed_at",
+    ]);
+  });
+
   test("a 2xx body that is not JSON is blocked", async () => {
     const { r } = await evaluateWith(PINNED, { fetch: http("<html>rate limited</html>") });
     expect(r.state).toBe("blocked");

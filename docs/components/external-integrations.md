@@ -12,12 +12,12 @@ bounded way to ask GitHub, and a live check that the answer describes this repo.
 Stored in the app-owned target config under `components["external-integrations"]`. Plan
 refuses with a 400 and an example when the entry is absent. Unknown keys are rejected.
 
-| Field             | Required | Default                           | Meaning                                                                         |
-| ----------------- | -------- | --------------------------------- | ------------------------------------------------------------------------------- |
-| `question`        | yes      |                                   | The question the checkout cannot answer. Every record starts with it.           |
-| `slug`            | no       | derived from the origin remote    | `owner/repo`; letters, digits, `_`, `.` or `-`, and neither part `.` or `..`.   |
-| `requiredFields`  | no       | `["default_branch", "pushed_at"]` | Response fields required besides `full_name`; dotted paths reach nested fields. |
-| `staleAfterHours` | no       | `24`                              | Age after which a record is stale, not current.                                 |
+| Field             | Required | Default                           | Meaning                                                                                                           |
+| ----------------- | -------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `question`        | yes      |                                   | The question the checkout cannot answer. Every record starts with it.                                             |
+| `slug`            | no       | derived from the origin remote    | `owner/repo`; letters, digits, `_`, `.` or `-`, and neither part `.` or `..`.                                     |
+| `requiredFields`  | no       | `["default_branch", "pushed_at"]` | Response fields required besides `full_name`; dotted paths reach nested fields. A `null` value counts as missing. |
+| `staleAfterHours` | no       | `24`                              | Age after which a record is stale, not current.                                                                   |
 
 ```json
 {
@@ -76,7 +76,7 @@ Question: <question>
 ```
 
 It exits 0 only on HTTP 2xx, a `full_name` equal to the slug (case-insensitively) and every
-required field; 1 on a transport failure, a non-2xx status, a body that is not JSON, a wrong
+required field with a non-null value; 1 on a transport failure, a non-2xx status, a body that is not JSON, a wrong
 identity or a missing field; 2 when no acceptable slug is found. The identity and field check
 uses `node -e`, so Node must be on `PATH`.
 
@@ -91,7 +91,7 @@ The fresh fetch decides the state.
 
 | State             | Condition                                                                                                                                                                             |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `established`     | HTTP 2xx, `full_name` equals the slug (case-insensitively; the observed value is recorded), every required field present, script unchanged.                                           |
+| `established`     | HTTP 2xx, `full_name` equals the slug (case-insensitively; the observed value is recorded), every required field present and not `null`, script unchanged.                            |
 | `blocked`         | Transport failure (curl non-zero or timed out), non-2xx status, a body that is not JSON, wrong identity, or a missing field. Carries the observed output and a next permitted action. |
 | `failed`          | `scripts/gh-fact.sh` differs from the generated content. It is not run and nothing is fetched.                                                                                        |
 | `not-established` | Not built, no config entry, no slug configured and no GitHub origin remote, or curl not installed.                                                                                    |

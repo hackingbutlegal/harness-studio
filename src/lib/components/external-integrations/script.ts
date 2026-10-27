@@ -18,8 +18,8 @@ const SAFE_WORD = /^[A-Za-z0-9_.,:=%+/-]+$/;
 /**
  * Reads a JSON body on stdin; argv is the slug then the required fields. Prints one record
  * line per field (`full_name` first) and a blocker line, and exits 0 only when `full_name`
- * equals the slug case-insensitively and every field is present. Constant text: config
- * values reach it only as quoted argv.
+ * equals the slug case-insensitively and every field is present; a `null` value counts as
+ * missing, as in `assessResponse`. Constant text: config values reach it only as quoted argv.
  */
 export const FACT_CHECK_SNIPPET = [
   "const [slug, ...fields] = process.argv.slice(1);",
@@ -34,7 +34,7 @@ export const FACT_CHECK_SNIPPET = [
   "    }",
   "    current = current[key];",
   "  }",
-  "  return current;",
+  "  return current === null ? undefined : current;",
   "};",
   "const missing = [];",
   'for (const field of ["full_name", ...fields]) {',
