@@ -18,7 +18,10 @@ export type SourceState = {
   statusHash: string;
   /** Expected path to the SHA-256 of its content, in `git ls-files` order. */
   files: Map<string, string>;
-  /** Tracked files with a configured extension that are deleted in the working tree. */
+  /**
+   * Tracked files under the scan roots with a configured extension that are missing from
+   * the working tree (deleted, or outside a sparse checkout); each one blocks coverage.
+   */
   deleted: string[];
 };
 

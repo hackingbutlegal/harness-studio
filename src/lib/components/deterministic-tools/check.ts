@@ -275,18 +275,28 @@ function scanBlockers(evidence: Evidence, rawPath: string): Blocker[] {
   return found;
 }
 
-function coverageBlockers(notScanned: string[]): Blocker[] {
-  if (notScanned.length === 0) return [];
-  return [
-    {
-      what: `${notScanned.length} expected files were not scanned: ${listed(notScanned)}`,
+function coverageBlockers(skipped: string[], absent: string[]): Blocker[] {
+  const found: Blocker[] = [];
+  if (skipped.length > 0) {
+    found.push({
+      what: `${skipped.length} expected files were not scanned: ${listed(skipped)}`,
       next:
         "Next permitted action: find why Semgrep skipped each file (an ignore rule such as " +
         "tests/ or *_test.go, a .semgrepignore, a size limit, or an extension the rule's " +
         "languages do not cover), then add the file itself to paths in the app-owned config " +
         `(named files bypass ignore rules) or record the gap; ${KEEP_TARGET}.`,
-    },
-  ];
+    });
+  }
+  if (absent.length > 0) {
+    found.push({
+      what: `${absent.length} tracked files are missing from the working tree: ${listed(absent)}`,
+      next:
+        "Next permitted action: if the files belong to the question, ask the repo owner to " +
+        "restore them (or widen the sparse checkout) and re-run; otherwise narrow paths in " +
+        `the app-owned config or record the gap; ${KEEP_TARGET}.`,
+    });
+  }
+  return found;
 }
 
 function matchLines(inventory: Inventory): string[] {
@@ -337,19 +347,21 @@ function scanRecord(evidence: Evidence, found: Blocker[], notScanned: string[]):
 
 /**
  * Classifies a completed scan: blocked on a source change, a scan error, an unreadable
- * match, or an expected file Semgrep did not scan; otherwise established, whatever the
- * match count, which is recorded for review and never counted as findings.
+ * match, an expected file Semgrep did not scan, or a tracked file missing from the working
+ * tree (deleted, or outside a sparse checkout); otherwise established, whatever the match
+ * count, which is recorded for review and never counted as findings.
  */
 function classify(run: CheckRun, evidence: Evidence): Outcome {
   const expected = [...evidence.before.files.keys()];
   const scanned = new Set(evidence.scan.output.scanned);
-  const notScanned = expected.filter((path) => !scanned.has(path)).sort();
+  const skipped = expected.filter((path) => !scanned.has(path)).sort();
+  const absent = [...evidence.before.deleted].sort();
   const found = [
     ...sourceBlockers(evidence),
     ...scanBlockers(evidence, `.work/${run.paths.rawWork}`),
-    ...coverageBlockers(notScanned),
+    ...coverageBlockers(skipped, absent),
   ];
-  const scan = scanRecord(evidence, found, notScanned);
+  const scan = scanRecord(evidence, found, [...skipped, ...absent].sort());
   run.observed.push(...matchLines(scan));
   if (found.length > 0) return blockedOutcome(found, scan);
   const seen = scan.matches.length;
@@ -372,7 +384,7 @@ function classify(run: CheckRun, evidence: Evidence): Outcome {
 
 function expectedLine(settings: DeterministicToolsConfig, state: SourceState): string {
   const deleted =
-    state.deleted.length === 0 ? "" : `; ${state.deleted.length} deleted in the working tree`;
+    state.deleted.length === 0 ? "" : `; ${state.deleted.length} missing from the working tree`;
   return (
     `expected: ${state.files.size} tracked files ending in ${settings.extensions.join(", ")} ` +
     `under ${settings.paths.join(", ")}${deleted}; HEAD ${state.head}`
@@ -392,7 +404,7 @@ async function scanAndClassify(run: CheckRun): Promise<Outcome> {
     );
   }
   run.observed.push(expectedLine(settings, before.state));
-  if (before.state.files.size === 0) {
+  if (before.state.files.size === 0 && before.state.deleted.length === 0) {
     return notRun(
       "not-established",
       "no tracked files match the configured paths and extensions, so there is nothing to cover",

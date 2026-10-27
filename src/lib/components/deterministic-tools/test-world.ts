@@ -106,11 +106,13 @@ export function passingRegression(world: World): RunResult {
   );
 }
 
-/** The scan a correct rule produces over SOURCES: three matches, every .cs file scanned. */
+/** The scan a correct rule produces over SOURCES: three matches, every present .cs file scanned. */
 export function fullScan(world: World): RunResult {
   const runner = world.files["src/Jobs/Runner.cs"] ?? "";
   const users = world.files["src/Data/Users.cs"] ?? "";
-  const scanned = world.tracked.filter((p) => p.startsWith("src/") && p.endsWith(".cs"));
+  const scanned = world.tracked.filter(
+    (p) => p.startsWith("src/") && p.endsWith(".cs") && world.files[p] !== undefined,
+  );
   return semgrepOut(
     [
       hit("src/Jobs/Runner.cs", runner, 'Process.Start("ls")', 1),

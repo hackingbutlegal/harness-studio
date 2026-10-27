@@ -12,6 +12,7 @@ import {
   scanRecord,
   semgrepOut,
   SETTINGS,
+  SHA,
   type Hit,
   type World,
 } from "@/lib/components/deterministic-tools/test-world";
@@ -140,6 +141,36 @@ describe("deterministicTools.evaluate on an incomplete scan", () => {
       not_scanned: [gapFile],
     });
     expect((scanRecord(world)["matches"] as unknown[]).length).toBe(3);
+  });
+
+  test("a tracked file missing from the working tree blocks the result and is listed", async () => {
+    const world = await makeWorld();
+    world.tracked.push("src/Gone.cs");
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("1 tracked files are missing from the working tree: src/Gone.cs");
+    expect(r.interpreted.join(" ")).toMatch(/widen the sparse checkout/);
+    expect(r.observed).toContain(
+      "expected: 3 tracked files ending in .cs under src; 1 missing from the working tree; " +
+        `HEAD ${SHA}`,
+    );
+    expect(scanRecord(world)).toMatchObject({
+      analysis_status: "blocked",
+      coverage_complete: false,
+      needs_review: true,
+      not_scanned: ["src/Gone.cs"],
+    });
+  });
+
+  test("when every expected file is missing from the working tree, it blocks", async () => {
+    const world = await makeWorld({
+      tracked: ["README.md", "src/Gone.cs"],
+      scan: () => semgrepOut([], []),
+    });
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("1 tracked files are missing from the working tree: src/Gone.cs");
+    expect(scanRecord(world)).toMatchObject({ coverage_complete: false, needs_review: null });
   });
 
   test("semgrep errors block the result even with full coverage", async () => {

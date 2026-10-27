@@ -88,7 +88,8 @@ The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
 4. Source state before: HEAD, a hash of `git status --porcelain=v1 -z` for the scan roots
    (entries under `.work/` dropped, since the check writes there), and a SHA-256 of each
    expected file. Expected files are `git ls-files` under `paths` (literal pathspecs) with a
-   configured extension and present on disk. A git failure or no expected file:
+   configured extension. One that is tracked but missing on disk (deleted, or outside a
+   sparse checkout) is recorded as missing. A git failure, or no tracked file at all:
    `not-established`.
 5. Regression run over the two cases. A scan error or a case Semgrep did not scan: `blocked`.
    No match on should-match, or a match on should-not-match: `failed`. The main scan does
@@ -107,7 +108,7 @@ The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
 
 The blockers are: Semgrep exit 2 or higher, any `errors[]` entry, output that is not
 Semgrep's JSON, a match span that does not fit the file, an expected file that was not
-scanned, and a source change during the scan. Each is listed with a next permitted action;
+scanned, a tracked file missing from the working tree, and a source change during the scan. Each is listed with a next permitted action;
 the first is the record's `gap`.
 
 ## The saved comparison
@@ -149,7 +150,8 @@ outlives the run that replaced it:
   with duplicates kept. `positions[i]` is where `matches[i]` starts, kept apart so a moved
   line does not change the key.
 - `not_scanned` lists the expected files Semgrep did not scan, such as a `testutil` file a
-  default `tests/` or `*_test.go` ignore entry hides.
+  default `tests/` or `*_test.go` ignore entry hides, or a tracked file missing from the
+  working tree. Either makes `coverage_complete` false and the analysis `blocked`.
 
 ## Limits
 
