@@ -21,6 +21,7 @@ export interface ComposeAdapterDeps {
 const QUERY_TIMEOUT_MS = 60_000;
 const UP_TIMEOUT_MS = 600_000;
 const STOP_TIMEOUT_MS = 120_000;
+const RM_TIMEOUT_MS = 60_000;
 
 const psEntrySchema = z.object({
   Service: z.string(),
@@ -115,19 +116,31 @@ async function start(
   return { runId, label };
 }
 
+/**
+ * Stops and removes only the containers carrying this run's label.
+ *
+ * Lists `ps -q --all --filter label=io.harness-studio.run=<runId>`, then runs
+ * `stop` and `rm` on exactly those ids. No other command is issued, so adopted
+ * or user-started containers are never touched. Networks and volumes created by
+ * `up` are left in place.
+ */
 async function stop(cfg: TargetConfig, runId: string, run: Runner): Promise<void> {
   const filter = `label=${runLabel(runId)}`;
   const engine = cfg.containerEngine;
   const cwd = cfg.repoPath;
   const listed = check(
     "ps (run label)",
-    await run(engine, ["ps", "-q", "--filter", filter], { cwd, timeoutMs: QUERY_TIMEOUT_MS }),
+    await run(engine, ["ps", "-q", "--all", "--filter", filter], {
+      cwd,
+      timeoutMs: QUERY_TIMEOUT_MS,
+    }),
   );
   const ids = splitIds(listed.stdout);
   if (ids.length === 0) {
     return;
   }
   check("stop", await run(engine, ["stop", ...ids], { cwd, timeoutMs: STOP_TIMEOUT_MS }));
+  check("rm", await run(engine, ["rm", ...ids], { cwd, timeoutMs: RM_TIMEOUT_MS }));
 }
 
 function parsePsOutput(stdout: string): PsEntry[] {
@@ -183,9 +196,9 @@ async function status(cfg: TargetConfig, run: Runner): Promise<StatusResult> {
  *
  * `start` labels every service with `io.harness-studio.run=<runId>` through a
  * generated override file, and refuses to start a project that already has
- * containers (those must be adopted, not relabelled). `stop` only stops
- * containers carrying the run label, so adopted or user-started containers are
- * never touched. `status` treats an `unhealthy` container as not running.
+ * containers (those must be adopted, not relabelled). `stop` only stops and
+ * removes containers carrying the run label, so adopted or user-started
+ * containers are never touched. `status` treats an `unhealthy` container as not running.
  *
  * Args:
  *   deps: The file-writing boundary used for the override file.

@@ -51,6 +51,8 @@ function recordingWriter(): {
   };
 }
 
+const LABELLED_PS = ["docker", "ps", "-q", "--all", "--filter", "label=io.harness-studio.run=RUN1"];
+
 const COMPOSE = ["docker", "compose", "-p", "demo", "-f", "compose.yml"];
 
 describe("compose start", () => {
@@ -205,13 +207,13 @@ describe("compose stop", () => {
     ).toBe(true);
   });
 
-  test("issues only the labelled ps and no stop when nothing matches", async () => {
+  test("issues only the labelled ps, and neither stop nor rm, when nothing matches", async () => {
     const calls: string[][] = [];
     await composeAdapter.stop(cfg, "RUN1", recordingRunner(calls));
-    expect(calls).toEqual([["docker", "ps", "-q", "--filter", "label=io.harness-studio.run=RUN1"]]);
+    expect(calls).toEqual([LABELLED_PS]);
   });
 
-  test("stops exactly the containers carrying the run label", async () => {
+  test("stops then removes exactly the containers carrying the run label", async () => {
     const calls: string[][] = [];
     const optsLog: (RunOptions | undefined)[] = [];
     const run = scriptedRunner(
@@ -221,13 +223,51 @@ describe("compose stop", () => {
     );
     await composeAdapter.stop(cfg, "RUN1", run);
     expect(calls).toEqual([
-      ["docker", "ps", "-q", "--filter", "label=io.harness-studio.run=RUN1"],
+      LABELLED_PS,
       ["docker", "stop", "abc123", "def456"],
+      ["docker", "rm", "abc123", "def456"],
     ]);
     expect(optsLog).toEqual([
       { cwd: "/repo", timeoutMs: 60_000 },
       { cwd: "/repo", timeoutMs: 120_000 },
+      { cwd: "/repo", timeoutMs: 60_000 },
     ]);
+  });
+
+  test("throws with stderr when rm fails", async () => {
+    const run = scriptedRunner([], (argv) => {
+      if (argv.includes("-q")) {
+        return { stdout: "abc123\n" };
+      }
+      return argv.includes("rm") ? { code: 1, stderr: "removal in progress" } : undefined;
+    });
+    await expect(composeAdapter.stop(cfg, "RUN1", run)).rejects.toThrow(/rm.*removal in progress/s);
+  });
+
+  test("after stop removes the run's containers, a new start passes the adopt guard", async () => {
+    const containers = new Set(["abc123", "def456"]);
+    const calls: string[][] = [];
+    const run = scriptedRunner(calls, (argv) => {
+      if (argv.includes("--services")) {
+        return { stdout: "web\n" };
+      }
+      if (argv.includes("-q")) {
+        return { stdout: [...containers].join("\n") };
+      }
+      if (argv[1] === "rm") {
+        argv.slice(2).forEach((id) => containers.delete(id));
+      }
+      return undefined;
+    });
+    const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
+
+    await adapter.stop(cfg, "RUN1", run);
+    expect(containers.size).toBe(0);
+    await expect(adapter.start(cfg, "RUN2", run)).resolves.toEqual({
+      runId: "RUN2",
+      label: "io.harness-studio.run=RUN2",
+    });
+    expect(calls.at(-1)).toContain("up");
   });
 
   test("throws with stderr when the labelled ps fails", async () => {
