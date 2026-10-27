@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 
 import { z } from "zod";
+
+import { ADAPTER_NAMES } from "@/lib/adapters/types";
 
 const commandRun = z.object({ command: z.string().min(1) });
 const urlRun = z.object({
@@ -20,13 +23,13 @@ export const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export const targetConfigSchema = z.object({
   id: z.string().regex(TARGET_ID_PATTERN, "id must be a slug: letters, digits, _ or -"),
-  repoPath: nonEmpty,
+  repoPath: z.string().refine(isAbsolute, "repoPath must be an absolute path"),
   label: nonEmpty,
   task: nonEmpty,
-  agentInstructionFile: z.string(),
-  hooksFile: z.string(),
+  agentInstructionFile: nonEmpty,
+  hooksFile: nonEmpty,
   orchestration: z.object({
-    adapter: nonEmpty,
+    adapter: z.enum(ADAPTER_NAMES),
     handle: z.record(z.string(), z.string()),
   }),
   readiness: z.array(readinessProbeSchema),

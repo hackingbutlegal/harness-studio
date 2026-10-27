@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { BadRequestError } from "@/lib/api/errors";
-import { createHandlers, type HandlerDeps } from "@/lib/api/handlers";
+import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
 import { ensureRepoDir } from "@/lib/api/repo-fs";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import type { RunRecord } from "@/lib/config/app-store";
@@ -115,6 +115,7 @@ function fakeDeps(): HandlerDeps {
     writeConfig: async (cfg) => {
       calls.push({ method: "writeConfig", args: [cfg] });
       configs.set(cfg.id, cfg);
+      return [];
     },
     detect: async (repoPath) => {
       calls.push({ method: "detect", args: [repoPath] });
@@ -193,13 +194,48 @@ describe("handleConfirm", () => {
 
   test("validates and stores the config when authorized", async () => {
     const res = await h().handleConfirm({ confirm: cfgFor("new") }, OK);
-    expect(res).toEqual({ stored: cfgFor("new") });
+    expect(res).toEqual({ stored: cfgFor("new"), notes: [] });
     expect(calls).toEqual([{ method: "writeConfig", args: [cfgFor("new")] }]);
   });
 
   test("throws on an invalid config", async () => {
     await expect(h().handleConfirm({ confirm: { id: "x" } }, OK)).rejects.toThrow(BadRequestError);
     expect(calls).toEqual([]);
+  });
+
+  test.each(["file", "project"])("a compose handle without %s is a bad request", async (key) => {
+    const handle: Record<string, string> = { file: "compose.yml", project: "p" };
+    delete handle[key];
+    const cfg = { ...cfgFor("new"), orchestration: { adapter: "compose", handle } };
+    const handlers = createHandlers({ ...fakeDeps(), getAdapter: () => fakeAdapter() });
+    const confirm = handlers.handleConfirm({ confirm: cfg }, OK);
+    await expect(confirm).rejects.toThrow(BadRequestError);
+    await expect(confirm).rejects.toThrow(`"${key}"`);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("production writeConfig: repoPath", () => {
+  const store = () => join(workRoot, "store");
+  const confirm = (cfg: TargetConfig) =>
+    createHandlers({ ...createProductionDeps(store()), run: fakeRunner }).handleConfirm(
+      { confirm: cfg },
+      OK,
+    );
+
+  test("a missing repoPath is a bad request naming it, and nothing is stored", async () => {
+    const cfg = { ...cfgFor("t"), repoPath: join(workRoot, "missing") };
+    const res = confirm(cfg);
+    await expect(res).rejects.toThrow(BadRequestError);
+    await expect(res).rejects.toThrow(join(workRoot, "missing"));
+    await expect(stat(join(store(), ".harness-studio"))).rejects.toThrow();
+  });
+
+  test("a file as repoPath is a bad request, and nothing is stored", async () => {
+    const file = join(workRoot, "a-file");
+    await writeFile(file, "x", "utf8");
+    await expect(confirm({ ...cfgFor("t"), repoPath: file })).rejects.toThrow(BadRequestError);
+    await expect(stat(join(store(), ".harness-studio"))).rejects.toThrow();
   });
 });
 
@@ -464,6 +500,172 @@ describe("handleEvaluate", () => {
     await expect(h().handleEvaluate({ targetId: "t" }, OK)).rejects.toThrow("component");
     await expect(h().handleEvaluate({ targetId: "t", component: "nope" }, OK)).rejects.toThrow(
       BadRequestError,
+    );
+  });
+});
+
+describe("production writeConfig: mirror", () => {
+  let store: string;
+  let repo: string;
+  let victim: string;
+
+  beforeEach(async () => {
+    store = join(workRoot, "store");
+    repo = join(workRoot, "t");
+    victim = join(workRoot, "victim.txt");
+    await writeFile(victim, "precious\n", "utf8");
+    await mkdir(join(repo, ".work"));
+  });
+
+  const prod = (run: Runner = fakeRunner) =>
+    createHandlers({ ...createProductionDeps(store), run });
+
+  test("a planted .work/harness-studio.json.tmp symlink is never written through", async () => {
+    await symlink(victim, join(repo, ".work", "harness-studio.json.tmp"));
+    const res = await prod().handleConfirm({ confirm: cfgFor("t") }, OK);
+    expect(res).toMatchObject({ stored: cfgFor("t") });
+    expect(await readFile(victim, "utf8")).toBe("precious\n");
+    const mirror = await readFile(join(repo, ".work", "harness-studio.json"), "utf8");
+    expect(JSON.parse(mirror)).toEqual(cfgFor("t"));
+  });
+
+  test("a symlinked mirror is refused naming the path, and its target is unchanged", async () => {
+    await symlink(victim, join(repo, ".work", "harness-studio.json.tmp"));
+    await symlink(victim, join(repo, ".work", "harness-studio.json"));
+    await expect(prod().handleConfirm({ confirm: cfgFor("t") }, OK)).rejects.toThrow(
+      ".work/harness-studio.json",
+    );
+    expect(await readFile(victim, "utf8")).toBe("precious\n");
+  });
+});
+
+describe("production writeConfig: .work/ git exclude", () => {
+  let store: string;
+  let repo: string;
+  let gitCalls: string[][];
+
+  beforeEach(async () => {
+    store = join(workRoot, "store");
+    repo = join(workRoot, "t");
+    gitCalls = [];
+    await mkdir(join(repo, ".git", "info"), { recursive: true });
+  });
+
+  function gitPathRunner(reported: string): Runner {
+    return async (cmd, args) => {
+      if (cmd !== "git") return { code: 1, stdout: "", stderr: `no ${cmd}` };
+      gitCalls.push(args);
+      return { code: 0, stdout: `${reported}\n`, stderr: "" };
+    };
+  }
+
+  const confirm = (run: Runner) =>
+    createHandlers({ ...createProductionDeps(store), run }).handleConfirm(
+      { confirm: cfgFor("t") },
+      OK,
+    );
+  const excludePath = () => join(repo, ".git", "info", "exclude");
+
+  test("appends .work/ once; a second confirm leaves the file untouched", async () => {
+    await writeFile(excludePath(), "# patterns\n*.log", "utf8");
+    expect(await confirm(gitPathRunner(".git/info/exclude"))).toMatchObject({ notes: [] });
+    expect(await readFile(excludePath(), "utf8")).toBe("# patterns\n*.log\n.work/\n");
+    expect(gitCalls[0]).toEqual([
+      "-C",
+      repo,
+      "-c",
+      "core.fsmonitor=false",
+      "rev-parse",
+      "--git-path",
+      "info/exclude",
+    ]);
+    const before = await stat(excludePath());
+    await confirm(gitPathRunner(".git/info/exclude"));
+    expect(await readFile(excludePath(), "utf8")).toBe("# patterns\n*.log\n.work/\n");
+    expect((await stat(excludePath())).ino).toBe(before.ino);
+  });
+
+  test.each([".work", "/.work/", "  .work/  "])("an existing %j line is kept as is", async (l) => {
+    await writeFile(excludePath(), `${l}\n`, "utf8");
+    await confirm(gitPathRunner(".git/info/exclude"));
+    expect(await readFile(excludePath(), "utf8")).toBe(`${l}\n`);
+  });
+
+  test("creates the exclude file when git reports it but it does not exist", async () => {
+    await confirm(gitPathRunner(".git/info/exclude"));
+    expect(await readFile(excludePath(), "utf8")).toBe(".work/\n");
+  });
+});
+
+describe("production writeConfig: .work/ git exclude refusals", () => {
+  let store: string;
+  let repo: string;
+
+  beforeEach(async () => {
+    store = join(workRoot, "store");
+    repo = join(workRoot, "t");
+    await mkdir(join(repo, ".git", "info"), { recursive: true });
+  });
+
+  function gitPathRunner(reported: string): Runner {
+    return async (cmd) =>
+      cmd === "git"
+        ? { code: 0, stdout: `${reported}\n`, stderr: "" }
+        : { code: 1, stdout: "", stderr: `no ${cmd}` };
+  }
+
+  const confirm = (run: Runner) =>
+    createHandlers({ ...createProductionDeps(store), run }).handleConfirm(
+      { confirm: cfgFor("t") },
+      OK,
+    );
+  const excludePath = () => join(repo, ".git", "info", "exclude");
+
+  test("a symlinked exclude file is refused and its target is unchanged", async () => {
+    const victim = join(workRoot, "victim");
+    await writeFile(victim, "precious\n", "utf8");
+    await symlink(victim, excludePath());
+    await expect(confirm(gitPathRunner(".git/info/exclude"))).rejects.toThrow(
+      `${excludePath()}: it is a symlink`,
+    );
+    expect(await readFile(victim, "utf8")).toBe("precious\n");
+  });
+
+  test("a symlinked info/ directory is refused and nothing is created through it", async () => {
+    const outside = join(workRoot, "outside-info");
+    await mkdir(outside);
+    await rm(join(repo, ".git", "info"), { recursive: true });
+    await symlink(outside, join(repo, ".git", "info"));
+    await expect(confirm(gitPathRunner(".git/info/exclude"))).rejects.toThrow("is a symlink");
+    await expect(stat(join(outside, "exclude"))).rejects.toThrow();
+  });
+
+  test("an exclude path outside the repo is refused when .git is a directory", async () => {
+    const outside = join(workRoot, "elsewhere", "info");
+    await mkdir(outside, { recursive: true });
+    await expect(confirm(gitPathRunner(join(outside, "exclude")))).rejects.toThrow(
+      "resolves outside the repo",
+    );
+    await expect(stat(join(outside, "exclude"))).rejects.toThrow();
+  });
+
+  test("a worktree's .git file makes git's reported exclude path authoritative", async () => {
+    const common = join(workRoot, "main-git", "info");
+    await mkdir(common, { recursive: true });
+    await rm(join(repo, ".git"), { recursive: true });
+    await writeFile(join(repo, ".git"), `gitdir: ${join(workRoot, "main-git")}\n`, "utf8");
+    await confirm(gitPathRunner(join(common, "exclude")));
+    expect(await readFile(join(common, "exclude"), "utf8")).toBe(".work/\n");
+  });
+
+  test("a non-git directory still confirms, with a note to add .work/ by hand", async () => {
+    const res = await confirm(fakeRunner);
+    expect(res).toEqual({
+      stored: cfgFor("t"),
+      notes: ["not a git repository: add .work/ to your ignore rules by hand"],
+    });
+    expect(await readFile(join(store, ".harness-studio", "targets", "t.json"), "utf8")).toContain(
+      '"id": "t"',
     );
   });
 });

@@ -5,10 +5,11 @@
  * resolves outside it through a symlink is refused with an error naming the path, and a
  * write never goes through a symlink.
  */
-import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import { chmod, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+import { writeFileAtomic } from "@/lib/fs/atomic";
 
 function isInside(root: string, path: string): boolean {
   const rel = relative(root, path);
@@ -104,15 +105,8 @@ export async function writeRepoFile(repoPath: string, rel: string, content: stri
   if (existing?.isSymbolicLink() === true) {
     throw refusal(repoPath, rel, "it is a symlink; refusing to write through it");
   }
-  const tmpPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tmpPath, content, "utf8");
-    if (existing !== undefined) await chmod(tmpPath, existing.mode & 0o7777);
-    await rename(tmpPath, path);
-  } catch (error) {
-    await rm(tmpPath, { force: true });
-    throw error;
-  }
+  const options = existing === undefined ? {} : { mode: existing.mode & 0o7777 };
+  await writeFileAtomic(path, content, options);
 }
 
 /**

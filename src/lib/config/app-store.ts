@@ -1,6 +1,6 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { z } from "zod";
 
@@ -9,6 +9,7 @@ import {
   TARGET_ID_PATTERN,
   type TargetConfig,
 } from "@/lib/config/target-config";
+import { writeFileAtomic } from "@/lib/fs/atomic";
 
 export interface AppStorePaths {
   configPath: string;
@@ -42,10 +43,7 @@ export function appStorePaths(targetId: string, root: string = homedir()): AppSt
 }
 
 async function writeJson(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const tmpPath = `${path}.tmp`;
-  await writeFile(tmpPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  await rename(tmpPath, path);
+  await writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /** Writes the authoritative, app-owned copy of the config. */
@@ -55,11 +53,6 @@ export async function writeAuthoritativeConfig(
 ): Promise<void> {
   const { configPath } = appStorePaths(cfg.id, root);
   await writeJson(configPath, cfg);
-}
-
-/** Writes the non-authoritative mirror to `<repoPath>/.work/harness-studio.json`. */
-export async function writeMirror(cfg: TargetConfig): Promise<void> {
-  await writeJson(join(cfg.repoPath, ".work", "harness-studio.json"), cfg);
 }
 
 /**

@@ -11,8 +11,9 @@
  * running job; the global slot survives re-evaluation.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+
+import { writeFileAtomic } from "@/lib/fs/atomic";
 
 export type JobState = "running" | "done" | "error" | "cancelled";
 
@@ -66,16 +67,7 @@ function jobFilePath(workDir: string, id: string): string {
 }
 
 async function writeJobFile(workDir: string, job: Job): Promise<void> {
-  const path = jobFilePath(workDir, job.id);
-  await mkdir(dirname(path), { recursive: true });
-  const tmpPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tmpPath, `${JSON.stringify(job, null, 2)}\n`, "utf8");
-    await rename(tmpPath, path);
-  } catch (error) {
-    await rm(tmpPath, { force: true });
-    throw error;
-  }
+  await writeFileAtomic(jobFilePath(workDir, job.id), `${JSON.stringify(job, null, 2)}\n`);
 }
 
 /**

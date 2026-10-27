@@ -10,7 +10,6 @@ import {
   readRunRecord,
   removeRunRecord,
   writeAuthoritativeConfig,
-  writeMirror,
   writeRunRecord,
 } from "@/lib/config/app-store";
 import type { TargetConfig } from "@/lib/config/target-config";
@@ -104,14 +103,6 @@ describe("authoritative config", () => {
     await writeAuthoritativeConfig(cfgFor(repo), root);
     await writeFile(configPath, JSON.stringify({ id: "t", repoPath: "/r" }));
     await expect(readAuthoritativeConfig("t", root)).rejects.toThrow(/readiness/);
-  });
-});
-
-describe("writeMirror", () => {
-  test("writes <repo>/.work/harness-studio.json, creating .work", async () => {
-    await writeMirror(cfgFor(repo));
-    const mirror = JSON.parse(await readFile(join(repo, ".work", "harness-studio.json"), "utf8"));
-    expect(mirror).toEqual(cfgFor(repo));
   });
 });
 

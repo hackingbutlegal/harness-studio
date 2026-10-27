@@ -1,15 +1,13 @@
 import { composeAdapter } from "@/lib/adapters/compose-adapter";
 import { noRuntimeAdapter } from "@/lib/adapters/no-runtime-adapter";
-import type { Adapter } from "@/lib/adapters/types";
+import { ADAPTER_NAMES, type Adapter, type AdapterName } from "@/lib/adapters/types";
 
-export const ADAPTER_NAMES = ["compose", "no-runtime"] as const;
-
-const ADAPTERS: Record<(typeof ADAPTER_NAMES)[number], Adapter> = {
+const ADAPTERS: Record<AdapterName, Adapter> = {
   compose: composeAdapter,
   "no-runtime": noRuntimeAdapter,
 };
 
-function isAdapterName(name: string): name is (typeof ADAPTER_NAMES)[number] {
+function isAdapterName(name: string): name is AdapterName {
   return (ADAPTER_NAMES as readonly string[]).includes(name);
 }
 

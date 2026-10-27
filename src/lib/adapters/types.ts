@@ -1,6 +1,11 @@
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
 
+/** The registered adapter names; `orchestration.adapter` must be one of them. */
+export const ADAPTER_NAMES = ["compose", "no-runtime"] as const;
+
+export type AdapterName = (typeof ADAPTER_NAMES)[number];
+
 /** Container label key that marks every resource a run started. */
 export const RUN_LABEL = "io.harness-studio.run";
 

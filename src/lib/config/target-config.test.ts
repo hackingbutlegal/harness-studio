@@ -54,6 +54,20 @@ describe("parseTargetConfig", () => {
     expect(parseTargetConfig(cfg).readiness).toHaveLength(1);
   });
 
+  test("rejects a relative repoPath", () => {
+    expect(failingPath({ ...baseCfg(), repoPath: "repo" })).toEqual(["repoPath"]);
+    expect(failingPath({ ...baseCfg(), repoPath: "./r" })).toEqual(["repoPath"]);
+  });
+
+  test("rejects an adapter that is not registered", () => {
+    const cfg = { ...baseCfg(), orchestration: { adapter: "k8s", handle: {} } };
+    expect(failingPath(cfg)).toEqual(["orchestration", "adapter"]);
+  });
+
+  test.each(["agentInstructionFile", "hooksFile"])("rejects an empty %s", (field) => {
+    expect(failingPath({ ...baseCfg(), [field]: "" })).toEqual([field]);
+  });
+
   test("rejects a config missing readiness", () => {
     expect(() => parseTargetConfig({ id: "t", repoPath: "/r" })).toThrow(/readiness/);
   });
@@ -101,9 +115,9 @@ describe("executionFieldsHash", () => {
 
   test("changes when the adapter or a handle value changes", () => {
     const hash = executionFieldsHash(baseCfg());
-    const adapter = { ...baseCfg().orchestration, adapter: "other" };
+    const adapter = { ...baseCfg().orchestration, adapter: "no-runtime" as const };
     expect(executionFieldsHash({ ...baseCfg(), orchestration: adapter })).not.toBe(hash);
-    const handle = { adapter: "compose", handle: { file: "compose.yml", project: "q" } };
+    const handle = { adapter: "compose" as const, handle: { file: "compose.yml", project: "q" } };
     expect(executionFieldsHash({ ...baseCfg(), orchestration: handle })).not.toBe(hash);
   });
 
@@ -116,7 +130,7 @@ describe("executionFieldsHash", () => {
     const a = baseCfg();
     const b = {
       ...a,
-      orchestration: { handle: { project: "p", file: "compose.yml" }, adapter: "compose" },
+      orchestration: { handle: { project: "p", file: "compose.yml" }, adapter: "compose" as const },
     };
     expect(executionFieldsHash(a)).toBe(executionFieldsHash(b));
   });

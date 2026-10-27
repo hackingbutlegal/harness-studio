@@ -41,8 +41,22 @@ function requireHandle(cfg: TargetConfig, key: string): string {
   return value;
 }
 
+/**
+ * Reads the compose handle from a target config.
+ *
+ * Returns:
+ *   The compose project name and file.
+ *
+ * Throws:
+ *   Error naming the target and the missing key when `project` or `file` is absent or empty.
+ */
+export function composeHandle(cfg: TargetConfig): { project: string; file: string } {
+  return { project: requireHandle(cfg, "project"), file: requireHandle(cfg, "file") };
+}
+
 function composeBase(cfg: TargetConfig): string[] {
-  return ["compose", "-p", requireHandle(cfg, "project"), "-f", requireHandle(cfg, "file")];
+  const { project, file } = composeHandle(cfg);
+  return ["compose", "-p", project, "-f", file];
 }
 
 function check(step: string, result: RunResult): RunResult {

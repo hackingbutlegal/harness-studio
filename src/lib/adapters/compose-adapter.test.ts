@@ -164,7 +164,7 @@ describe("compose start preconditions", () => {
 
   test.each(["file", "project"])("throws naming the missing handle key %s", async (key) => {
     const handle = { file: "compose.yml", project: "demo", [key]: "" };
-    const broken = { ...cfg, orchestration: { adapter: "compose", handle } };
+    const broken = { ...cfg, orchestration: { adapter: "compose" as const, handle } };
     const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
     await expect(adapter.start(broken, "RUN1", recordingRunner([]))).rejects.toThrow(
       new RegExp(`"${key}".*"demo"`),
@@ -172,7 +172,8 @@ describe("compose start preconditions", () => {
   });
 
   test("throws naming the key when handle.file is absent", async () => {
-    const broken = { ...cfg, orchestration: { adapter: "compose", handle: { project: "demo" } } };
+    const handle = { project: "demo" };
+    const broken = { ...cfg, orchestration: { adapter: "compose" as const, handle } };
     await expect(composeAdapter.status(broken, recordingRunner([]))).rejects.toThrow(/"file"/);
   });
 

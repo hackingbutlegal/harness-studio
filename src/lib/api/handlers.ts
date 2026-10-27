@@ -6,13 +6,16 @@
  * Handlers refuse an unauthorized caller with `{ refused: "unauthorized", reason }` rather
  * than throwing. An invalid body throws `BadRequestError`; a library failure throws `Error`.
  */
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { z } from "zod";
 
-import { parseBody } from "@/lib/api/errors";
+import { BadRequestError, parseBody } from "@/lib/api/errors";
+import { excludeWorkDir } from "@/lib/api/git-exclude";
 import { LAB_ACTIONS, runLab } from "@/lib/api/lab";
 import { ensureRepoDir, readRepoFile, writeRepoFile } from "@/lib/api/repo-fs";
+import { composeHandle } from "@/lib/adapters/compose-adapter";
 import { getAdapter } from "@/lib/adapters/registry";
 import type { Adapter, StatusResult } from "@/lib/adapters/types";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
@@ -21,7 +24,6 @@ import {
   readRunRecord,
   removeRunRecord,
   writeAuthoritativeConfig,
-  writeMirror,
   writeRunRecord,
   type RunRecord,
 } from "@/lib/config/app-store";
@@ -43,8 +45,11 @@ export interface HandlerDeps {
   run: Runner;
   getAdapter: (name: string) => Adapter;
   readConfig: (targetId: string) => Promise<TargetConfig>;
-  /** Writes the authoritative config and its repo mirror. */
-  writeConfig: (cfg: TargetConfig) => Promise<void>;
+  /**
+   * Stores a confirmed config: the authoritative copy, its repo mirror and the `.work/`
+   * exclude entry. Returns notes for the user (empty when nothing needs their attention).
+   */
+  writeConfig: (cfg: TargetConfig, run: Runner) => Promise<string[]>;
   detect: (repoPath: string, run: Runner) => Promise<DraftConfig>;
   readRepoFile: (repoPath: string, rel: string) => Promise<string | null>;
   writeRepoFile: (repoPath: string, rel: string, content: string) => Promise<void>;
@@ -59,12 +64,13 @@ export interface HandlerDeps {
 }
 
 export type Refused = { refused: string; reason: string };
-export type ConfirmResult = { stored: TargetConfig } | Refused;
+export type ConfirmResult = { stored: TargetConfig; notes: string[] } | Refused;
 export type PlanResult = GenerationPlan & { diffs: Record<string, string> };
 export type LabResult = (StatusResult & { jobId?: string }) | Refused;
 export type EvaluateResult = ResultRecord | Refused;
 
 const SETUP_RECORD_FILE = ".work/setup-record.md";
+const MIRROR_FILE = ".work/harness-studio.json";
 const PLANS_KEY = Symbol.for("harness-studio.plans");
 
 type StoredPlan = { repoPath: string; plan: GenerationPlan };
@@ -98,6 +104,17 @@ function diffsOf(plan: GenerationPlan): Record<string, string> {
     diffs[change.path] = buildDiff(change);
   }
   return diffs;
+}
+
+/** Refuses at confirm a config whose adapter is unknown or whose handle that adapter rejects. */
+function checkOrchestration(deps: HandlerDeps, cfg: TargetConfig): void {
+  try {
+    deps.getAdapter(cfg.orchestration.adapter);
+    if (cfg.orchestration.adapter === "compose") composeHandle(cfg);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new BadRequestError(`Invalid onboard confirm config: ${message}`, { cause: error });
+  }
 }
 
 function planKey(targetId: string, planId: string): string {
@@ -136,7 +153,7 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
  * Builds the API handlers over the given dependencies.
  *
  * Args:
- *   deps: The side-effecting dependencies; `productionDeps` wires the real libraries.
+ *   deps: The side-effecting dependencies; `createProductionDeps` wires the real libraries.
  *
  * Returns:
  *   `handleOnboard` (read tier): `{ repoPath }` to the detected draft config.
@@ -164,8 +181,9 @@ export function createHandlers(deps: HandlerDeps) {
       if (refusal !== undefined) return refusal;
       const { confirm } = parseBody(confirmBody, body, "onboard confirm");
       const cfg = parseBody(targetConfigSchema, confirm, "onboard confirm config");
-      await deps.writeConfig(cfg);
-      return { stored: cfg };
+      checkOrchestration(deps, cfg);
+      const notes = await deps.writeConfig(cfg, deps.run);
+      return { stored: cfg, notes };
     },
 
     async handlePlan(body: unknown): Promise<PlanResult> {
@@ -210,26 +228,67 @@ export function createHandlers(deps: HandlerDeps) {
 
 export type Handlers = ReturnType<typeof createHandlers>;
 
-/** The real libraries: app store under the home directory, real repo files, real processes. */
-export const productionDeps: HandlerDeps = {
-  run: defaultRunner,
-  getAdapter,
-  readConfig: (targetId) => readAuthoritativeConfig(targetId),
-  writeConfig: async (cfg) => {
-    await writeAuthoritativeConfig(cfg);
-    await ensureRepoDir(cfg.repoPath, ".work");
-    await writeMirror(cfg);
-  },
-  detect: detectTarget,
-  readRepoFile,
-  writeRepoFile,
-  ensureRepoDir,
-  writeResult,
-  readRunRecord: (targetId) => readRunRecord(targetId),
-  writeRunRecord: (targetId, record) => writeRunRecord(targetId, record),
-  removeRunRecord: (targetId) => removeRunRecord(targetId),
-  jobs: { startJob, getJob },
-  now: () => new Date(),
-};
+function errorCode(error: unknown): unknown {
+  return error instanceof Error && "code" in error ? error.code : undefined;
+}
 
-export const defaultHandlers: Handlers = createHandlers(productionDeps);
+/** Creates `<repo>/.work`, answering a missing or non-directory repoPath with a 400. */
+async function ensureWorkDir(repoPath: string): Promise<void> {
+  try {
+    await ensureRepoDir(repoPath, ".work");
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw new BadRequestError(`repoPath ${repoPath} does not exist or is not a directory`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
+/**
+ * Stores a confirmed config in order: `.work` first (so a bad repoPath stores nothing),
+ * then the authoritative copy, then the repo mirror (never through a symlink), then the
+ * `.work/` git exclude entry.
+ */
+async function writeConfirmedConfig(
+  cfg: TargetConfig,
+  run: Runner,
+  storeRoot: string,
+): Promise<string[]> {
+  await ensureWorkDir(cfg.repoPath);
+  await writeAuthoritativeConfig(cfg, storeRoot);
+  await writeRepoFile(cfg.repoPath, MIRROR_FILE, `${JSON.stringify(cfg, null, 2)}\n`);
+  return excludeWorkDir(cfg.repoPath, run);
+}
+
+/**
+ * Wires the real libraries: the app store, real repo files and real processes.
+ *
+ * Args:
+ *   storeRoot: Directory that holds `.harness-studio`; defaults to the home directory.
+ *
+ * Returns:
+ *   Dependencies for `createHandlers`.
+ */
+export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps {
+  return {
+    run: defaultRunner,
+    getAdapter,
+    readConfig: (targetId) => readAuthoritativeConfig(targetId, storeRoot),
+    writeConfig: (cfg, run) => writeConfirmedConfig(cfg, run, storeRoot),
+    detect: detectTarget,
+    readRepoFile,
+    writeRepoFile,
+    ensureRepoDir,
+    writeResult,
+    readRunRecord: (targetId) => readRunRecord(targetId, storeRoot),
+    writeRunRecord: (targetId, record) => writeRunRecord(targetId, record, storeRoot),
+    removeRunRecord: (targetId) => removeRunRecord(targetId, storeRoot),
+    jobs: { startJob, getJob },
+    now: () => new Date(),
+  };
+}
+
+export const defaultHandlers: Handlers = createHandlers(createProductionDeps());

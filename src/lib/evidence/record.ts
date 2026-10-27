@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { writeFileAtomic } from "@/lib/fs/atomic";
 
 export const COMPONENT_STATES = [
   "established",
@@ -81,19 +81,11 @@ export async function writeResult(workDir: string, r: ResultRecord): Promise<str
   }
   if (!COMPONENT_STATES.includes(r.state)) {
     throw new Error(
-      `Invalid state ${JSON.stringify(r.state)} for component ${r.component}: expected one of ${COMPONENT_STATES.join(", ")}`,
+      `Invalid state ${JSON.stringify(r.state)} for component ${r.component}: ` +
+        `expected one of ${COMPONENT_STATES.join(", ")}`,
     );
   }
-  const dir = join(workDir, "results");
-  const path = join(dir, `${r.component}.json`);
-  await mkdir(dir, { recursive: true });
-  const tmpPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tmpPath, `${JSON.stringify(r, null, 2)}\n`, "utf8");
-    await rename(tmpPath, path);
-  } catch (error) {
-    await rm(tmpPath, { force: true });
-    throw error;
-  }
+  const path = join(workDir, "results", `${r.component}.json`);
+  await writeFileAtomic(path, `${JSON.stringify(r, null, 2)}\n`);
   return path;
 }

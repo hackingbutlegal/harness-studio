@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 
 import { noRuntimeAdapter } from "@/lib/adapters/no-runtime-adapter";
-import { ADAPTER_NAMES, getAdapter } from "@/lib/adapters/registry";
+import { getAdapter } from "@/lib/adapters/registry";
+import { ADAPTER_NAMES } from "@/lib/adapters/types";
 import { composeAdapter } from "@/lib/adapters/compose-adapter";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
