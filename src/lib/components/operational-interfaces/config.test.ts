@@ -36,6 +36,20 @@ describe("operationalInterfacesConfigSchema", () => {
     },
   );
 
+  test.each(["filter-logs", "scan-x", "filter-", "scan-"])(
+    "rejects %s, whose prefix another component's scripts use",
+    (name) => {
+      expect(issues({ commands: [{ ...changes, name }] })).toEqual([
+        "commands.0.name: name must not start with filter- or scan-: Context Management " +
+          "generates scripts/filter-<name>.sh and Deterministic Tools scripts/scan-<id>.sh",
+      ]);
+    },
+  );
+
+  test.each(["filter", "scanner", "logs-filter-x"])("accepts the name %s", (name) => {
+    expect(issues({ commands: [{ ...changes, name }] })).toEqual([]);
+  });
+
   test.each(["1st", "Logs", "-x", "a_b", "", "a".repeat(41)])("rejects the name %j", (name) => {
     expect(issues({ commands: [{ ...changes, name }] }).join(" ")).toMatch(/commands\.0\.name/);
   });

@@ -11,12 +11,15 @@ import {
   viewFields,
 } from "@/lib/components/operational-interfaces/view";
 import type { EvalCtx } from "@/lib/components/types";
-import type { RunResult } from "@/lib/evidence/git";
+import { GIT_GUARD_ENV, type RunResult } from "@/lib/evidence/git";
 import type { ComponentState, ResultRecord } from "@/lib/evidence/record";
 
 const EVIDENCE_DIR = "operational-interfaces";
 const MAX_OUTPUT_CHARS = 500;
-const SPAWN_FAILED = /^spawn bash E[A-Z]+/;
+const SPAWN_FAILED = /^spawn env E[A-Z]+/;
+const SPAWN_NOT_FOUND = /^spawn env ENOENT/;
+const TIMEOUT_CODE = 124;
+const NOT_FOUND_CODE = 127;
 const PRECEDENCE: readonly ComponentState[] = [
   "failed",
   "blocked",
@@ -36,6 +39,9 @@ export type ResultFile = { component: string; content: string };
 /** What one part of the live check observed, and the state it alone would give. */
 type Check = Omit<Outcome, "limit">;
 
+/** A check's state and reading, before what it observed is attached. */
+type Verdict = Omit<Check, "observed" | "evidencePaths">;
+
 type Ran = { result: RunResult; output: string; evidencePath: string };
 
 function truncate(text: string): string {
@@ -45,7 +51,7 @@ function truncate(text: string): string {
 function transcript(path: string, result: RunResult): string {
   return [
     `$ bash ${path}`,
-    `(the approved content, run as: bash -c <content> ${path})`,
+    `(the approved content, run as: env ${GIT_GUARD_ENV.join(" ")} bash -c <content> ${path})`,
     `exit: ${result.code}`,
     "",
     "--- stdout ---",
@@ -58,10 +64,12 @@ function transcript(path: string, result: RunResult): string {
 
 /**
  * Runs a recipe's approved content, not the file, so nothing can change between the drift
- * check and the run. `$0` is the recipe's path, so its `cd` lands on the repo root.
+ * check and the run. `$0` is the recipe's path, so its `cd` lands on the repo root. `env`
+ * forces `core.fsmonitor` off, so a git the recipe runs never starts a monitor program that
+ * the target repo's config names.
  */
 async function runApproved(ctx: EvalCtx, path: string, content: string): Promise<Ran> {
-  const result = await ctx.run("bash", ["-c", content, path], {
+  const result = await ctx.run("env", [...GIT_GUARD_ENV, "bash", "-c", content, path], {
     cwd: ctx.cfg.repoPath,
     timeoutMs: RUN_TIMEOUT_MS,
   });
@@ -75,10 +83,20 @@ async function runApproved(ctx: EvalCtx, path: string, content: string): Promise
 }
 
 function exitNote(result: RunResult): string {
-  if (SPAWN_FAILED.test(result.stderr)) return ", bash could not start";
-  if (result.code === 124) return ", timed out";
-  if (result.code === 127) return ", command not found";
+  if (SPAWN_NOT_FOUND.test(result.stderr)) return ", env not found";
+  if (SPAWN_FAILED.test(result.stderr)) return ", env could not start";
+  if (result.code === TIMEOUT_CODE) return ", timed out";
+  if (result.code === NOT_FOUND_CODE) return ", command not found";
   return "";
+}
+
+/**
+ * A program the run needs is not installed: `env` itself was not found, or the run exited
+ * 127 because bash, node or the command's own program is not on the PATH. The check could
+ * not observe anything, so this is `not-established`, not a blocker.
+ */
+function notInstalled(result: RunResult): boolean {
+  return result.code === NOT_FOUND_CODE || SPAWN_NOT_FOUND.test(result.stderr);
 }
 
 /** Reads every registered component's result file that exists, in registry order. */
@@ -96,23 +114,34 @@ function viewRan(result: RunResult): boolean {
   return (result.code === 0 || result.code === 1) && !SPAWN_FAILED.test(result.stderr);
 }
 
-function viewBlocked(ran: Ran): Omit<Check, "observed" | "evidencePaths"> {
-  const { code } = ran.result;
+function viewNotRun(ran: Ran): Verdict {
+  const how = `exit ${ran.result.code}${exitNote(ran.result)}`;
+  if (notInstalled(ran.result)) {
+    return {
+      state: "not-established",
+      interpreted: [
+        `the status view could not run (${how}): a program it needs is not installed or not ` +
+          "on the PATH the studio runs with, so it was not compared with .work/results",
+      ],
+      openQuestions: ["are bash and node on the PATH the studio runs with?"],
+      gap: `status view could not run, a program it needs is not installed (${how}): ${ran.output}`,
+    };
+  }
   return {
     state: "blocked",
     interpreted: [
-      `the status view could not run (exit ${code}${exitNote(ran.result)}), so it was not ` +
-        "compared with .work/results",
-      "Next permitted action: run `bash scripts/status.sh` by hand to see why; it needs bash " +
-        "and node on the PATH the studio runs with. Fix that, then re-run Evaluate; do not " +
-        "edit the script.",
+      `the status view could not run (${how}), so it was not compared with .work/results`,
+      "Next permitted action: run `bash scripts/status.sh` by hand to see why, fix what it " +
+        "reports, then re-run Evaluate; do not edit the script.",
     ],
-    openQuestions: ["are bash and node on the PATH the studio runs with?"],
-    gap: `status view could not run (exit ${code}${exitNote(ran.result)}): ${ran.output}`,
+    openQuestions: [
+      `why did the status view not finish? its full output is in .work/${EVIDENCE_DIR}/status.txt`,
+    ],
+    gap: `status view could not run (${how}): ${ran.output}`,
   };
 }
 
-const NO_RECORDS: Omit<Check, "observed" | "evidencePaths"> = {
+const NO_RECORDS: Verdict = {
   state: "not-established",
   interpreted: [
     "no component record exists in .work/results yet, so the view had nothing to report and " +
@@ -124,7 +153,22 @@ const NO_RECORDS: Omit<Check, "observed" | "evidencePaths"> = {
     "evaluate Local Validation first",
 };
 
-function viewAgreement(absent: string[], total: number): Omit<Check, "observed" | "evidencePaths"> {
+function unreadableRecords(paths: string[]): Verdict {
+  const reasons = paths.map(
+    (path) => `result record ${path} is unreadable, so the view cannot be compared with it`,
+  );
+  return {
+    state: "not-established",
+    interpreted: reasons,
+    openQuestions: [
+      `what wrote ${paths.join(", ")}? Evaluate that component again so the studio rewrites ` +
+        "its record, then re-run this check",
+    ],
+    gap: reasons[0] ?? null,
+  };
+}
+
+function viewAgreement(absent: string[], total: number): Verdict {
   if (absent.length === 0) {
     return {
       state: "established",
@@ -148,6 +192,23 @@ function viewAgreement(absent: string[], total: number): Omit<Check, "observed" 
   };
 }
 
+/** One result file, the line the view should print for it, and whether it is a record. */
+type Expected = { path: string; line: string; readable: boolean };
+
+/**
+ * Compares the view's output with the readable records. An unreadable file has no state to
+ * compare, so the view printing its "unreadable" line proves nothing: when every readable
+ * line appears but a file is unreadable, the comparison is `not-established`.
+ */
+function compareView(expected: Expected[], stdout: string): Verdict {
+  const printed = new Set(stdout.split("\n"));
+  const readable = expected.filter((file) => file.readable);
+  const absent = readable.map(({ line }) => line).filter((line) => !printed.has(line));
+  const unreadable = expected.filter((file) => !file.readable).map(({ path }) => path);
+  if (absent.length === 0 && unreadable.length > 0) return unreadableRecords(unreadable);
+  return viewAgreement(absent, readable.length);
+}
+
 /**
  * Runs the approved status view and compares its output with the result files.
  *
@@ -157,17 +218,19 @@ function viewAgreement(absent: string[], total: number): Omit<Check, "observed" 
  *   results: The result files read before the view ran.
  *
  * Returns:
- *   `established` when every file's line appears in the output, `failed` when one does not,
- *   `blocked` when the view could not run, `not-established` when there was nothing to show.
+ *   `established` when every record's line appears in the output, `failed` when one does
+ *   not, `blocked` when the view could not run, `not-established` when a program it needs is
+ *   not installed, there was nothing to show, or a result file is unreadable.
  */
 export async function viewCheck(
   ctx: EvalCtx,
   content: string,
   results: ResultFile[],
 ): Promise<Check> {
-  const expected = results.map((file) => ({
+  const expected: Expected[] = results.map((file) => ({
     path: `.work/results/${file.component}.json`,
     line: expectedViewLine(`${file.component}.json`, file.content),
+    readable: viewFields(file.content) !== null,
   }));
   const ran = await runApproved(ctx, STATUS_PATH, content);
   const observed = [
@@ -175,33 +238,36 @@ export async function viewCheck(
     `status view (bash ${STATUS_PATH}) exit=${ran.result.code}: ${ran.output}`,
   ];
   const evidencePaths = [ran.evidencePath];
-  if (!viewRan(ran.result)) return { observed, evidencePaths, ...viewBlocked(ran) };
+  if (!viewRan(ran.result)) return { observed, evidencePaths, ...viewNotRun(ran) };
   if (expected.length === 0) return { observed, evidencePaths, ...NO_RECORDS };
-  const printed = new Set(ran.result.stdout.split("\n"));
-  const absent = expected.map(({ line }) => line).filter((line) => !printed.has(line));
-  return { observed, evidencePaths, ...viewAgreement(absent, expected.length) };
+  return { observed, evidencePaths, ...compareView(expected, ran.result.stdout) };
 }
 
-function commandCheck(name: string, ran: Ran): Check {
-  const { code } = ran.result;
-  const exited = `exited ${code}${exitNote(ran.result)}`;
-  const path = scriptPath(name);
-  const observed = [`safe command ${name} (bash ${path}) exit=${code}: ${ran.output}`];
-  const evidencePaths = [ran.evidencePath];
-  if (code === 0) {
-    const interpreted = [`named command ${name} ran from its recipe and exited 0`];
+function commandVerdict(name: string, ran: Ran): Verdict {
+  const exited = `exited ${ran.result.code}${exitNote(ran.result)}`;
+  if (ran.result.code === 0) {
     return {
       state: "established",
-      observed,
-      interpreted,
+      interpreted: [`named command ${name} ran from its recipe and exited 0`],
       openQuestions: [],
       gap: null,
-      evidencePaths,
+    };
+  }
+  if (notInstalled(ran.result)) {
+    return {
+      state: "not-established",
+      interpreted: [
+        `named command ${name} could not run (${exited}): a program it needs is not installed ` +
+          "or not on the PATH the studio runs with, so whether the command works is unproven",
+      ],
+      openQuestions: [`is the program ${name} runs installed on the PATH the studio runs with?`],
+      gap:
+        `safe command ${name} could not run, a program it needs is not installed ` +
+        `(${exited}): ${ran.output}`,
     };
   }
   return {
     state: "blocked",
-    observed,
     interpreted: [
       `named command ${name} ran from its approved recipe and ${exited}; the recipe matches ` +
         "the config, so the failure comes from the command or what it needs",
@@ -211,8 +277,14 @@ function commandCheck(name: string, ran: Ran): Check {
     ],
     openQuestions: [`what did ${name} need that was not available when it ran?`],
     gap: `safe command ${name} ${exited}: ${ran.output}`,
-    evidencePaths,
   };
+}
+
+function commandCheck(name: string, ran: Ran): Check {
+  const observed = [
+    `safe command ${name} (bash ${scriptPath(name)}) exit=${ran.result.code}: ${ran.output}`,
+  ];
+  return { observed, evidencePaths: [ran.evidencePath], ...commandVerdict(name, ran) };
 }
 
 const NO_SAFE_COMMAND: Check = {
@@ -233,8 +305,9 @@ const NO_SAFE_COMMAND: Check = {
  *   approved: Returns the approved content of a recipe path.
  *
  * Returns:
- *   One check per safe command (`established` on exit 0, otherwise `blocked`), or a single
- *   `not-established` check when no command is marked safe.
+ *   One check per safe command (`established` on exit 0, `not-established` when a program
+ *   it needs is not installed, otherwise `blocked`), or a single `not-established` check
+ *   when no command is marked safe.
  */
 export async function commandChecks(
   ctx: EvalCtx,

@@ -15,6 +15,12 @@ const RESERVED_RECIPE_NAMES: readonly string[] = [
   "gh-fact",
 ];
 
+/**
+ * Prefixes a command name may not start with: Context Management generates
+ * `scripts/filter-<name>.sh` and Deterministic Tools `scripts/scan-<id>.sh`.
+ */
+const RESERVED_RECIPE_PREFIXES: readonly string[] = ["filter-", "scan-"];
+
 const MARKER_PREFIXES = ["<!-- harness-studio:", "<!-- /harness-studio:"];
 const NO_MARKER = { message: "must not contain a harness-studio marker" };
 
@@ -31,6 +37,11 @@ const recipeName = z
   )
   .refine((name) => !RESERVED_RECIPE_NAMES.includes(name), {
     message: `name is reserved for another generated recipe (${RESERVED_RECIPE_NAMES.join(", ")})`,
+  })
+  .refine((name) => !RESERVED_RECIPE_PREFIXES.some((prefix) => name.startsWith(prefix)), {
+    message:
+      "name must not start with filter- or scan-: Context Management generates " +
+      "scripts/filter-<name>.sh and Deterministic Tools scripts/scan-<id>.sh",
   });
 
 /** Checked with the same tokenizer `plan` uses, so a bad command fails at confirm time. */
