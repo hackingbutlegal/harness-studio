@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, test } from "vitest";
 
 import { defaultRunner, targetRevision, type Runner } from "@/lib/evidence/git";
@@ -63,5 +67,50 @@ describe("defaultRunner", () => {
       timeoutMs: 200,
     });
     expect(result.code).not.toBe(0);
+  });
+});
+
+describe("defaultRunner timeouts", () => {
+  test("a child that traps SIGTERM is killed and reported as code 124", async () => {
+    const script = "process.on('SIGTERM',()=>{});setTimeout(()=>{},10000)";
+    const started = Date.now();
+    const result = await defaultRunner(process.execPath, ["-e", script], { timeoutMs: 200 });
+    expect(result.code).toBe(124);
+    expect(result.stderr).toContain("timed out after 200ms");
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  test("keeps the child's stderr and appends the timeout note", async () => {
+    const script = "console.error('partial');setTimeout(()=>{},10000)";
+    const result = await defaultRunner(process.execPath, ["-e", script], { timeoutMs: 300 });
+    expect(result.code).toBe(124);
+    expect(result.stderr).toContain("partial");
+    expect(result.stderr).toContain("[runner] timed out");
+  });
+});
+
+describe("targetRevision with the real runner", () => {
+  test("returns the SHA of a fresh commit and 'unknown' for a missing repo", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hs-git-"));
+    try {
+      const git = (...args: string[]) => defaultRunner("git", ["-C", dir, ...args]);
+      expect((await git("init", "-q")).code).toBe(0);
+      const commit = await git(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+      );
+      expect(commit.code).toBe(0);
+      expect(await targetRevision(dir)).toMatch(/^[0-9a-f]{40}$/);
+      expect(await targetRevision(join(dir, "missing"))).toBe("unknown");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

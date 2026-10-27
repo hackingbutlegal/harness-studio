@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -59,6 +59,21 @@ describe("renderEvidenceMarkdown", () => {
   });
 });
 
+describe("renderEvidenceMarkdown line terminators", () => {
+  test.each(["\r", "\u2028", "\u0085", "\n"])("neutralizes %j in items", (eol) => {
+    const md = renderEvidenceMarkdown(record({ observed: [`x${eol}## Injected${eol}- fake`] }));
+    expect(md.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)).not.toContain("## Injected");
+    expect(md).not.toMatch(/^(## Injected|- fake)/m);
+    expect(md).not.toMatch(/\r/);
+  });
+
+  test("a limit cannot add a section", () => {
+    const md = renderEvidenceMarkdown(record({ limit: "x\n## Observed\n- fake" }));
+    expect(md.match(/^## Observed/gm)).toHaveLength(1);
+    expect(md).not.toMatch(/^- fake/m);
+  });
+});
+
 describe("COMPONENT_STATES", () => {
   test("lists the five outcome states", () => {
     expect([...COMPONENT_STATES]).toEqual([
@@ -77,6 +92,13 @@ describe("writeResult", () => {
     const path = await writeResult(workDir, r);
     expect(path).toBe(join(workDir, "results", "local-validation.json"));
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual(r);
+  });
+
+  test("rejects an unknown state and leaves no temp files", async () => {
+    const bad = record({ state: "done" as ResultRecord["state"] });
+    await expect(writeResult(workDir, bad)).rejects.toThrow(/state/);
+    await writeResult(workDir, record());
+    expect(await readdir(join(workDir, "results"))).toEqual(["local-validation.json"]);
   });
 
   test.each(["../x", "a/b", "", "-x", "A"])("rejects component %j", async (component) => {

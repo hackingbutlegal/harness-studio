@@ -18,36 +18,57 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
-function exitCode(error: ExecFileException): number {
-  return typeof error.code === "number" ? error.code : 1;
+const TIMEOUT_CODE = 124;
+const MAXBUFFER_ERROR = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+
+function withNote(stderr: string, note: string): string {
+  const separator = stderr === "" || stderr.endsWith("\n") ? "" : "\n";
+  return `${stderr}${separator}[runner] ${note}\n`;
+}
+
+function settle(
+  error: ExecFileException | null,
+  output: { stdout: string; stderr: string },
+  timeoutNote: string | null,
+): RunResult {
+  const { stdout, stderr } = output;
+  if (timeoutNote !== null) {
+    return { code: TIMEOUT_CODE, stdout, stderr: withNote(stderr, timeoutNote) };
+  }
+  if (error === null) {
+    return { code: 0, stdout, stderr };
+  }
+  if (error.code === MAXBUFFER_ERROR) {
+    return { code: 1, stdout, stderr: withNote(stderr, "output exceeded the buffer limit") };
+  }
+  const code = typeof error.code === "number" ? error.code : 1;
+  return { code, stdout, stderr: stderr === "" ? error.message : stderr };
 }
 
 /**
  * Runs `cmd` with `args` via execFile (no shell).
  *
- * Resolves with the exit code instead of throwing. A spawn failure or timeout
- * resolves with a non-zero code and the error message in `stderr`.
+ * Resolves with the exit code instead of throwing. A timeout hard-kills the child
+ * and always resolves with code 124, whatever the child's own exit status. A spawn
+ * failure resolves with a non-zero code and the error message in `stderr`.
  */
 export const defaultRunner: Runner = (cmd, args, opts = {}) =>
   new Promise((resolve) => {
-    execFile(
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let timeoutNote: string | null = null;
+    const child = execFile(
       cmd,
       args,
-      {
-        cwd: opts.cwd,
-        timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        maxBuffer: MAX_BUFFER_BYTES,
-        encoding: "utf8",
-      },
+      { cwd: opts.cwd, maxBuffer: MAX_BUFFER_BYTES, encoding: "utf8" },
       (error, stdout, stderr) => {
-        if (error === null) {
-          resolve({ code: 0, stdout, stderr });
-          return;
-        }
-        const detail = stderr === "" ? error.message : stderr;
-        resolve({ code: exitCode(error), stdout, stderr: detail });
+        clearTimeout(timer);
+        resolve(settle(error, { stdout, stderr }, timeoutNote));
       },
     );
+    const timer = setTimeout(() => {
+      timeoutNote = `timed out after ${timeoutMs}ms`;
+      child.kill("SIGKILL");
+    }, timeoutMs);
   });
 
 /** Returns the target repo's HEAD SHA, or "unknown" if it cannot be determined. */
