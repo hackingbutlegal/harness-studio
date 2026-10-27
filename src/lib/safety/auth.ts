@@ -5,6 +5,7 @@ export type AuthResult = { ok: true } | { ok: false; reason: string };
 
 const TOKEN_HEADER = "x-harness-token";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const LOOPBACK_HOST_SHAPE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;
 
 let cachedToken: string | undefined;
 
@@ -45,16 +46,20 @@ function checkToken(headers: Headers): string | undefined {
   return tokensMatch(presented, sessionToken()) ? undefined : "token mismatch";
 }
 
+function rejection(kind: "host" | "origin", value: string): string {
+  const hostname = hostnameOf(kind === "host" ? `http://${value}` : value);
+  if (hostname === undefined || LOOPBACK_HOSTNAMES.has(hostname)) {
+    return `${kind} not loopback (unparseable)`;
+  }
+  return `${kind} not loopback: ${hostname}`;
+}
+
 function checkHost(headers: Headers): string | undefined {
   const host = headers.get("host");
   if (host === null) {
     return "missing host header";
   }
-  const hostname = hostnameOf(`http://${host}`);
-  if (hostname === undefined || !LOOPBACK_HOSTNAMES.has(hostname)) {
-    return `host not loopback: ${hostname ?? host}`;
-  }
-  return undefined;
+  return LOOPBACK_HOST_SHAPE.test(host) ? undefined : rejection("host", host);
 }
 
 function checkOrigin(headers: Headers): string | undefined {
@@ -63,10 +68,9 @@ function checkOrigin(headers: Headers): string | undefined {
     return undefined;
   }
   const hostname = hostnameOf(origin);
-  if (hostname === undefined || !LOOPBACK_HOSTNAMES.has(hostname)) {
-    return `origin not loopback: ${hostname ?? origin}`;
-  }
-  return undefined;
+  return hostname !== undefined && LOOPBACK_HOSTNAMES.has(hostname)
+    ? undefined
+    : rejection("origin", origin);
 }
 
 /**

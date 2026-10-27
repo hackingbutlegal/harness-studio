@@ -71,7 +71,7 @@ describe("write tier", () => {
       reqWith({ host: "localhost", origin: "not a url", "x-harness-token": getSessionToken() }),
       "write",
     );
-    expect(r.ok).toBe(false);
+    expect(r).toEqual({ ok: false, reason: "origin not loopback (unparseable)" });
   });
 
   test("accepts a loopback Host with a loopback Origin", () => {
@@ -95,7 +95,61 @@ describe("write tier", () => {
   });
 });
 
+describe("rejected Host and Origin values", () => {
+  test.each([
+    "localhost/x",
+    "evil@127.0.0.1",
+    "127.0.0.1.evil.example",
+    "localhost\\evil",
+    "%6cocalhost",
+    "127.0.0.1, evil.example",
+    "",
+  ])("write rejects Host %j", (host) => {
+    const r = authorizeRequest(reqWith({ host, "x-harness-token": getSessionToken() }), "write");
+    expect(r.ok).toBe(false);
+  });
+
+  test.each(["null", "https://127.0.0.1.evil.example", "http://", ""])(
+    "write rejects Origin %j",
+    (origin) => {
+      const r = authorizeRequest(
+        reqWith({ host: "localhost", origin, "x-harness-token": getSessionToken() }),
+        "write",
+      );
+      expect(r.ok).toBe(false);
+    },
+  );
+
+  test("reasons do not reflect raw header input", () => {
+    const r = authorizeRequest(
+      reqWith({ host: "evil@127.0.0.1/<script>", "x-harness-token": getSessionToken() }),
+      "write",
+    );
+    expect(r).toEqual({ ok: false, reason: "host not loopback (unparseable)" });
+  });
+
+  test("accepts uppercase and IPv6 Host", () => {
+    for (const host of ["LOCALHOST:3000", "[::1]:3000"]) {
+      const r = authorizeRequest(reqWith({ host, "x-harness-token": getSessionToken() }), "write");
+      expect(r).toEqual({ ok: true });
+    }
+  });
+});
+
 describe("run tier", () => {
+  test("rejects a missing token on loopback", () => {
+    const r = authorizeRequest(reqWith({ host: "localhost:3000" }), "run");
+    expect(r).toEqual({ ok: false, reason: expect.stringContaining("token") });
+  });
+
+  test("rejects a wrong token on loopback", () => {
+    const r = authorizeRequest(
+      reqWith({ host: "localhost:3000", "x-harness-token": "nope" }),
+      "run",
+    );
+    expect(r).toEqual({ ok: false, reason: expect.stringContaining("token mismatch") });
+  });
+
   test("rejects a cross-origin host", () => {
     const r = authorizeRequest(
       reqWith({ host: "evil.example", "x-harness-token": getSessionToken() }),
