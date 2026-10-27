@@ -1,0 +1,67 @@
+{
+  "version": "1.140.0",
+  "results": [
+    {
+      "check_id": "process-and-raw-sql",
+      "path": "./src/Core/Jobs/Runner.cs",
+      "start": { "line": 9, "col": 13, "offset": 187 },
+      "end": { "line": 9, "col": 42, "offset": 216 },
+      "extra": {
+        "message": "Process.Start or raw SQL call; it needs review and is not a finding",
+        "metadata": {},
+        "severity": "INFO",
+        "fingerprint": "requires login",
+        "lines": "requires login",
+        "validation_state": "NO_VALIDATOR",
+        "engine_kind": "OSS"
+      }
+    },
+    {
+      "check_id": "process-and-raw-sql",
+      "path": "src/Infrastructure/Repositories/UserRepository.cs",
+      "start": { "line": 1, "col": 1 },
+      "end": { "line": 1, "col": 30, "offset": 29 },
+      "extra": {
+        "message": "Process.Start or raw SQL call; it needs review and is not a finding",
+        "metadata": {},
+        "severity": "INFO",
+        "fingerprint": "requires login",
+        "lines": "requires login",
+        "engine_kind": "OSS"
+      }
+    }
+  ],
+  "errors": [
+    {
+      "code": 3,
+      "level": "warn",
+      "type": [
+        "PartialParsing",
+        [
+          {
+            "path": "src/Api/Broken.cs",
+            "start": { "line": 4, "col": 1, "offset": 52 },
+            "end": { "line": 4, "col": 2, "offset": 53 }
+          }
+        ]
+      ],
+      "message": "Syntax error at line src/Api/Broken.cs:4:\n `}` was unexpected",
+      "path": "src/Api/Broken.cs"
+    },
+    {
+      "code": 2,
+      "level": "error",
+      "type": "Timeout",
+      "message": "Timeout when running process-and-raw-sql on src/Api/Huge.cs"
+    }
+  ],
+  "paths": {
+    "scanned": [
+      "src/Api/Broken.cs",
+      "./src/Core/Jobs/Runner.cs",
+      "src/Infrastructure/Repositories/UserRepository.cs"
+    ]
+  },
+  "interfile_languages_used": [],
+  "skipped_rules": []
+}
