@@ -1,4 +1,4 @@
-import { evaluateBuilt, LIMIT } from "@/lib/components/context-management/evaluate";
+import { evaluateBuilt, notRunRecord } from "@/lib/components/context-management/evaluate";
 import {
   filterFiles,
   instructionBody,
@@ -6,7 +6,6 @@ import {
   requireConfig,
 } from "@/lib/components/context-management/generate";
 import type { Component, EvalCtx, GenCtx } from "@/lib/components/types";
-import { targetRevision } from "@/lib/evidence/git";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
@@ -63,27 +62,16 @@ async function missing(ctx: GenCtx): Promise<string[]> {
   return parts;
 }
 
-async function notBuilt(ctx: EvalCtx, parts: string[]): Promise<ResultRecord> {
-  const message = `component not built: ${parts.join(", ")}; run Generate and apply first`;
-  return {
-    component: NAME,
-    state: "not-established",
-    observed: parts.map((part) => `missing: ${part}`),
-    interpreted: [message],
-    openQuestions: [],
-    limit: `nothing was run; ${LIMIT}`,
-    evidencePaths: [],
-    gap: message,
-    ranAt: ctx.now().toISOString(),
-    targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
-  };
-}
-
 async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
   const config = ctx.cfg.components?.[NAME];
   const parts = await missing(ctx);
   if (config === undefined || parts.length > 0) {
-    return notBuilt(ctx, parts);
+    const message = `component not built: ${parts.join(", ")}; run Generate and apply first`;
+    return notRunRecord(
+      ctx,
+      message,
+      parts.map((part) => `missing: ${part}`),
+    );
   }
   return evaluateBuilt(ctx, config);
 }

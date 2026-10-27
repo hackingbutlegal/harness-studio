@@ -51,6 +51,9 @@ The settings live in the app-owned target config under
 | `predicate: contains` | `text` must appear in the filtered output.                               |
 | `predicate: jq`       | `jq -e <test>` over the filtered output exits 0. Same `-` rule.          |
 
+The command's first word must be the program. The check runs the command after `env`, which
+would read a leading `NAME=value` as a variable, so a first word containing `=` is refused.
+
 `POST /api/plan` without this entry answers 400 with an example entry.
 
 ## What gets generated
@@ -66,27 +69,35 @@ The instruction block lists, for each filter, the question, the script to run in
 raw command, what the filter keeps, and the predicate that defines the answer. It ends with
 what the check proves and what it does not.
 
-Each script starts with `set -euo pipefail`, runs `cd "$(dirname "$0")/.."`, then runs the
-command with every word single-quoted, so nothing is expanded. stderr is not filtered. A grep
-script treats grep's exit 1 (no line matched) as an empty answer. Otherwise the script exits
-non-zero when the command or the filter fails, and what was printed is still filtered. jq runs
-with `-c`, so the filtered output is compact JSON that a jq predicate can test.
+Each script starts with `set -euo pipefail`, runs `cd "$(dirname "$0")/.."`, exports
+`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false` (the guard the
+app's own git calls use), then runs the command with every word single-quoted, so nothing is
+expanded. stderr is not filtered. A grep script treats grep's exit 1 (no line matched) as an
+empty answer. Otherwise the script exits non-zero when the command or the filter fails, and
+what was printed is still filtered. jq runs with `-c`, so the filtered output is compact JSON
+that a jq predicate can test.
 
 ## Evaluate
 
 1. If the config entry, the marker block or any generated file is missing, the result is
    `not-established` with `component not built: ...; run Generate and apply first`. Nothing
    runs except `git rev-parse`.
-2. `jq --version` and `grep --version` run once each, for the tools the filters need.
-3. For each filter, the filter file and the script on disk are compared with what the config
+2. The marker block is compared with what the config generates now; a difference makes the
+   component `failed`, and the filters are still checked. If the config cannot generate the
+   block (a value contains a harness-studio marker, which plan refuses too), the result is
+   `not-established` naming that error, and nothing runs except `git rev-parse`.
+3. `jq --version` and `grep --version` run once each, for the tools the filters need.
+4. For each filter, the filter file and the script on disk are compared with what the config
    generates now. A difference is drift: the filter is `failed` and its command is not run.
-4. Otherwise the app runs the command itself as argv (cwd the repo, 60 second timeout), never
-   the repo script. stdout is saved to `.work/context/<name>.raw.txt`.
-5. The filter from the config runs over that file (`grep -E -e <pattern> <file>` or
-   `jq -c <expr> <file>`), and its output is saved to `.work/context/<name>.filtered.txt`.
-6. The predicate is checked on both files: `contains` in the app, `jq -e <test> <file>` for jq.
-7. The marker block is compared with what the config generates now; a difference makes the
-   component `failed`.
+5. Otherwise the app runs the command itself as argv (cwd the repo, 60 second timeout), never
+   the repo script, as `env <guard> <argv>` with the same three assignments the script
+   exports, so a git it runs in the repo never starts a `core.fsmonitor` program from the
+   repo's `.git/config`. stdout is saved to `.work/context/<name>.raw.txt`.
+6. The filter from the config runs over that file (`grep -E -e <pattern> <file>` or
+   `jq -c <expr> <file>`), under the same `env`, and its output is saved to
+   `.work/context/<name>.filtered.txt`.
+7. The predicate is checked on both files: `contains` in the app, `jq -e <test> <file>` under
+   the same `env` for jq.
 
 The record lists, per filter, the question, the command's exit code and stderr size, raw and
 filtered bytes and lines, the predicate on both outputs, and the first 500 characters of the
@@ -104,7 +115,11 @@ Per filter:
 - `blocked`: the command exited non-zero (a timeout included) and neither output holds the
   answer. The record keeps its stderr and names the next permitted action.
 - `not-established`: the predicate does not hold even on the raw output or cannot be evaluated
-  there, or a needed tool (`jq`, `grep`) is not installed.
+  there, or a needed tool (`jq`, `grep`) is not installed. Also when the command, the filter or
+  the jq predicate did not start (`env` exit 127, or the process could not be spawned): the
+  check observed nothing, so this is not `blocked`. The rest of that filter is skipped. The
+  same holds when `.work/context/<name>.raw.txt` or `.filtered.txt` cannot be written; the
+  record names the path and the error.
 
 A command that exits non-zero while its output holds the answer, such as a test run that
 reports failures, is judged on the filter alone.
@@ -126,3 +141,7 @@ names the filter that decided the state.
   seen.
 - The command runs as configured. If it names a file in the repo (for example `./gradlew`),
   that file runs as it is on disk; nothing compares it with an approved version.
+- The guard turns off only `core.fsmonitor`. A git command still honors the rest of the repo's
+  `.git/config`, and some of that config names programs to run: for example `diff.external`
+  runs a program for `git diff`, and a textconv driver runs one for `git diff` and
+  `git log -p`. Configure a git command only for a repo whose config you trust.

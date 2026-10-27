@@ -67,6 +67,20 @@ describe("filterScript", () => {
     expect(script).not.toContain("bash -c");
   });
 
+  test("the script turns core.fsmonitor off for the command and the filter", async () => {
+    const res = await runScript({
+      ...GREP,
+      command: "env",
+      filter: { kind: "grep", pattern: "^GIT_CONFIG_(COUNT|KEY_0|VALUE_0)=" },
+    });
+    expect(res.status).toBe(0);
+    expect(res.stdout.trim().split("\n").toSorted()).toEqual([
+      "GIT_CONFIG_COUNT=1",
+      "GIT_CONFIG_KEY_0=core.fsmonitor",
+      "GIT_CONFIG_VALUE_0=false",
+    ]);
+  });
+
   test("a jq script pipes into jq -c -f with the filter file", () => {
     const script = filterScript({ ...JQ, command: "docker compose ps --format json" });
     expect(script).toContain(

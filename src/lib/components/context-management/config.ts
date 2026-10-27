@@ -17,18 +17,31 @@ const jqProgram = z
     message: "a jq program must not start with - (jq reads it as an option); wrap it in ( )",
   });
 
-/** The noisy command, run as argv without a shell, so it must tokenize. */
+/**
+ * The noisy command, run as argv without a shell, so it must tokenize. The check runs it as
+ * `env <guard> <argv>`, and env would read a first word like `NAME=value` as a variable, so
+ * the first word must be the program.
+ */
 const command = z
   .string()
   .min(1)
   .superRefine((value, ctx) => {
+    let program: string | undefined;
     try {
-      tokenizeCommand(value);
+      [program] = tokenizeCommand(value);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       ctx.addIssue({
         code: "custom",
         message: `command cannot be split into argv (${message}); use plain words and quotes`,
+      });
+    }
+    if (program?.includes("=")) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          `command's first word "${program}" contains "="; the first word must be the ` +
+          "program to run (variables cannot be set this way without a shell)",
       });
     }
   });
