@@ -190,7 +190,9 @@ async function instructionImports(
 async function presentInstructionFiles(repo: RepoRoot): Promise<string[]> {
   const present: string[] = [];
   for (const candidate of INSTRUCTION_FILES) {
-    if ((await statOrMissing(join(repo.path, candidate), false)) !== undefined) {
+    // The path is in a target repo chosen at runtime, not a project file to trace.
+    const path = join(/*turbopackIgnore: true*/ repo.path, candidate);
+    if ((await statOrMissing(path, false)) !== undefined) {
       present.push(candidate);
     }
   }

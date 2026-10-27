@@ -7,16 +7,21 @@ const TOKEN_HEADER = "x-harness-token";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const LOOPBACK_HOST_SHAPE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;
 
-let cachedToken: string | undefined;
+const TOKEN_KEY = Symbol.for("harness-studio.session-token");
+
+type GlobalWithToken = typeof globalThis & { [TOKEN_KEY]?: string };
 
 /**
  * Returns the per-launch session token, generating it on first use.
  *
- * The token is 32 random bytes, hex encoded, and lives for the life of the process.
+ * The token is 32 random bytes, hex encoded, and lives for the life of the process. It is
+ * cached on `globalThis` because Next.js may evaluate this module once per route bundle,
+ * and every bundle must see the token printed at startup.
  */
 export function sessionToken(): string {
-  cachedToken ??= randomBytes(32).toString("hex");
-  return cachedToken;
+  const holder = globalThis as GlobalWithToken;
+  holder[TOKEN_KEY] ??= randomBytes(32).toString("hex");
+  return holder[TOKEN_KEY];
 }
 
 /** Returns the cached per-launch session token. */

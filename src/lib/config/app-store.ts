@@ -71,7 +71,8 @@ export async function readAuthoritativeConfig(
   const { configPath } = appStorePaths(targetId, root);
   let text: string;
   try {
-    text = await readFile(configPath, "utf8");
+    // The path is a per-user store chosen at runtime, not a project file to trace.
+    text = await readFile(/*turbopackIgnore: true*/ configPath, "utf8");
   } catch (error) {
     throw new Error(`Cannot read target config at ${configPath}`, { cause: error });
   }

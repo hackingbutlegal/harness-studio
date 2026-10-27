@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import { authorizeRequest, getSessionToken, sessionToken } from "@/lib/safety/auth";
 
@@ -11,6 +11,13 @@ describe("session token", () => {
     expect(getSessionToken()).toMatch(/^[0-9a-f]{64}$/);
     expect(getSessionToken()).toBe(getSessionToken());
     expect(sessionToken()).toBe(getSessionToken());
+  });
+
+  test("is shared by a separately evaluated copy of the module", async () => {
+    const token = getSessionToken();
+    vi.resetModules();
+    const fresh = await import("@/lib/safety/auth");
+    expect(fresh.getSessionToken()).toBe(token);
   });
 });
 
