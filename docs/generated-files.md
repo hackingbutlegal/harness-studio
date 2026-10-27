@@ -59,5 +59,6 @@ The setup record has the sections Observed, Interpreted, Open questions and Limi
 | ------------------- | --------------------------------------------------------------------- |
 | `<id>.json`         | The authoritative target config. This is the only copy the app reads. |
 | `<id>.lab-run.json` | The lab run this app started: `{ runId, startedAt, jobId }`.          |
+| `<id>.results.json` | SHA-256 of each result file the app wrote, keyed by component.        |
 
 Only a recorded run is ever stopped.

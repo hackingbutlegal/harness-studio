@@ -16,6 +16,12 @@ Part of the [Harness Studio](../README.md) documentation.
 - Files of a removed Context Management filter or Operational Interfaces command are not
   deleted; a plan only writes files.
 - The UI is for desktop browsers. Narrow windows show a notice instead of a layout.
+- Two evaluate runs for the same target (two tabs, or a tab and `curl`) are not serialized
+  and can interleave their writes.
+- The file view and result reads load a whole file before truncating it, so a very large
+  planted file under `.work/` slows the server.
+- Results written before result hashes existed are shown as not written by this app until
+  the check runs again.
 - Lab jobs cannot be cancelled once started.
 - A failed `lab-start` job leaves its run record; `stop` is needed before the next `start`.
 - `commandAllowlist` is documentation only, and `hooksFile` is stored but unused. A command
