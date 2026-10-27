@@ -480,6 +480,44 @@ describe("contextManagement.evaluate a program that does not start", () => {
   });
 });
 
+describe("contextManagement.evaluate a work file that cannot be written", () => {
+  const SYMLINK = "refusing to write .work/context: it is a symlink";
+
+  test("a raw output that cannot be saved is not-established, naming the path", async () => {
+    const { ctx, calls } = await setup([GREP]);
+    const writeWorkFile = async () => {
+      throw new Error(SYMLINK);
+    };
+    const record = await contextManagement.evaluate({ ...ctx, writeWorkFile });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toBe(
+      `errors: .work/context/errors.raw.txt could not be written (${SYMLINK}), so the filter ` +
+        "could not be checked; fix .work/ and evaluate again",
+    );
+    expect(record.observed).toContain(
+      `errors: writing .work/context/errors.raw.txt failed: ${SYMLINK}`,
+    );
+    expect(record.evidencePaths).toEqual([]);
+    const greps = programs(calls).filter((c) => c.cmd === "grep");
+    expect(greps.map((c) => c.args)).toEqual([["--version"]]);
+  });
+
+  test("a filtered output that cannot be saved keeps the raw evidence", async () => {
+    const { ctx } = await setup([GREP]);
+    const writeWorkFile: EvalCtx["writeWorkFile"] = async (rel, content) => {
+      if (rel.endsWith(".filtered.txt")) {
+        throw new Error("EACCES: permission denied");
+      }
+      return ctx.writeWorkFile(rel, content);
+    };
+    const record = await contextManagement.evaluate({ ...ctx, writeWorkFile });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toContain(".work/context/errors.filtered.txt could not be written");
+    expect(record.gap).toContain("EACCES: permission denied");
+    expect(record.evidencePaths).toEqual(["/repo/.work/context/errors.raw.txt"]);
+  });
+});
+
 describe("contextManagement.evaluate record", () => {
   test("the worst filter decides the state and the gap", async () => {
     const cut = { ...GREP, name: "cut", filter: { kind: "grep" as const, pattern: "FATAL" } };

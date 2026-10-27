@@ -170,15 +170,36 @@ async function judge(
   };
 }
 
+/**
+ * Writes `.work/<rel>` and adds its path to `saved`.
+ *
+ * Throws:
+ *   StopRun naming the path and the error when the write fails.
+ */
+async function save(ctx: EvalCtx, rel: string, content: string, saved: string[]): Promise<string> {
+  let path: string;
+  try {
+    path = await ctx.writeWorkFile(rel, content);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new StopRun(
+      `writing .work/${rel} failed: ${message}`,
+      `.work/${rel} could not be written (${message}), so the filter could not be checked; ` +
+        "fix .work/ and evaluate again",
+    );
+  }
+  saved.push(path);
+  return path;
+}
+
 async function observe(ctx: EvalCtx, filter: ContextFilter, saved: string[]): Promise<FilterRun> {
   const command = await runGuarded(ctx, commandArgv(filter), COMMAND_TIMEOUT_MS);
-  const rawPath = await ctx.writeWorkFile(`context/${filter.name}.raw.txt`, command.stdout);
-  saved.push(rawPath);
+  const rawPath = await save(ctx, `context/${filter.name}.raw.txt`, command.stdout, saved);
   const [filterTool, filterArgs] = filterArgv(filter, rawPath);
   const filterResult = await runGuarded(ctx, [filterTool, ...filterArgs], TOOL_TIMEOUT_MS);
   const filtered = filterResult.stdout;
-  const filteredPath = await ctx.writeWorkFile(`context/${filter.name}.filtered.txt`, filtered);
-  saved.push(filteredPath);
+  const filteredRel = `context/${filter.name}.filtered.txt`;
+  const filteredPath = await save(ctx, filteredRel, filtered, saved);
   const noLineMatched = filterTool === "grep" && filterResult.code === 1;
   return {
     predicateKind: filter.predicate.kind,
@@ -204,7 +225,8 @@ async function observe(ctx: EvalCtx, filter: ContextFilter, saved: string[]): Pr
  *
  * Returns:
  *   What the run observed, including the predicate on both the raw and filtered output; or,
- *   when a program did not start, a `StoppedRun` saying which, since nothing could be judged.
+ *   when a program did not start or a work file could not be written, a `StoppedRun` saying
+ *   which, since the filter could not be judged.
  */
 export async function runFilter(
   ctx: EvalCtx,

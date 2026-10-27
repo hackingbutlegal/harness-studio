@@ -115,7 +115,9 @@ Per filter:
 - `not-established`: the predicate does not hold even on the raw output or cannot be evaluated
   there, or a needed tool (`jq`, `grep`) is not installed. Also when the command, the filter or
   the jq predicate did not start (`env` exit 127, or the process could not be spawned): the
-  check observed nothing, so this is not `blocked`. The rest of that filter is skipped.
+  check observed nothing, so this is not `blocked`. The rest of that filter is skipped. The
+  same holds when `.work/context/<name>.raw.txt` or `.filtered.txt` cannot be written; the
+  record names the path and the error.
 
 A command that exits non-zero while its output holds the answer, such as a test run that
 reports failures, is judged on the filter alone.
