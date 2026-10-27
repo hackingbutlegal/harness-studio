@@ -1,0 +1,266 @@
+import {
+  byteLength,
+  classifyFilterRun,
+  lineCount,
+  probeTools,
+  runFilter,
+  toolsFor,
+  truncate,
+  type Classification,
+  type FilterRun,
+  type Tool,
+  type ToolStatus,
+  type Verdict,
+} from "@/lib/components/context-management/check";
+import type {
+  ContextFilter,
+  ContextManagementConfig,
+} from "@/lib/components/context-management/config";
+import { filterFiles, instructionBody, NAME } from "@/lib/components/context-management/generate";
+import type { EvalCtx } from "@/lib/components/types";
+import { targetRevision } from "@/lib/evidence/git";
+import type { ComponentState, ResultRecord } from "@/lib/evidence/record";
+import { upsertMarkerBlock } from "@/lib/generation/markers";
+
+/** What the check can claim; shared with the not-built record. */
+export const LIMIT =
+  "each filter was checked against one run of its command at evaluation time; a pass shows " +
+  "the filter kept what the predicate tests, not everything the question needs; stderr is " +
+  "measured but not filtered";
+
+const SEVERITY: ComponentState[] = ["failed", "blocked", "not-established"];
+
+type FilterOutcome = Classification & {
+  name: string;
+  observed: string[];
+  interpreted: string[];
+  openQuestions: string[];
+  evidencePaths: string[];
+};
+
+async function driftedPaths(ctx: EvalCtx, filter: ContextFilter): Promise<string[]> {
+  const drifted: string[] = [];
+  for (const file of filterFiles(filter)) {
+    if ((await ctx.readFile(file.path)) !== file.content) {
+      drifted.push(file.path);
+    }
+  }
+  return drifted;
+}
+
+function driftOutcome(name: string, paths: string[]): FilterOutcome {
+  const reason =
+    `${paths.join(", ")} differs from what the config generates now; regenerate and apply ` +
+    "(the filter was not run)";
+  return {
+    name,
+    state: "failed",
+    reason,
+    observed: paths.map((path) => `${name}: ${path} differs from what the config generates now`),
+    interpreted: [`${name}: failed: ${reason}`],
+    openQuestions: [`${name}: who changed the generated files, and should the config change?`],
+    evidencePaths: [],
+  };
+}
+
+function toolOutcome(name: string, status: ToolStatus): FilterOutcome {
+  const reason =
+    `${status.tool} is not available, so the filter was not run; install ${status.tool} ` +
+    "and evaluate again";
+  return {
+    name,
+    state: "not-established",
+    reason,
+    observed: [`${name}: ${status.detail}`],
+    interpreted: [`${name}: not-established: ${reason}`],
+    openQuestions: [],
+    evidencePaths: [],
+  };
+}
+
+function verdictText(verdict: Verdict): string {
+  const detail = verdict.detail === "" ? "" : ` (${verdict.detail})`;
+  if (verdict.verdict === "holds") {
+    return "holds";
+  }
+  return verdict.verdict === "fails" ? `does not hold${detail}` : `could not be evaluated${detail}`;
+}
+
+function predicateText(filter: ContextFilter): string {
+  const { predicate } = filter;
+  return predicate.kind === "contains"
+    ? `contains ${JSON.stringify(predicate.text)}`
+    : `jq -e ${predicate.test}`;
+}
+
+function sizeLine(name: string, run: FilterRun): string {
+  const raw = run.command.stdout;
+  const filtered = run.filterResult.stdout;
+  const cut = byteLength(raw) - byteLength(filtered);
+  return (
+    `${name}: ${run.filterTool} filter exited ${run.filterResult.code}; raw ` +
+    `${byteLength(raw)} bytes in ${lineCount(raw)} lines, filtered ${byteLength(filtered)} ` +
+    `bytes in ${lineCount(filtered)} lines (${cut > 0 ? `cut ${cut} bytes` : "nothing cut"})`
+  );
+}
+
+function excerpt(output: string): string {
+  return output === "" ? "(empty)" : truncate(output);
+}
+
+function runObserved(filter: ContextFilter, run: FilterRun): string[] {
+  const { name } = filter;
+  const { command, filterResult } = run;
+  return [
+    `${name}: question: ${filter.question}`,
+    `${name}: ran ${filter.command} (exit ${command.code}); stderr ` +
+      `${byteLength(command.stderr)} bytes, not filtered`,
+    sizeLine(name, run),
+    `${name}: predicate ${predicateText(filter)}: on filtered output ` +
+      `${verdictText(run.onFiltered)}; on raw output ${verdictText(run.onRaw)}`,
+    ...(command.code === 0 ? [] : [`${name}: command stderr: ${truncate(command.stderr)}`]),
+    ...(run.filterOk ? [] : [`${name}: filter stderr: ${truncate(filterResult.stderr)}`]),
+    `${name}: filtered output: ${excerpt(filterResult.stdout)}`,
+  ];
+}
+
+function nextAction(filter: ContextFilter, code: number): string {
+  return (
+    `${filter.name}: Next permitted action: run ${filter.command} by hand from the repo root ` +
+    `to see why it exited ${code}; if it needs the target running, start the target and ` +
+    "evaluate again. Do not change the filter to hide the failure."
+  );
+}
+
+function openQuestion(filter: ContextFilter, state: ComponentState, code: number): string {
+  const { name, question } = filter;
+  if (state === "established") {
+    return `${name}: does the predicate capture everything "${question}" needs?`;
+  }
+  if (state === "failed") {
+    return `${name}: what must the filter keep to answer "${question}", and what can it drop?`;
+  }
+  if (state === "blocked") {
+    return `${name}: why did the command exit ${code}: is the target down, or the command wrong?`;
+  }
+  return `${name}: does the command's stdout carry the answer, or is it on stderr?`;
+}
+
+function runOutcome(filter: ContextFilter, run: FilterRun): FilterOutcome {
+  const { state, reason } = classifyFilterRun(run);
+  const { code } = run.command;
+  return {
+    name: filter.name,
+    state,
+    reason,
+    observed: runObserved(filter, run),
+    interpreted: [
+      `${filter.name}: ${state}: ${reason}`,
+      ...(state === "blocked" ? [nextAction(filter, code)] : []),
+    ],
+    openQuestions: [openQuestion(filter, state, code)],
+    evidencePaths: [run.rawPath, run.filteredPath],
+  };
+}
+
+async function checkFilter(
+  ctx: EvalCtx,
+  filter: ContextFilter,
+  tools: Map<Tool, ToolStatus>,
+): Promise<FilterOutcome> {
+  const drifted = await driftedPaths(ctx, filter);
+  if (drifted.length > 0) {
+    return driftOutcome(filter.name, drifted);
+  }
+  const unavailable = toolsFor(filter)
+    .map((tool) => tools.get(tool))
+    .find((status) => status !== undefined && !status.ok);
+  if (unavailable !== undefined) {
+    return toolOutcome(filter.name, unavailable);
+  }
+  return runOutcome(filter, await runFilter(ctx, filter));
+}
+
+async function instructionDrift(
+  ctx: EvalCtx,
+  config: ContextManagementConfig,
+): Promise<string | null> {
+  const file = ctx.cfg.agentInstructionFile;
+  const content = (await ctx.readFile(file)) ?? "";
+  if (upsertMarkerBlock(content, NAME, instructionBody(config)) === content) {
+    return null;
+  }
+  return (
+    `${file}: the ${NAME} block differs from what the config generates now; ` +
+    "regenerate and apply"
+  );
+}
+
+function worstState(states: ComponentState[]): ComponentState {
+  return SEVERITY.find((state) => states.includes(state)) ?? "established";
+}
+
+function gapOf(
+  state: ComponentState,
+  drift: string | null,
+  outcomes: FilterOutcome[],
+): string | null {
+  if (state === "established") {
+    return null;
+  }
+  if (state === "failed" && drift !== null) {
+    return drift;
+  }
+  const outcome = outcomes.find((o) => o.state === state);
+  return outcome === undefined ? null : `${outcome.name}: ${outcome.reason}`;
+}
+
+/**
+ * Evaluates a built Context Management component.
+ *
+ * Every generated file is compared with what the config generates now; a filter whose files
+ * drifted is `failed` and is not run. The others run live (see `runFilter`).
+ *
+ * Args:
+ *   ctx: The evaluation context.
+ *   config: The target's Context Management settings.
+ *
+ * Returns:
+ *   `failed` if the instruction block drifted or any filter failed, else `blocked` if any
+ *   filter is blocked, else `not-established` if any is, else `established`.
+ */
+export async function evaluateBuilt(
+  ctx: EvalCtx,
+  config: ContextManagementConfig,
+): Promise<ResultRecord> {
+  const tools = await probeTools(ctx, config.filters.flatMap(toolsFor));
+  const outcomes: FilterOutcome[] = [];
+  for (const filter of config.filters) {
+    outcomes.push(await checkFilter(ctx, filter, tools));
+  }
+  const drift = await instructionDrift(ctx, config);
+  const states = outcomes.map((o) => o.state);
+  const state = worstState(drift === null ? states : [...states, "failed"]);
+  const established = states.filter((s) => s === "established").length;
+  const toolLines = [...tools.values()].filter((t) => t.ok).map((t) => `${t.tool}: ${t.detail}`);
+  return {
+    component: NAME,
+    state,
+    observed: [
+      ...toolLines,
+      ...(drift === null ? [] : [drift]),
+      ...outcomes.flatMap((o) => o.observed),
+    ],
+    interpreted: [
+      `${established} of ${outcomes.length} filters established`,
+      ...(drift === null ? [] : ["failed: the instruction block is stale; regenerate and apply"]),
+      ...outcomes.flatMap((o) => o.interpreted),
+    ],
+    openQuestions: outcomes.flatMap((o) => o.openQuestions),
+    limit: LIMIT,
+    evidencePaths: outcomes.flatMap((o) => o.evidencePaths),
+    gap: gapOf(state, drift, outcomes),
+    ranAt: ctx.now().toISOString(),
+    targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
+  };
+}
