@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   cancelJob,
   getJob,
-  listJobs,
   startJob,
   subscribe,
   waitForJob,
@@ -292,7 +291,7 @@ describe("subscribe", () => {
   });
 });
 
-describe("getJob and listJobs", () => {
+describe("getJob", () => {
   test("getJob returns a copy that cannot mutate the registry", async () => {
     const job = startJob(tmp, "demo", async (emit) => {
       emit("one");
@@ -307,13 +306,5 @@ describe("getJob and listJobs", () => {
 
   test("getJob of an unknown id is undefined", () => {
     expect(getJob("missing")).toBeUndefined();
-  });
-
-  test("listJobs returns newest first", async () => {
-    const first = startJob(tmp, "demo", async () => {});
-    const second = startJob(tmp, "demo", async () => {});
-    await Promise.all([waitForJob(first.id), waitForJob(second.id)]);
-    const ids = listJobs().map((j) => j.id);
-    expect(ids.indexOf(second.id)).toBeLessThan(ids.indexOf(first.id));
   });
 });

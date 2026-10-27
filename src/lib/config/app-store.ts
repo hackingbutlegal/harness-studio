@@ -13,6 +13,7 @@ import { writeFileAtomic } from "@/lib/fs/atomic";
 
 export interface AppStorePaths {
   configPath: string;
+  /** Used by the mirror-mismatch re-confirmation flow (spec Safety), wired in Plan 2. */
   allowlistPath: string;
   /** Record of the lab run this app started for the target. */
   labRunPath: string;

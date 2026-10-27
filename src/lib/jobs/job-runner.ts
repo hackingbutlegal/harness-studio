@@ -200,12 +200,6 @@ export function getJob(id: string): Job | undefined {
   return entry ? copyJob(entry.job) : undefined;
 }
 
-/** Returns copies of all known jobs, newest first (registration order, reversed). */
-export function listJobs(): Job[] {
-  const entries = [...registry().values()].toReversed();
-  return entries.map((entry) => copyJob(entry.job));
-}
-
 /**
  * Subscribes to a job's future events.
  *

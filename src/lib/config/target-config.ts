@@ -81,7 +81,8 @@ function stableStringify(value: unknown): string {
 
 /**
  * Hashes only the fields that drive command execution, so a change to any of
- * them can be detected and re-approved.
+ * them can be detected and re-approved. Used by the mirror-mismatch re-confirmation
+ * flow (spec Safety), wired in Plan 2.
  *
  * Args:
  *   cfg: The target configuration.
