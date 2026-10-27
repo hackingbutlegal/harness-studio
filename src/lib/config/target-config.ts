@@ -1,0 +1,103 @@
+import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
+
+import { z } from "zod";
+
+import { ADAPTER_NAMES } from "@/lib/adapters/types";
+
+const commandRun = z.object({ command: z.string().min(1) });
+const urlRun = z
+  .object({
+    url: z.string().min(1),
+    /** HTTP method; GET when omitted. */
+    method: z.enum(["GET", "POST"]).optional(),
+    /** Request body, sent as form data; only with `method: "POST"`. */
+    body: z.string().optional(),
+    /** Exact HTTP status required; any 2xx is required when omitted. */
+    expectStatus: z.number().int().min(100).max(599).optional(),
+    identityField: z.string().min(1),
+    identityEquals: z.string().min(1),
+  })
+  .refine((run) => run.body === undefined || run.method === "POST", {
+    message: "body is sent only with method POST",
+    path: ["body"],
+  });
+
+const readinessProbeSchema = z.object({
+  kind: z.enum(["reach", "tool", "normal-operation"]),
+  run: z.union([commandRun, urlRun]),
+});
+
+const nonEmpty = z.string().min(1);
+
+export const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export const targetConfigSchema = z.object({
+  id: z.string().regex(TARGET_ID_PATTERN, "id must be a slug: letters, digits, _ or -"),
+  repoPath: z.string().refine(isAbsolute, "repoPath must be an absolute path"),
+  label: nonEmpty,
+  task: nonEmpty,
+  agentInstructionFile: nonEmpty,
+  hooksFile: nonEmpty,
+  orchestration: z.object({
+    adapter: z.enum(ADAPTER_NAMES),
+    handle: z.record(z.string(), z.string()),
+  }),
+  readiness: z.array(readinessProbeSchema),
+  commandAllowlist: z.array(z.string()),
+  containerEngine: z.enum(["docker", "podman"]),
+});
+
+export type TargetConfig = z.infer<typeof targetConfigSchema>;
+export type ReadinessProbe = z.infer<typeof readinessProbeSchema>;
+
+/**
+ * Validates untrusted input as a target configuration.
+ *
+ * Args:
+ *   raw: Parsed JSON or any other unvalidated value.
+ *
+ * Returns:
+ *   The validated configuration.
+ *
+ * Throws:
+ *   ZodError whose message names each failing field path.
+ */
+export function parseTargetConfig(raw: unknown): TargetConfig {
+  return targetConfigSchema.parse(raw);
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const body = entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`);
+    return `{${body.join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Hashes only the fields that drive command execution, so a change to any of
+ * them can be detected and re-approved. Used by the mirror-mismatch re-confirmation
+ * flow (spec Safety), wired in Plan 2.
+ *
+ * Args:
+ *   cfg: The target configuration.
+ *
+ * Returns:
+ *   Hex sha256 over a key-sorted serialization of `orchestration`, `readiness`,
+ *   `commandAllowlist` and `containerEngine`.
+ */
+export function executionFieldsHash(cfg: TargetConfig): string {
+  const { orchestration, readiness, commandAllowlist, containerEngine } = cfg;
+  const serialized = stableStringify({
+    orchestration,
+    readiness,
+    commandAllowlist,
+    containerEngine,
+  });
+  return createHash("sha256").update(serialized).digest("hex");
+}
