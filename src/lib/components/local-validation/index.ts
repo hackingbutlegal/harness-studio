@@ -108,31 +108,31 @@ function openQuestions(state: ComponentState): string[] {
 }
 
 /** Lists what `plan` would have written but the repo lacks: the marker block and scripts. */
-async function missingParts(ctx: EvalCtx): Promise<string[]> {
-  const missing: string[] = [];
+async function missing(ctx: GenCtx): Promise<string[]> {
+  const parts: string[] = [];
   const instructionFile = ctx.cfg.agentInstructionFile;
   const instruction = await ctx.readFile(instructionFile);
   if (instruction === null || !hasMarkerBlock(instruction, NAME)) {
-    missing.push(`${instructionFile} (no ${NAME} marker block)`);
+    parts.push(`${instructionFile} (no ${NAME} marker block)`);
   }
   for (const [path] of SCRIPTS) {
-    if ((await ctx.readFile(path)) === null) missing.push(path);
+    if ((await ctx.readFile(path)) === null) parts.push(path);
   }
-  return missing;
+  return parts;
 }
 
-async function notBuilt(ctx: EvalCtx, missing: string[]): Promise<ResultRecord> {
-  const message = `component not built: ${missing.join(", ")}; run Generate and apply first`;
+async function notBuilt(ctx: EvalCtx, parts: string[]): Promise<ResultRecord> {
+  const message = `component not built: ${parts.join(", ")}; run Generate and apply first`;
   return {
     component: NAME,
     state: "not-established",
-    observed: missing.map((part) => `missing: ${part}`),
+    observed: parts.map((part) => `missing: ${part}`),
     interpreted: [message],
     openQuestions: [],
     limit: LIMIT,
     evidencePaths: [],
     gap: message,
-    ranAt: new Date().toISOString(),
+    ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };
 }
@@ -158,8 +158,8 @@ function nextAction(cfg: TargetConfig): string {
 }
 
 async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
-  const missing = await missingParts(ctx);
-  if (missing.length > 0) return notBuilt(ctx, missing);
+  const parts = await missing(ctx);
+  if (parts.length > 0) return notBuilt(ctx, parts);
   const probes = await runReadiness(ctx);
   const state = classifyReadiness(probes);
   const gap = gapProbe(state, probes);
@@ -179,7 +179,7 @@ async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
     limit: blocked ? BLOCKED_LIMIT : LIMIT,
     evidencePaths: [],
     gap: gap === undefined ? null : truncate(gap.output),
-    ranAt: new Date().toISOString(),
+    ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };
 }
@@ -195,4 +195,13 @@ function describe(): string {
 }
 
 /** The Local Validation component: boundary instructions, lab recipes and three-probe readiness. */
-export const localValidation: Component = { name: NAME, describe, plan, evaluate };
+export const localValidation: Component = {
+  name: NAME,
+  title: "Local Validation",
+  dependsOn: [],
+  evidenceFile: SETUP_RECORD,
+  describe,
+  missing,
+  plan,
+  evaluate,
+};

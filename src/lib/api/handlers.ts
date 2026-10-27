@@ -14,11 +14,12 @@ import { z } from "zod";
 import { BadRequestError, parseBody } from "@/lib/api/errors";
 import { excludeWorkDir } from "@/lib/api/git-exclude";
 import { LAB_ACTIONS, runLab } from "@/lib/api/lab";
-import { ensureRepoDir, readRepoFile, writeRepoFile } from "@/lib/api/repo-fs";
+import { ensureRepoDir, readRepoFile, workRelPath, writeRepoFile } from "@/lib/api/repo-fs";
 import { composeHandle } from "@/lib/adapters/compose-adapter";
 import { getAdapter } from "@/lib/adapters/registry";
 import type { Adapter, StatusResult } from "@/lib/adapters/types";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
+import type { Component, EvalCtx } from "@/lib/components/types";
 import {
   readAuthoritativeConfig,
   readRunRecord,
@@ -71,7 +72,6 @@ export type PlanResult =
 export type LabResult = (StatusResult & { jobId?: string }) | Refused;
 export type EvaluateResult = ResultRecord | Refused;
 
-const SETUP_RECORD_FILE = ".work/setup-record.md";
 const MIRROR_FILE = ".work/harness-studio.json";
 const PLANS_KEY = Symbol.for("harness-studio.plans");
 
@@ -143,19 +143,52 @@ function storedPlanFor(cfg: TargetConfig, planId: string): StoredPlan | Refused 
   return stored;
 }
 
+/** Builds the live-evaluation context for one target. */
+export function evalContext(deps: HandlerDeps, cfg: TargetConfig): EvalCtx {
+  const { repoPath } = cfg;
+  return {
+    cfg,
+    adapter: deps.getAdapter(cfg.orchestration.adapter),
+    run: deps.run,
+    readFile: (p) => deps.readRepoFile(repoPath, p),
+    writeWorkFile: async (rel, content) => {
+      const path = workRelPath(rel);
+      await deps.writeRepoFile(repoPath, path, content);
+      return join(repoPath, path);
+    },
+    now: deps.now,
+  };
+}
+
+/**
+ * Evaluates one component and records it: the rendered evidence markdown at the
+ * component's `evidenceFile`, then `.work/results/<component>.json`.
+ *
+ * Returns:
+ *   The record; `evidencePaths` lists the result file, the component's own evidence and
+ *   the markdown file.
+ */
+export async function evaluateAndRecord(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  evaluator: Component,
+): Promise<ResultRecord> {
+  await deps.ensureRepoDir(cfg.repoPath, ".work/results");
+  const record = await evaluator.evaluate(evalContext(deps, cfg));
+  const evidencePath = join(cfg.repoPath, evaluator.evidenceFile);
+  await deps.writeRepoFile(cfg.repoPath, evaluator.evidenceFile, renderEvidenceMarkdown(record));
+  const evidencePaths = [...record.evidencePaths, evidencePath];
+  const resultPath = await deps.writeResult(join(cfg.repoPath, ".work"), {
+    ...record,
+    evidencePaths,
+  });
+  return { ...record, evidencePaths: [resultPath, ...evidencePaths] };
+}
+
 async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord> {
   const { targetId, component } = parseBody(componentBody, body, "evaluate");
   const evaluator = getComponent(component);
-  const cfg = await deps.readConfig(targetId);
-  const adapter = deps.getAdapter(cfg.orchestration.adapter);
-  await deps.ensureRepoDir(cfg.repoPath, ".work/results");
-  const readFile = (p: string) => deps.readRepoFile(cfg.repoPath, p);
-  const record = await evaluator.evaluate({ cfg, adapter, run: deps.run, readFile });
-  const workDir = join(cfg.repoPath, ".work");
-  const setupPath = join(cfg.repoPath, SETUP_RECORD_FILE);
-  await deps.writeRepoFile(cfg.repoPath, SETUP_RECORD_FILE, renderEvidenceMarkdown(record));
-  const resultPath = await deps.writeResult(workDir, { ...record, evidencePaths: [setupPath] });
-  return { ...record, evidencePaths: [resultPath, setupPath] };
+  return evaluateAndRecord(deps, await deps.readConfig(targetId), evaluator);
 }
 
 /**
@@ -174,9 +207,8 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
  *     and repo path, refusing if any base file changed. A successful apply forgets the
  *     plan; a refused one keeps it.
  *   `handleLab` (run tier): `{ targetId, action }`, see `runLab`.
- *   `handleEvaluate` (run tier): `{ targetId, component }` evaluates live, writes
- *     `.work/results/<component>.json` and `.work/setup-record.md`, and returns the record
- *     with both paths as `evidencePaths`.
+ *   `handleEvaluate` (run tier): `{ targetId, component }` evaluates live and records it,
+ *     see `evaluateAndRecord`.
  *   Every handler throws a `BadRequestError` naming the route on an invalid body.
  */
 export function createHandlers(deps: HandlerDeps) {
