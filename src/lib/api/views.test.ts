@@ -1,11 +1,16 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { BadRequestError, NotFoundError } from "@/lib/api/errors";
-import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
+import {
+  createHandlers,
+  createProductionDeps,
+  evalContext,
+  type HandlerDeps,
+} from "@/lib/api/handlers";
 import { evaluateAll, listTargets, targetView, workFile, MAX_FILE_CHARS } from "@/lib/api/views";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import { COMPONENT_NAMES } from "@/lib/components/registry";
@@ -62,6 +67,24 @@ async function onboardAndBuildValidation(): Promise<void> {
   if ("refused" in applied) throw new Error(applied.reason);
 }
 
+function resultPath(): string {
+  return join(repo, ".work", "results", "local-validation.json");
+}
+
+function plantedRecord() {
+  return {
+    component: "local-validation",
+    observed: [],
+    interpreted: [],
+    openQuestions: [],
+    limit: "l",
+    evidencePaths: [],
+    gap: null,
+    ranAt: "2026-10-27T12:00:00.000Z",
+    targetRevision: "abc",
+  };
+}
+
 beforeEach(async () => {
   store = await mkdtemp(join(tmpdir(), "hs-views-store-"));
   repo = await realpath(await mkdtemp(join(tmpdir(), "hs-views-repo-")));
@@ -113,17 +136,30 @@ describe("targetView", () => {
     expect(view.summary.rows[0]?.gap).toBe("built but not evaluated yet");
   });
 
-  test("reports an invalid stored result instead of trusting it", async () => {
+  test("does not trust a result file the app did not write", async () => {
     await onboardAndBuildValidation();
     await mkdir(join(repo, ".work", "results"), { recursive: true });
-    await writeFile(
-      join(repo, ".work", "results", "local-validation.json"),
-      JSON.stringify({ component: "local-validation", state: "established" }),
-      "utf8",
-    );
+    const planted = { ...plantedRecord(), state: "established" };
+    await writeFile(resultPath(), JSON.stringify(planted), "utf8");
     const lv = (await targetView(deps, "demo")).components[0];
     expect(lv?.result).toBeNull();
-    expect(lv?.resultError).toMatch(/observed/);
+    expect(lv?.resultError).toMatch(/not written by this app/);
+  });
+
+  test("shows a result it wrote, and stops trusting it once the file is edited", async () => {
+    await onboardAndBuildValidation();
+    await evaluateAll(deps, { targetId: "demo" });
+    const before = (await targetView(deps, "demo")).components[0];
+    expect(before?.result?.state).toBe("blocked");
+    expect(before?.evidenceFiles).toEqual([
+      ".work/results/local-validation.json",
+      ".work/setup-record.md",
+    ]);
+    const text = await readFile(resultPath(), "utf8");
+    await writeFile(resultPath(), text.replace('"blocked"', '"established"'), "utf8");
+    const after = (await targetView(deps, "demo")).components[0];
+    expect(after?.result).toBeNull();
+    expect(after?.resultError).toMatch(/not written by this app/);
   });
 });
 
@@ -141,6 +177,40 @@ describe("evaluateAll", () => {
     expect(md).toContain("| Local Validation | blocked |");
     const view = await targetView(deps, "demo");
     expect(view.summary.rows[0]?.state).toBe("blocked");
+  });
+
+  test("records an evaluation that throws, replacing the older result", async () => {
+    await onboardAndBuildValidation();
+    await evaluateAll(deps, { targetId: "demo" });
+    const broken: Adapter = {
+      ...adapter,
+      readiness: async () => {
+        throw new Error("adapter exploded");
+      },
+    };
+    const report = await evaluateAll({ ...deps, getAdapter: () => broken }, { targetId: "demo" });
+    expect(report.rows[0]?.gap).toBe("evaluation error: adapter exploded");
+    const lv = (await targetView(deps, "demo")).components[0];
+    expect(lv?.result?.state).toBe("not-established");
+    expect(lv?.result?.gap).toBe("evaluation error: adapter exploded");
+  });
+
+  test("a single evaluate that throws also returns and stores the error record", async () => {
+    await onboardAndBuildValidation();
+    const broken: Adapter = {
+      ...adapter,
+      readiness: async () => {
+        throw new Error("adapter exploded");
+      },
+    };
+    const handlers = createHandlers({ ...deps, getAdapter: () => broken });
+    const body = { targetId: "demo", component: "local-validation" };
+    const record = await handlers.handleEvaluate(body, OK);
+    if ("refused" in record) throw new Error(record.reason);
+    expect(record.state).toBe("not-established");
+    expect(record.interpreted[0]).toContain("adapter exploded");
+    const lv = (await targetView(deps, "demo")).components[0];
+    expect(lv?.result?.gap).toBe("evaluation error: adapter exploded");
   });
 
   test("refuses an invalid body and an unknown target", async () => {
@@ -167,6 +237,20 @@ describe("workFile", () => {
       await expect(workFile(deps, "demo", path)).rejects.toThrow(BadRequestError);
     },
   );
+
+  test("refuses a path through a symlinked directory inside .work/", async () => {
+    await onboardAndBuildValidation();
+    await symlink(join(repo, ".git"), join(repo, ".work", "x"));
+    await expect(workFile(deps, "demo", ".work/x/config")).rejects.toThrow(/x is a symlink/);
+  });
+
+  test("evidence writes refuse a symlinked directory inside .work/", async () => {
+    await onboardAndBuildValidation();
+    await symlink(join(repo, ".git"), join(repo, ".work", "x"));
+    const ctx = evalContext(deps, config());
+    await expect(ctx.writeWorkFile("x/hooks/a.sh", "x")).rejects.toThrow(/x is a symlink/);
+    await expect(ctx.writeWorkFile("ok/a.txt", "x")).resolves.toBe(join(repo, ".work/ok/a.txt"));
+  });
 
   test("answers a missing file with NotFoundError", async () => {
     await onboardAndBuildValidation();

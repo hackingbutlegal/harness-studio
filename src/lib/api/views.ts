@@ -3,7 +3,7 @@
  * app-owned config and the target's `.work/` files, so the UI never holds data the files do
  * not.
  */
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 import { z } from "zod";
 
@@ -15,6 +15,7 @@ import type { Component, GenCtx } from "@/lib/components/types";
 import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
 import { parseResultRecord, type ResultRecord } from "@/lib/evidence/record";
+import { sha256 } from "@/lib/generation/apply";
 import { renderReportMarkdown } from "@/lib/report/render";
 import {
   orderByDependencies,
@@ -42,8 +43,10 @@ export interface ComponentView {
   dependsOn: readonly string[];
   missing: string[];
   result: ResultRecord | null;
-  /** Why the stored result could not be read, when it exists but is invalid. */
+  /** Why the stored result is not shown: invalid, or not written by this app. */
   resultError?: string;
+  /** The result's evidence files as repo-relative `.work/` paths, for the file view. */
+  evidenceFiles: string[];
 }
 
 export interface TargetView {
@@ -91,18 +94,13 @@ async function missingOf(component: Component, ctx: GenCtx): Promise<string[]> {
   }
 }
 
-async function storedResult(
-  deps: HandlerDeps,
-  cfg: TargetConfig,
-  name: string,
-): Promise<{ result: ResultRecord | null; resultError?: string }> {
-  let text: string | null;
-  try {
-    text = await deps.readRepoFile(cfg.repoPath, `.work/results/${name}.json`);
-  } catch (error) {
-    return { result: null, resultError: message(error) };
-  }
-  if (text === null) return { result: null };
+type Stored = { result: ResultRecord | null; resultError?: string };
+
+const UNVERIFIED =
+  "the result file was not written by this app, or changed after it was; run the check again";
+
+function verified(text: string, name: string, hash: string | undefined): Stored {
+  if (hash === undefined || sha256(text) !== hash) return { result: null, resultError: UNVERIFIED };
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -110,7 +108,41 @@ async function storedResult(
     return { result: null, resultError: "result file is not valid JSON" };
   }
   const parsed = parseResultRecord(raw);
-  return "error" in parsed ? { result: null, resultError: parsed.error } : { result: parsed };
+  if ("error" in parsed) return { result: null, resultError: parsed.error };
+  if (parsed.component !== name) {
+    return { result: null, resultError: `result file names component ${parsed.component}` };
+  }
+  return { result: parsed };
+}
+
+/**
+ * Reads `.work/results/<name>.json` and shows it only when its hash matches the one this app
+ * recorded when it wrote the file; the target can plant or edit files under `.work/`.
+ */
+async function storedResult(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  name: string,
+  hashes: Record<string, string>,
+): Promise<Stored> {
+  const rel = `.work/results/${name}.json`;
+  let text: string | null;
+  try {
+    await deps.assertNoSymlinkParts(cfg.repoPath, rel);
+    text = await deps.readRepoFile(cfg.repoPath, rel);
+  } catch (error) {
+    return { result: null, resultError: message(error) };
+  }
+  return text === null ? { result: null } : verified(text, name, hashes[name]);
+}
+
+/** The result file and its evidence paths, as repo-relative paths under `.work/`. */
+function evidenceFiles(repoPath: string, result: ResultRecord | null): string[] {
+  if (result === null) return [];
+  const files = result.evidencePaths
+    .map((p) => relative(repoPath, p).split(sep).join("/"))
+    .filter((p) => p.startsWith(".work/") && !isAbsolute(p) && !p.split("/").includes(".."));
+  return [...new Set([`.work/results/${result.component}.json`, ...files])];
 }
 
 /**
@@ -142,15 +174,18 @@ export async function listTargets(deps: HandlerDeps): Promise<TargetListItem[]> 
 export async function targetView(deps: HandlerDeps, targetId: string): Promise<TargetView> {
   const cfg = await configFor(deps, targetId);
   const ctx = genContext(deps, cfg);
+  const hashes = await deps.readResultHashes(targetId);
   const components: ComponentView[] = [];
   for (const component of orderByDependencies(listComponents())) {
+    const stored = await storedResult(deps, cfg, component.name, hashes);
     components.push({
       name: component.name,
       title: component.title,
       describe: component.describe(),
       dependsOn: component.dependsOn,
       missing: await missingOf(component, ctx),
-      ...(await storedResult(deps, cfg, component.name)),
+      ...stored,
+      evidenceFiles: evidenceFiles(cfg.repoPath, stored.result),
     });
   }
   const entries: SummaryEntry[] = components.map((c) => ({
@@ -180,7 +215,8 @@ async function evaluateEntry(
  * `.work/evaluation-YYYY-MM-DD.md` (UTC date; a later run that day replaces it).
  *
  * A component that is not built is listed as not built and not run. A component whose
- * evaluation throws is listed with the error; the others still run.
+ * evaluation throws is recorded as `not-established` with the error; one whose record
+ * cannot be written is listed with that error. The others still run.
  *
  * Throws:
  *   BadRequestError for an invalid body; NotFoundError for an unknown target.
@@ -197,6 +233,7 @@ export async function evaluateAll(deps: HandlerDeps, body: unknown): Promise<Eva
   const revision = await targetRevision(cfg.repoPath, deps.run);
   const rel = `.work/evaluation-${ranAt.slice(0, 10)}.md`;
   const header = { targetId, label: cfg.label, ranAt, targetRevision: revision };
+  await deps.ensureRepoDir(cfg.repoPath, ".work");
   await deps.writeRepoFile(cfg.repoPath, rel, renderReportMarkdown(header, summary));
   return { ...summary, ranAt, targetRevision: revision, reportPath: join(cfg.repoPath, rel) };
 }
@@ -230,6 +267,7 @@ export async function workFile(
 ): Promise<FileView> {
   const cfg = await configFor(deps, targetId);
   const rel = workRel(path);
+  await deps.assertNoSymlinkParts(cfg.repoPath, rel);
   const content = await deps.readRepoFile(cfg.repoPath, rel);
   if (content === null) throw new NotFoundError(`no file ${rel} in target ${targetId}`);
   const truncated = content.length > MAX_FILE_CHARS;

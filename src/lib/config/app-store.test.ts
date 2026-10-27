@@ -1,15 +1,17 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import {
   appStorePaths,
   readAuthoritativeConfig,
+  readResultHashes,
   readRunRecord,
   removeRunRecord,
   writeAuthoritativeConfig,
+  writeResultHash,
   writeRunRecord,
 } from "@/lib/config/app-store";
 import type { TargetConfig } from "@/lib/config/target-config";
@@ -48,7 +50,38 @@ describe("appStorePaths", () => {
       configPath: "/home/u/.harness-studio/targets/t.json",
       allowlistPath: "/home/u/.harness-studio/targets/t.allowlist.json",
       labRunPath: "/home/u/.harness-studio/targets/t.lab-run.json",
+      resultHashesPath: "/home/u/.harness-studio/targets/t.results.json",
     });
+  });
+});
+
+describe("result hashes", () => {
+  const HASH = "a".repeat(64);
+
+  test("are empty before any result is written and keep each component's latest hash", async () => {
+    expect(await readResultHashes("t", root)).toEqual({});
+    await writeResultHash("t", "local-validation", HASH, root);
+    await writeResultHash("t", "context-management", "b".repeat(64), root);
+    await writeResultHash("t", "local-validation", "c".repeat(64), root);
+    expect(await readResultHashes("t", root)).toEqual({
+      "local-validation": "c".repeat(64),
+      "context-management": "b".repeat(64),
+    });
+  });
+
+  test("refuse a malformed hash file with its path", async () => {
+    const { resultHashesPath } = appStorePaths("t", root);
+    await mkdir(dirname(resultHashesPath), { recursive: true });
+    await writeFile(resultHashesPath, JSON.stringify({ "local-validation": "nope" }), "utf8");
+    await expect(readResultHashes("t", root)).rejects.toThrow(
+      /Invalid result hashes at .*t\.results\.json/,
+    );
+    await writeFile(resultHashesPath, "{", "utf8");
+    await expect(readResultHashes("t", root)).rejects.toThrow(/Invalid JSON in result hashes/);
+  });
+
+  test("refuse to record a malformed hash", async () => {
+    await expect(writeResultHash("t", "local-validation", "short", root)).rejects.toThrow();
   });
 });
 

@@ -26,6 +26,12 @@ function topGapText(top: TopGap | null): string {
   );
 }
 
+function recordLines(summary: Summary): string[] {
+  const evaluated = summary.rows.filter((row) => row.ranAt !== null);
+  if (evaluated.length === 0) return ["- (none: no component was evaluated)"];
+  return evaluated.map((row) => `- ${row.component}: .work/results/${row.component}.json`);
+}
+
 /** Returns the `1 established · 2 blocked · ...` line for a state tuple. */
 export function tupleLine(tuple: Summary["tuple"]): string {
   return Object.entries(tuple)
@@ -70,7 +76,7 @@ export function renderReportMarkdown(header: ReportHeader, summary: Summary): st
     "",
     "## Records",
     "",
-    ...summary.rows.map((row) => `- ${row.component}: .work/results/${row.component}.json`),
+    ...recordLines(summary),
     "",
   ].join("\n");
 }

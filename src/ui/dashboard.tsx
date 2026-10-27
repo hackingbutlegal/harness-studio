@@ -106,11 +106,11 @@ function EvaluateAll({ targetId, onDone }: { targetId: string; onDone: () => voi
     setRunning(true);
     try {
       setOutcome(await api.evaluateAll(token, targetId));
-      onDone();
     } catch (error) {
       setOutcome(errorText(error));
     } finally {
       setRunning(false);
+      onDone();
     }
   };
   return (

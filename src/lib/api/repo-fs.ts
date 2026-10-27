@@ -170,3 +170,24 @@ export function workRelPath(rel: string): string {
   }
   return `.work/${normalized}`;
 }
+
+/**
+ * Refuses a repo-relative path if any existing part of it, from the repo root down, is a
+ * symlink. Missing parts are fine. Use it where a path must stay inside a directory, not
+ * just inside the repo (for example `.work/`).
+ *
+ * Throws:
+ *   Error naming `rel` when it is absolute, escapes the repo, or passes through a symlink.
+ */
+export async function assertNoSymlinkParts(repoPath: string, rel: string): Promise<void> {
+  const { root, path } = await confined(repoPath, rel);
+  let current = root;
+  for (const part of relative(root, path).split(sep)) {
+    current = join(current, part);
+    const stats = await lstatOrMissing(current);
+    if (stats === undefined) return;
+    if (stats.isSymbolicLink()) {
+      throw refusal(repoPath, rel, `${relative(root, current)} is a symlink`);
+    }
+  }
+}

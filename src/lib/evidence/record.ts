@@ -87,6 +87,11 @@ export function renderEvidenceMarkdown(
   ].join("\n");
 }
 
+/** The exact text `writeResult` writes, so its hash can be recorded and checked. */
+export function serializeResult(r: ResultRecord): string {
+  return `${JSON.stringify(r, null, 2)}\n`;
+}
+
 /**
  * Writes `<workDir>/results/<component>.json` atomically and returns its path.
  *
@@ -106,6 +111,6 @@ export async function writeResult(workDir: string, r: ResultRecord): Promise<str
     );
   }
   const path = join(workDir, "results", `${r.component}.json`);
-  await writeFileAtomic(path, `${JSON.stringify(r, null, 2)}\n`);
+  await writeFileAtomic(path, serializeResult(r));
   return path;
 }

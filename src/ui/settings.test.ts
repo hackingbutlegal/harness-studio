@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { TargetConfig } from "@/lib/config/target-config";
-import { diffLineKind, settingsOf, shortTime, withSettings, workPathOf } from "@/ui/settings";
+import { diffLineKind, settingsOf, shortTime, withSettings } from "@/ui/settings";
 
 const CONFIG: TargetConfig = {
   id: "t",
@@ -44,15 +44,6 @@ describe("diffLineKind", () => {
     [" same", "context"],
   ])("%j is %s", (line, kind) => {
     expect(diffLineKind(line)).toBe(kind);
-  });
-});
-
-describe("workPathOf", () => {
-  test("keeps only paths inside the repo's .work/", () => {
-    expect(workPathOf("/repo", "/repo/.work/setup-record.md")).toBe(".work/setup-record.md");
-    expect(workPathOf("/repo/", "/repo/.work/a.json")).toBe(".work/a.json");
-    expect(workPathOf("/repo", "/repo/scripts/x.sh")).toBeNull();
-    expect(workPathOf("/repo", "/repository/.work/a")).toBeNull();
   });
 });
 

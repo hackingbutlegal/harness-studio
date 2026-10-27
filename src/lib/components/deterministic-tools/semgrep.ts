@@ -8,16 +8,6 @@
  */
 
 /**
- * Forces `core.fsmonitor` off for the git calls Semgrep makes in the target repo, the same
- * guard the studio's own git calls use. Passed through `env` so no shell is involved.
- */
-export const GIT_GUARD_ENV = [
-  "GIT_CONFIG_COUNT=1",
-  "GIT_CONFIG_KEY_0=core.fsmonitor",
-  "GIT_CONFIG_VALUE_0=false",
-];
-
-/**
  * Flags for every scan. `--no-rewrite-rule-ids` keeps `check_id` equal to the declared rule
  * id (Semgrep otherwise prefixes the config file's directory). `--disable-nosem` stops
  * `nosemgrep` comments in the target from hiding a match from the inventory.

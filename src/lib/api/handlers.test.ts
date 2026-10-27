@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { BadRequestError } from "@/lib/api/errors";
 import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
-import { ensureRepoDir } from "@/lib/api/repo-fs";
+import { assertNoSymlinkParts, ensureRepoDir } from "@/lib/api/repo-fs";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import { localValidation } from "@/lib/components/local-validation";
 import type { RunRecord } from "@/lib/config/app-store";
@@ -128,6 +128,11 @@ function fakeDeps(): HandlerDeps {
     writeResult: async (workDir, record) => {
       calls.push({ method: "writeResult", args: [workDir, record] });
       return join(workDir, "results", `${record.component}.json`);
+    },
+    assertNoSymlinkParts,
+    readResultHashes: async () => ({}),
+    writeResultHash: async (targetId, component) => {
+      calls.push({ method: "writeResultHash", args: [targetId, component] });
     },
     jobs: { startJob, getJob },
     now: () => new Date("2026-10-27T12:00:00.000Z"),

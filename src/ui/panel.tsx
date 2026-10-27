@@ -4,11 +4,9 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 
 import type { ComponentView, TargetView } from "@/lib/api/views";
-import type { ResultRecord } from "@/lib/evidence/record";
 import { api, errorText } from "@/ui/api";
 import { GenerateTab } from "@/ui/generate-tab";
 import { RecordView } from "@/ui/record-view";
-import { workPathOf } from "@/ui/settings";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
 
@@ -84,8 +82,14 @@ function EvaluateTab({
           The stored result is invalid: {component.resultError}
         </p>
       )}
+      {component.result !== null && component.missing.length > 0 && (
+        <p className="notice">
+          This result is from an earlier build. The component is not built now, so it no longer
+          describes the repo; see Learn.
+        </p>
+      )}
       {component.result === null ? (
-        <p>No live check has run yet.</p>
+        <p>No live check result to show.</p>
       ) : (
         <RecordView record={component.result} />
       )}
@@ -93,14 +97,9 @@ function EvaluateTab({
   );
 }
 
-function evidencePaths(repoPath: string, result: ResultRecord | null): string[] {
-  const paths = (result?.evidencePaths ?? []).map((p) => workPathOf(repoPath, p));
-  return [...new Set(paths.filter((p): p is string => p !== null))];
-}
-
 function EvidenceTab({ view, component }: { view: TargetView; component: ComponentView }) {
   const [open, setOpen] = useState<{ path: string; text: string } | null>(null);
-  const paths = evidencePaths(view.config.repoPath, component.result);
+  const paths = component.evidenceFiles;
   const show = async (path: string) => {
     try {
       const file = await api.file(view.config.id, path);

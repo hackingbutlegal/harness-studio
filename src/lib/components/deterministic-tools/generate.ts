@@ -1,6 +1,7 @@
 import { BadRequestError } from "@/lib/api/errors";
 import type { DeterministicToolsConfig } from "@/lib/components/deterministic-tools/config";
-import { GIT_GUARD_ENV, scanArgs } from "@/lib/components/deterministic-tools/semgrep";
+import { scanArgs } from "@/lib/components/deterministic-tools/semgrep";
+import { GIT_GUARD_ENV } from "@/lib/evidence/git";
 import { shellQuote } from "@/lib/components/local-validation/scripts";
 
 export const NAME = "deterministic-tools";

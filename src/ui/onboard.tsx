@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -28,21 +29,38 @@ function DraftNotes({ draft }: { draft: DraftConfig }) {
   );
 }
 
+/** Refuses to replace a stored target: confirm overwrites by id, and ids come from folders. */
+async function takenIdMessage(config: Record<string, unknown>): Promise<string | null> {
+  const existing = (await api.targets()).find((t) => t.id === config["id"]);
+  if (existing === undefined) return null;
+  return (
+    `Target id ${existing.id} is already used by ${existing.repoPath ?? "another target"}. ` +
+    "Change the id to save a new target, or edit that target from its own page."
+  );
+}
+
 function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }) {
   const { token } = useToken();
   const router = useRouter();
   const [text, setText] = useState(() => JSON.stringify(draftToConfig(draft, repoPath), null, 2));
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ id: string; notes: string[] } | null>(null);
   const save = async () => {
     setError(null);
     try {
-      const result = await api.confirm(token ?? "", JSON.parse(text) as Record<string, unknown>);
-      if ("refused" in result) setError(result.reason);
-      else router.push(`/targets/${encodeURIComponent(result.stored.id)}`);
+      const config = JSON.parse(text) as Record<string, unknown>;
+      const taken = await takenIdMessage(config);
+      if (taken !== null) return setError(taken);
+      const result = await api.confirm(token ?? "", config);
+      if ("refused" in result) return setError(result.reason);
+      const href = `/targets/${encodeURIComponent(result.stored.id)}`;
+      if (result.notes.length === 0) router.push(href);
+      else setSaved({ id: result.stored.id, notes: result.notes });
     } catch (caught) {
       setError(errorText(caught));
     }
   };
+  if (saved !== null) return <SavedNotes saved={saved} />;
   return (
     <div className="field">
       <DraftNotes draft={draft} />
@@ -71,15 +89,32 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
   );
 }
 
+function SavedNotes({ saved }: { saved: { id: string; notes: string[] } }) {
+  return (
+    <div className="field">
+      <p>Target saved. Before you continue:</p>
+      <ul>
+        {saved.notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+      <Link href={`/targets/${encodeURIComponent(saved.id)}`}>Open the target</Link>
+    </div>
+  );
+}
+
 /** Points the studio at a repo: detect a draft, edit it, save it as a target. */
 export function Onboard() {
   const [repoPath, setRepoPath] = useState("");
-  const [draft, setDraft] = useState<{ repoPath: string; draft: DraftConfig } | null>(null);
+  const [draft, setDraft] = useState<{ run: number; repoPath: string; draft: DraftConfig } | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const detect = async () => {
     setError(null);
     try {
-      setDraft({ repoPath, draft: await api.detect(repoPath) });
+      const detected = await api.detect(repoPath);
+      setDraft((prev) => ({ run: (prev?.run ?? 0) + 1, repoPath, draft: detected }));
     } catch (caught) {
       setError(errorText(caught));
     }
@@ -112,7 +147,7 @@ export function Onboard() {
       </form>
       {error !== null && <p className="notice notice--error">{error}</p>}
       {draft !== null && (
-        <SaveDraft key={draft.repoPath} draft={draft.draft} repoPath={draft.repoPath} />
+        <SaveDraft key={draft.run} draft={draft.draft} repoPath={draft.repoPath} />
       )}
     </section>
   );

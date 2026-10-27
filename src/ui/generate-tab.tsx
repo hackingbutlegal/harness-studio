@@ -46,8 +46,12 @@ function SettingsEditor({
         token ?? "",
         withSettings(view.config, component.name, value),
       );
-      setNote("refused" in result ? `Refused: ${result.reason}` : "Settings saved.");
-      if (!("refused" in result)) onSaved();
+      if ("refused" in result) {
+        setNote(`Refused: ${result.reason}`);
+        return;
+      }
+      setNote(["Settings saved. Preview changes again before writing.", ...result.notes].join(" "));
+      onSaved();
     } catch (error) {
       setNote(errorText(error));
     }
@@ -150,7 +154,14 @@ export function GenerateTab({
   };
   return (
     <div className="field">
-      <SettingsEditor view={view} component={component} onSaved={onChanged} />
+      <SettingsEditor
+        view={view}
+        component={component}
+        onSaved={() => {
+          setPlan(null);
+          onChanged();
+        }}
+      />
       <div className="actions">
         <button type="button" className="button" onClick={preview} disabled={token === null}>
           Preview changes

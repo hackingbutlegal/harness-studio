@@ -37,14 +37,6 @@ export function diffLineKind(line: string): "add" | "del" | "meta" | "context" {
   return "context";
 }
 
-/** Maps an absolute evidence path inside the repo's `.work/` to its repo-relative form. */
-export function workPathOf(repoPath: string, absolute: string): string | null {
-  const prefix = `${repoPath.replace(/\/+$/, "")}/`;
-  if (!absolute.startsWith(prefix)) return null;
-  const rel = absolute.slice(prefix.length);
-  return rel.startsWith(".work/") ? rel : null;
-}
-
 /** Shortens an ISO timestamp to `YYYY-MM-DD HH:MM UTC`; other text is returned unchanged. */
 export function shortTime(iso: string): string {
   const date = new Date(iso);

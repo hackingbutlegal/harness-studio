@@ -8,7 +8,6 @@ import {
 } from "@/lib/components/deterministic-tools/generate";
 import { buildInventory, type Inventory } from "@/lib/components/deterministic-tools/matches";
 import {
-  GIT_GUARD_ENV,
   parseSemgrepJson,
   scanArgs,
   type SemgrepOutput,
@@ -21,7 +20,7 @@ import {
   type SourceState,
 } from "@/lib/components/deterministic-tools/source";
 import type { EvalCtx } from "@/lib/components/types";
-import type { RunResult } from "@/lib/evidence/git";
+import { GIT_GUARD_ENV, type RunResult } from "@/lib/evidence/git";
 import type { ComponentState } from "@/lib/evidence/record";
 import { upsertMarkerBlock } from "@/lib/generation/markers";
 
