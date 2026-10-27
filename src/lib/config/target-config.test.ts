@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { ZodError } from "zod";
 
 import {
   executionFieldsHash,
@@ -19,6 +20,16 @@ function baseCfg(): TargetConfig {
     commandAllowlist: ["pnpm test"],
     containerEngine: "docker",
   };
+}
+
+function failingPath(raw: unknown): PropertyKey[] | undefined {
+  try {
+    parseTargetConfig(raw);
+  } catch (error) {
+    if (error instanceof ZodError) return error.issues[0]?.path;
+    throw error;
+  }
+  return undefined;
 }
 
 function withReadinessCommand(cfg: TargetConfig, command: string): TargetConfig {
@@ -59,8 +70,16 @@ describe("parseTargetConfig", () => {
   });
 
   test("rejects empty required strings", () => {
-    expect(() => parseTargetConfig({ ...baseCfg(), id: "" })).toThrow(/id/);
+    expect(failingPath({ ...baseCfg(), id: "" })).toEqual(["id"]);
+    expect(failingPath({ ...baseCfg(), task: "" })).toEqual(["task"]);
   });
+
+  test.each(["..", "../../x", "a/b", "/abs", "-lead", "a".repeat(65)])(
+    "rejects non-slug id %j",
+    (id) => {
+      expect(failingPath({ ...baseCfg(), id })).toEqual(["id"]);
+    },
+  );
 });
 
 describe("executionFieldsHash", () => {
@@ -78,6 +97,19 @@ describe("executionFieldsHash", () => {
     const hash = executionFieldsHash(baseCfg());
     expect(executionFieldsHash({ ...baseCfg(), commandAllowlist: [] })).not.toBe(hash);
     expect(executionFieldsHash({ ...baseCfg(), containerEngine: "podman" })).not.toBe(hash);
+  });
+
+  test("changes when the adapter or a handle value changes", () => {
+    const hash = executionFieldsHash(baseCfg());
+    const adapter = { ...baseCfg().orchestration, adapter: "other" };
+    expect(executionFieldsHash({ ...baseCfg(), orchestration: adapter })).not.toBe(hash);
+    const handle = { adapter: "compose", handle: { file: "compose.yml", project: "q" } };
+    expect(executionFieldsHash({ ...baseCfg(), orchestration: handle })).not.toBe(hash);
+  });
+
+  test("ignores repoPath and agentInstructionFile changes", () => {
+    const changed = { ...baseCfg(), repoPath: "/elsewhere", agentInstructionFile: "AGENTS.md" };
+    expect(executionFieldsHash(changed)).toBe(executionFieldsHash(baseCfg()));
   });
 
   test("is independent of object key order", () => {

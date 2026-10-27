@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -49,6 +49,16 @@ describe("appStorePaths", () => {
   });
 });
 
+describe("target id validation", () => {
+  test.each(["..", "../../x", "a/b", "/etc/passwd", ""])("appStorePaths rejects %j", (id) => {
+    expect(() => appStorePaths(id, root)).toThrow(/Invalid target id/);
+  });
+
+  test("readAuthoritativeConfig rejects a traversal id", async () => {
+    await expect(readAuthoritativeConfig("../../x", root)).rejects.toThrow(/Invalid target id/);
+  });
+});
+
 describe("authoritative config", () => {
   test("round-trips from the app store, not the repo", async () => {
     await writeAuthoritativeConfig(cfgFor(repo), root);
@@ -61,10 +71,33 @@ describe("authoritative config", () => {
     await expect(readAuthoritativeConfig("nope", root)).rejects.toThrow(configPath);
   });
 
+  test("reading invalid JSON throws naming the path", async () => {
+    const { configPath } = appStorePaths("t", root);
+    await writeAuthoritativeConfig(cfgFor(repo), root);
+    await writeFile(configPath, "{not json");
+    await expect(readAuthoritativeConfig("t", root)).rejects.toThrow(
+      `Invalid JSON in target config at ${configPath}`,
+    );
+  });
+
+  test("reading a config whose id differs from the requested id throws", async () => {
+    const { configPath } = appStorePaths("other", root);
+    await writeAuthoritativeConfig(cfgFor(repo), root);
+    await writeFile(configPath, JSON.stringify(cfgFor(repo)));
+    await expect(readAuthoritativeConfig("other", root)).rejects.toThrow(
+      /has id t, expected other/,
+    );
+  });
+
+  test("writing leaves no temp file behind", async () => {
+    await writeAuthoritativeConfig(cfgFor(repo), root);
+    const files = await readdir(join(root, ".harness-studio", "targets"));
+    expect(files).toEqual(["t.json"]);
+  });
+
   test("reading a malformed stored config throws naming the failing field", async () => {
     const { configPath } = appStorePaths("t", root);
     await writeAuthoritativeConfig(cfgFor(repo), root);
-    const { writeFile } = await import("node:fs/promises");
     await writeFile(configPath, JSON.stringify({ id: "t", repoPath: "/r" }));
     await expect(readAuthoritativeConfig("t", root)).rejects.toThrow(/readiness/);
   });

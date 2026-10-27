@@ -1,8 +1,12 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { parseTargetConfig, type TargetConfig } from "@/lib/config/target-config";
+import {
+  parseTargetConfig,
+  TARGET_ID_PATTERN,
+  type TargetConfig,
+} from "@/lib/config/target-config";
 
 export interface AppStorePaths {
   configPath: string;
@@ -15,8 +19,16 @@ export interface AppStorePaths {
  * Args:
  *   targetId: Target identifier.
  *   root: Directory that contains `.harness-studio`; defaults to the home directory.
+ *
+ * Throws:
+ *   Error naming the id if it is not a slug, which keeps paths inside the store.
  */
 export function appStorePaths(targetId: string, root: string = homedir()): AppStorePaths {
+  if (!TARGET_ID_PATTERN.test(targetId)) {
+    throw new Error(
+      `Invalid target id ${JSON.stringify(targetId)}: expected letters, digits, _ or -`,
+    );
+  }
   const dir = join(root, ".harness-studio", "targets");
   return {
     configPath: join(dir, `${targetId}.json`),
@@ -24,9 +36,11 @@ export function appStorePaths(targetId: string, root: string = homedir()): AppSt
   };
 }
 
-async function writeJson(path: string, dir: string, value: unknown): Promise<void> {
-  await mkdir(dir, { recursive: true });
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+async function writeJson(path: string, value: unknown): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const tmpPath = `${path}.tmp`;
+  await writeFile(tmpPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  await rename(tmpPath, path);
 }
 
 /** Writes the authoritative, app-owned copy of the config. */
@@ -35,13 +49,12 @@ export async function writeAuthoritativeConfig(
   root: string = homedir(),
 ): Promise<void> {
   const { configPath } = appStorePaths(cfg.id, root);
-  await writeJson(configPath, join(root, ".harness-studio", "targets"), cfg);
+  await writeJson(configPath, cfg);
 }
 
 /** Writes the non-authoritative mirror to `<repoPath>/.work/harness-studio.json`. */
 export async function writeMirror(cfg: TargetConfig): Promise<void> {
-  const dir = join(cfg.repoPath, ".work");
-  await writeJson(join(dir, "harness-studio.json"), dir, cfg);
+  await writeJson(join(cfg.repoPath, ".work", "harness-studio.json"), cfg);
 }
 
 /**
@@ -62,5 +75,15 @@ export async function readAuthoritativeConfig(
   } catch (error) {
     throw new Error(`Cannot read target config at ${configPath}`, { cause: error });
   }
-  return parseTargetConfig(JSON.parse(text));
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Invalid JSON in target config at ${configPath}`, { cause: error });
+  }
+  const cfg = parseTargetConfig(raw);
+  if (cfg.id !== targetId) {
+    throw new Error(`Target config at ${configPath} has id ${cfg.id}, expected ${targetId}`);
+  }
+  return cfg;
 }

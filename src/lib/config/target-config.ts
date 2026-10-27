@@ -16,8 +16,10 @@ const readinessProbeSchema = z.object({
 
 const nonEmpty = z.string().min(1);
 
+export const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
 export const targetConfigSchema = z.object({
-  id: nonEmpty,
+  id: z.string().regex(TARGET_ID_PATTERN, "id must be a slug: letters, digits, _ or -"),
   repoPath: nonEmpty,
   label: nonEmpty,
   task: nonEmpty,
