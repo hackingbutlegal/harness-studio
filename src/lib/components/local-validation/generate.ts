@@ -49,16 +49,38 @@ function toolsSection(cfg: TargetConfig): string[] {
   ];
 }
 
-function normalOperationGuide(): string[] {
+function describeNormalOperation(probe: ReadinessProbe): string {
+  if ("command" in probe.run) {
+    return (
+      `The configured normal-operation probe runs \`${text(probe.run.command)}\`; it must ` +
+      "exit 0 only when the app's dependency chain works."
+    );
+  }
+  const { url, method, expectStatus, identityField, identityEquals } = probe.run;
+  const status = expectStatus === undefined ? "any 2xx status" : `HTTP ${expectStatus}`;
+  return (
+    `The configured normal-operation probe sends \`${method ?? "GET"} ${text(url)}\` and ` +
+    `passes only on ${status} with \`${text(identityField)}\` equal to ` +
+    `\`${text(identityEquals)}\`. That answer must come only from a working dependency chain.`
+  );
+}
+
+function normalOperationGuide(cfg: TargetConfig): string[] {
+  const probes = cfg.readiness.filter((p) => p.kind === "normal-operation");
+  const described =
+    probes.length === 0
+      ? [
+          "No normal-operation probe is configured; add one. It should be a harmless request " +
+            "that only succeeds when the app's dependency chain works, e.g. an authenticated " +
+            "endpoint with known-bad credentials that must return the app's own structured " +
+            "error with its expected status.",
+        ]
+      : probes.map(describeNormalOperation);
   return [
-    "A normal-operation probe sends a request that only a working dependency chain can answer,",
-    "and checks that exact answer. A URL probe may set `method` (GET or POST), a form `body`",
-    "(POST only) and `expectStatus` (the exact HTTP status; without it any 2xx passes), plus",
-    "the identity field that must match. Example (Bitwarden): `POST /connect/token` with",
-    'known-bad client credentials answers HTTP 400 with `"error": "invalid_client"` only',
-    'when the identity service can reach its database, so configure `method: "POST"`,',
-    '`body: "grant_type=client_credentials&client_id=bad&client_secret=bad"`,',
-    '`expectStatus: 400`, `identityField: "error"` and `identityEquals: "invalid_client"`.',
+    ...described,
+    "",
+    "A URL probe may set `method` (GET or POST), a form `body` (POST only) and `expectStatus`",
+    "(the exact HTTP status; without it any 2xx passes), plus the identity field that must match.",
   ];
 }
 
@@ -78,7 +100,7 @@ function readinessSection(cfg: TargetConfig): string[] {
     "",
     "Probe commands are plain argv: no pipes, globs, or `$VAR`. Quotes only group words.",
     "",
-    ...normalOperationGuide(),
+    ...normalOperationGuide(cfg),
   ];
 }
 

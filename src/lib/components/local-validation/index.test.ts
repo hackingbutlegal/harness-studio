@@ -334,18 +334,18 @@ describe("localValidation.plan scripts", () => {
   });
 });
 
-const TOKEN_CFG: TargetConfig = {
+const SESSION_CFG: TargetConfig = {
   ...baseCfg,
   readiness: [
     {
       kind: "normal-operation",
       run: {
-        url: "http://localhost:8080/connect/token",
+        url: "http://127.0.0.1:8080/api/session",
         method: "POST",
-        body: "client_id=bad&client_secret=bad",
+        body: "username=bad&password=bad",
         expectStatus: 400,
         identityField: "error",
-        identityEquals: "invalid_client",
+        identityEquals: "bad_credentials",
       },
     },
   ],
@@ -389,35 +389,66 @@ describe("localValidation.plan url probes", () => {
   });
 
   test("a POST probe with an expected status mirrors the studio's own curl call", async () => {
-    const script = await readinessFor(TOKEN_CFG);
+    const script = await readinessFor(SESSION_CFG);
     expect(script).toContain(
       "response=$(curl -sS --max-time 15 --proto =http,https -o - -w '\\n%{http_code}' " +
-        "-X POST --data-raw 'client_id=bad&client_secret=bad' " +
-        "-- 'http://localhost:8080/connect/token') || code=$?",
+        "-X POST --data-raw 'username=bad&password=bad' " +
+        "-- 'http://127.0.0.1:8080/api/session') || code=$?",
     );
     expect(script).toContain(`if [ "$code" -eq 0 ] && [ "$status" != '400' ]; then code=1; fi`);
-    expect(script).toContain("-- 'error' 'invalid_client' || code=1");
+    expect(script).toContain("-- 'error' 'bad_credentials' || code=1");
   });
 
   test("the generated script passes only on the expected status and identity", async () => {
-    const script = await readinessFor(TOKEN_CFG);
-    const body = JSON.stringify({ error: "invalid_client" });
+    const script = await readinessFor(SESSION_CFG);
+    const body = JSON.stringify({ error: "bad_credentials" });
     expect(await runReadinessWithCurl(script, `${body}\n400`)).toBe(0);
     expect(await runReadinessWithCurl(script, `${body}\n200`)).toBe(1);
     expect(await runReadinessWithCurl(script, `${JSON.stringify({ error: "x" })}\n400`)).toBe(1);
   });
 
-  test("the instructions explain a normal-operation probe with the Bitwarden example", async () => {
+  test("the instructions describe the configured POST normal-operation probe", async () => {
     const body = changeFor(
-      (await localValidation.plan(genCtx({}, TOKEN_CFG))).changes,
+      (await localValidation.plan(genCtx({}, SESSION_CFG))).changes,
       "CLAUDE.md",
     );
     expect(body).toContain(
-      "- normal-operation: POSTs to http://localhost:8080/connect/token and expects HTTP 400 " +
-        'with field "error" to be invalid_client',
+      "- normal-operation: POSTs to http://127.0.0.1:8080/api/session and expects HTTP 400 " +
+        'with field "error" to be bad_credentials',
     );
-    expect(body).toContain("POST /connect/token");
-    expect(body).toContain('"invalid_client"');
+    expect(body).toContain(
+      "The configured normal-operation probe sends `POST http://127.0.0.1:8080/api/session` " +
+        "and passes only on HTTP 400 with `error` equal to `bad_credentials`.",
+    );
+    expect(body).not.toContain("No normal-operation probe is configured");
+  });
+
+  test("the instructions describe a GET normal-operation probe without a status", async () => {
+    const body = changeFor((await localValidation.plan(genCtx({}))).changes, "CLAUDE.md");
+    expect(body).toContain(
+      "The configured normal-operation probe sends `GET http://localhost:8080/api/items` " +
+        "and passes only on any 2xx status with `meta.app` equal to `demo`.",
+    );
+  });
+
+  test("the instructions describe a command normal-operation probe", async () => {
+    const cfg: TargetConfig = {
+      ...baseCfg,
+      readiness: [{ kind: "normal-operation", run: { command: "app-cli check --deep" } }],
+    };
+    const body = changeFor((await localValidation.plan(genCtx({}, cfg))).changes, "CLAUDE.md");
+    expect(body).toContain(
+      "The configured normal-operation probe runs `app-cli check --deep`; it must exit 0 " +
+        "only when the app's dependency chain works.",
+    );
+  });
+
+  test("the instructions ask for a normal-operation probe when none is configured", async () => {
+    const cfg: TargetConfig = { ...baseCfg, readiness: baseCfg.readiness.slice(0, 2) };
+    const body = changeFor((await localValidation.plan(genCtx({}, cfg))).changes, "CLAUDE.md");
+    expect(body).toContain("No normal-operation probe is configured; add one.");
+    expect(body).toContain("known-bad credentials");
+    expect(body).not.toContain("The configured normal-operation probe");
   });
 });
 

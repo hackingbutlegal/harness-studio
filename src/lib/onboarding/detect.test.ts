@@ -112,14 +112,14 @@ describe("detectTarget: run-method candidates", () => {
     const d = await detectTarget(fixture("two-compose"), fakeGitRunner);
     const line = d.ambiguities.find((a) => a.startsWith("multiple compose files"));
     expect(line).toContain("docker-compose.yml");
-    expect(line).toContain("dev/bwdata/docker/docker-compose.yml");
+    expect(line).toContain("dev/selfhost/docker/docker-compose.yml");
   });
 
   test("an untracked compose candidate is flagged tracked:false", async () => {
     const d = await detectTarget(fixture("two-compose"), fakeGitRunner);
-    const bwdata = d.candidates.find((c) => c.path.includes("bwdata"));
-    expect(bwdata?.tracked).toBe(false);
-    expect(bwdata?.note).toContain("untracked");
+    const nested = d.candidates.find((c) => c.path.includes("selfhost"));
+    expect(nested?.tracked).toBe(false);
+    expect(nested?.note).toContain("untracked");
     expect(d.candidates.find((c) => c.path === "docker-compose.yml")?.tracked).toBe(true);
   });
 

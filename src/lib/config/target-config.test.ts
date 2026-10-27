@@ -70,12 +70,12 @@ describe("parseTargetConfig", () => {
 
   test("accepts a url probe with method, body and expected status", () => {
     const run = {
-      url: "http://localhost:1/connect/token",
+      url: "http://127.0.0.1:1/api/session",
       method: "POST",
-      body: "client_id=bad",
+      body: "username=bad",
       expectStatus: 400,
       identityField: "error",
-      identityEquals: "invalid_client",
+      identityEquals: "bad_credentials",
     };
     const cfg = { ...baseCfg(), readiness: [{ kind: "normal-operation", run }] };
     expect(parseTargetConfig(cfg).readiness[0]?.run).toEqual(run);

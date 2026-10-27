@@ -14,7 +14,7 @@ const OK = { ok: true } as const;
 const PROBES: ProbeResult[] = [
   { kind: "reach", ok: true, output: "HTTP 200" },
   { kind: "tool", ok: true, output: "psql 16" },
-  { kind: "normal-operation", ok: true, output: '{"error":"invalid_client"}' },
+  { kind: "normal-operation", ok: true, output: '{"error":"bad_credentials"}' },
 ];
 
 const fakeAdapter: Adapter = {
