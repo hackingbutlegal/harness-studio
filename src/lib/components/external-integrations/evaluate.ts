@@ -35,6 +35,9 @@ const PROBE_TIMEOUT_MS = 10_000;
 const FETCH_TIMEOUT_MS = 30_000;
 const MS_PER_HOUR = 3_600_000;
 const NOTHING_FETCHED = "nothing was fetched; no claim about GitHub is made";
+const NOT_SAVED =
+  "the response was fetched but not fully recorded, so no fact is claimed; fix that path " +
+  "under .work/ (a symlink, a permission or a full disk) and evaluate again";
 
 type Outcome = Omit<ResultRecord, "component" | "ranAt" | "targetRevision">;
 type Resolved = { slug: string; derived: boolean };
@@ -42,6 +45,7 @@ type Refusal = { observed: string; reason: string };
 type Fetch =
   | { kind: "transport"; blocker: Blocker }
   | { kind: "response"; status: number; body: string };
+type Saved = { paths: string[]; failure: string | undefined };
 
 function truncate(text: string): string {
   return text.slice(0, MAX_OUTPUT_CHARS);
@@ -162,12 +166,23 @@ async function readPrevious(ctx: EvalCtx, settings: Settings, now: Date): Promis
   }
 }
 
-async function saveFact(ctx: EvalCtx, input: FactInput, body: string): Promise<string[]> {
-  return [
-    await ctx.writeWorkFile(FACT_FILES.response, body),
-    await ctx.writeWorkFile(FACT_FILES.json, factJson(input)),
-    await ctx.writeWorkFile(FACT_FILES.markdown, factMarkdown(input)),
+/** Writes the response and the record; stops at the first write that fails and names it. */
+async function saveFact(ctx: EvalCtx, input: FactInput, body: string): Promise<Saved> {
+  const files: [string, string][] = [
+    [FACT_FILES.response, body],
+    [FACT_FILES.json, factJson(input)],
+    [FACT_FILES.markdown, factMarkdown(input)],
   ];
+  const paths: string[] = [];
+  for (const [rel, content] of files) {
+    try {
+      paths.push(await ctx.writeWorkFile(rel, content));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { paths, failure: `could not write .work/${rel}: ${truncate(message)}` };
+    }
+  }
+  return { paths, failure: undefined };
 }
 
 function blockedOutcome(observed: string[], blocker: Blocker, limit: string): Outcome {
@@ -251,12 +266,17 @@ async function fetchOutcome(
   if (assessment.blocker !== undefined) {
     observed.push(`response body: ${truncate(fetched.body)}`);
   }
-  const evidencePaths = await saveFact(ctx, input, fetched.body);
+  const saved = await saveFact(ctx, input, fetched.body);
+  if (saved.failure !== undefined) {
+    observed.push(saved.failure);
+    const outcome = notEstablished(observed, `${saved.failure}; ${NOT_SAVED}`, limitFor(settings));
+    return { ...outcome, evidencePaths: saved.paths };
+  }
   const outcome =
     assessment.blocker === undefined
       ? establishedOutcome(input, resolved, settings)
       : blockedOutcome(observed, assessment.blocker, limitFor(settings));
-  return { ...outcome, observed, evidencePaths };
+  return { ...outcome, observed, evidencePaths: saved.paths };
 }
 
 async function evaluateConfigured(ctx: EvalCtx, settings: Settings): Promise<Outcome> {
@@ -287,7 +307,8 @@ async function evaluateConfigured(ctx: EvalCtx, settings: Settings): Promise<Out
  *   `established` on HTTP 2xx with `full_name` equal to the slug and every required field;
  *   `blocked` on a transport failure, a non-2xx status, a non-JSON body, a wrong identity
  *   or a missing field; `failed` when the script drifted (it is not run); `not-established`
- *   when the component is not built or configured, no slug can be found, or curl is missing.
+ *   when the component is not built or configured, no slug can be found, curl is missing, or
+ *   a work file cannot be written.
  */
 export async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
   const parts = await missingParts(ctx);

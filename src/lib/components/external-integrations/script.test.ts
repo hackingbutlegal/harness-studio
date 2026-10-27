@@ -259,7 +259,7 @@ describe("gh-fact.sh output paths", () => {
     },
   );
 
-  test("replaces each output through a temp file, so a hard link is not written through", async () => {
+  test("moves each output into place, so a hard link is not written through", async () => {
     await mkdir(join(dir, ".work", "integrations"), { recursive: true });
     for (const output of [SCRIPT_RESPONSE, SCRIPT_RECORD]) {
       await link(join(outside, "victim.txt"), join(dir, output));

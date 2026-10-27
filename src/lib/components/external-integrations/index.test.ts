@@ -510,6 +510,44 @@ describe("externalIntegrations.evaluate previous record", () => {
   });
 });
 
+describe("externalIntegrations.evaluate saving the record", () => {
+  async function failingWrite(failing: string, fetch: RunResult): Promise<Harness["ctx"]> {
+    const h = harness(PINNED, await built(PINNED), { fetch });
+    const write = h.ctx.writeWorkFile;
+    h.ctx.writeWorkFile = async (rel, content) => {
+      if (rel === failing) throw new Error(`refusing to write through a symlink at .work/${rel}`);
+      return write(rel, content);
+    };
+    return h.ctx;
+  }
+
+  test("an unwritable record is not-established, naming the path and error", async () => {
+    const ctx = await failingWrite("integrations/github-repo.json", http(REPO));
+    const r = await externalIntegrations.evaluate(ctx);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(
+      /^could not write \.work\/integrations\/github-repo\.json: refusing to write through a sym/,
+    );
+    expect(r.observed).toContain(
+      "could not write .work/integrations/github-repo.json: " +
+        "refusing to write through a symlink at .work/integrations/github-repo.json",
+    );
+    expect(r.observed).toContain(
+      "GET https://api.github.com/repos/octo/hello at " + "2026-10-27T12:00:00.000Z: HTTP 200",
+    );
+    expect(r.evidencePaths).toEqual(["/repo/.work/integrations/github-repo.response.txt"]);
+    expect(r.targetRevision).toBe(SHA);
+  });
+
+  test("a failed write after a blocked response is not-established too", async () => {
+    const ctx = await failingWrite("integrations/github-repo.response.txt", http({}, 404));
+    const r = await externalIntegrations.evaluate(ctx);
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(/^could not write \.work\/integrations\/github-repo\.response\.txt: /);
+    expect(r.evidencePaths).toEqual([]);
+  });
+});
+
 describe("externalIntegrations.evaluate revision", () => {
   test("records an unknown revision when git rev-parse fails", async () => {
     const { r } = await evaluateWith(PINNED, { fetch: http(REPO), revParse: fail(128, "nope") });

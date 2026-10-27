@@ -94,12 +94,12 @@ Before fetching, it reads the previous `.work/integrations/github-repo.json`, if
 reports its age in `observed`, marked "stale, not current" when older than `staleAfterHours`.
 The fresh fetch decides the state.
 
-| State             | Condition                                                                                                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `established`     | HTTP 2xx, `full_name` equals the slug (case-insensitively; the observed value is recorded), every required field present and not `null`, script unchanged.                            |
-| `blocked`         | Transport failure (curl non-zero or timed out), non-2xx status, a body that is not JSON, wrong identity, or a missing field. Carries the observed output and a next permitted action. |
-| `failed`          | `scripts/gh-fact.sh` differs from the generated content. It is not run and nothing is fetched.                                                                                        |
-| `not-established` | Not built (a malformed marker block counts as missing and is named), no config entry, no slug configured and no GitHub origin remote, or curl not installed.                          |
+| State             | Condition                                                                                                                                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `established`     | HTTP 2xx, `full_name` equals the slug (case-insensitively; the observed value is recorded), every required field present and not `null`, script unchanged.                                                                                           |
+| `blocked`         | Transport failure (curl non-zero or timed out), non-2xx status, a body that is not JSON, wrong identity, or a missing field. Carries the observed output and a next permitted action.                                                                |
+| `failed`          | `scripts/gh-fact.sh` differs from the generated content. It is not run and nothing is fetched.                                                                                                                                                       |
+| `not-established` | Not built (a malformed marker block counts as missing and is named), no config entry, no slug configured and no GitHub origin remote, curl not installed, or a file under `.work/integrations/` could not be written (the path and error are named). |
 
 When GitHub answered (any status), evaluate writes, under `.work/integrations/`:
 
@@ -109,8 +109,11 @@ When GitHub answered (any status), evaluate writes, under `.work/integrations/`:
 | `github-repo.md`           | The same record as markdown, starting with the question.                                        |
 | `github-repo.response.txt` | The raw response body.                                                                          |
 
-A transport failure writes none of them, so an earlier record stays in place and is reported by
-age on the next run. Output copied into the result record is cut to 500 characters.
+The raw response is written first, then the JSON and markdown records. A write that fails
+stops the rest: the result is then `not-established`, naming the path and the error, with the
+files already written in `evidencePaths`. A transport failure writes none of them, so an
+earlier record stays in place and is reported by age on the next run. Output copied into the
+result record is cut to 500 characters.
 
 ## Limits
 
