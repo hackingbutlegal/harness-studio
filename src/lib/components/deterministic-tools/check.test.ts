@@ -98,6 +98,8 @@ describe("deterministicTools.evaluate on a complete scan", () => {
     }
     const gitCalls = world.calls.filter((call) => call.cmd === "git");
     expect(gitCalls.every((call) => call.args.includes("core.fsmonitor=false"))).toBe(true);
+    const subcommands = gitCalls.map((call) => call.args.find((a) => /^[a-z][a-z-]*$/.test(a)));
+    expect(new Set(subcommands)).toEqual(new Set(["ls-files", "rev-parse"]));
   });
 
   test("with the whole repo as root, the rule's own cases are neither expected nor matches", async () => {
@@ -238,17 +240,17 @@ describe("deterministicTools.evaluate when the source moves", () => {
     expect(r.interpreted.join(" ")).toMatch(/re-run the check while nothing edits the tree/);
   });
 
-  test("a commit or a status change during the scan blocks the result", async () => {
+  test("a commit or a new untracked file during the scan blocks the result", async () => {
     const world = await makeWorld();
     world.scan = (w) => {
       w.head = "f".repeat(40);
-      w.status = "?? src/New.cs\0";
+      w.untracked = ["src/New.cs"];
       return fullScan(w);
     };
     const r = await deterministicTools.evaluate(evalCtx(world));
     expect(r.state).toBe("blocked");
     expect(r.gap).toMatch(/^source changed during scanning: HEAD moved from 0123/);
-    expect(r.gap).toContain("git status output changed");
+    expect(r.gap).toContain("untracked files under the scan roots changed");
   });
 });
 

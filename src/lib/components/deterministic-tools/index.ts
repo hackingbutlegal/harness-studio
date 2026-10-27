@@ -25,7 +25,7 @@ function limitFor(settings: DeterministicToolsConfig): string {
     "Semgrep matches are syntactic: a match is not a finding, and no match does not prove " +
     "the API is absent in forms the patterns miss; coverage counts tracked files ending in " +
     `${settings.extensions.join(", ")} under ${settings.paths.join(", ")} as git lists them; ` +
-    "source changes are detected by HEAD, git status and per-file content hashes"
+    "source changes are detected by HEAD, the untracked-file list and per-file content hashes"
   );
 }
 

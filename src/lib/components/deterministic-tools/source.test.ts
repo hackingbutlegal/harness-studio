@@ -113,17 +113,38 @@ describe("captureSourceState against a real git repo", () => {
     expect(result.state.head).toMatch(/^[0-9a-f]{40}$/);
   });
 
-  test("detects a second edit to an already-modified file, which git status hides", async () => {
+  test("detects a second edit to an already-modified file by its content hash", async () => {
     await put({ "src/Api/Clean.cs": "class Clean { int a; }\n" });
     const ctx = realCtx();
     const before = await captureSourceState(ctx, SETTINGS, new Set());
     await put({ "src/Api/Clean.cs": "class Clean { int b; }\n" });
     const after = await captureSourceState(ctx, SETTINGS, new Set());
     if (!before.ok || !after.ok) throw new Error("state capture failed");
-    expect(before.state.statusHash).toBe(after.state.statusHash);
+    expect(before.state.untrackedHash).toBe(after.state.untrackedHash);
     expect(sourceChanges(before.state, after.state)).toEqual([
       "1 expected files changed or appeared: src/Api/Clean.cs",
     ]);
+  });
+
+  test("detects an untracked file that appears under the scan roots", async () => {
+    const ctx = realCtx();
+    const before = await captureSourceState(ctx, SETTINGS, new Set());
+    await put({ "src/Later.txt": "notes\n", ".work/scans/x.json": "{}\n" });
+    const after = await captureSourceState(ctx, SETTINGS, new Set());
+    if (!before.ok || !after.ok) throw new Error("state capture failed");
+    expect(sourceChanges(before.state, after.state)).toEqual([
+      "untracked files under the scan roots changed",
+    ]);
+  });
+
+  test("never runs a clean filter the repo's git config defines", async () => {
+    const marker = join(repo, ".git", "filter-ran");
+    await git("config", "filter.probe.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
+    await put({ ".gitattributes": "*.cs filter=probe\n" });
+    await put({ "src/Api/Clean.cs": "class Cl3an { }\n" });
+    const result = await captureSourceState(realCtx(), SETTINGS, new Set());
+    expect(result.ok).toBe(true);
+    await expect(readFile(marker, "utf8")).rejects.toThrow(/ENOENT/);
   });
 });
 

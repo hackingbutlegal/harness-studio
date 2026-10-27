@@ -85,12 +85,12 @@ The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
    naming each file. Nothing runs.
 3. `semgrep --version` fails: `not-established` ("semgrep is not installed; install it and
    re-run").
-4. Source state before: HEAD, a hash of `git status --porcelain=v1 -z` for the scan roots
-   (entries under `.work/` dropped, since the check writes there), and a SHA-256 of each
-   expected file. Expected files are `git ls-files` under `paths` (literal pathspecs) with a
-   configured extension. One that is tracked but missing on disk (deleted, or outside a
-   sparse checkout) is recorded as missing. A git failure, or no tracked file at all:
-   `not-established`.
+4. Source state before: HEAD, a hash of the untracked, not-ignored files under the scan
+   roots (`git ls-files --others --exclude-standard`, entries under `.work/` dropped, since
+   the check writes there), and a SHA-256 of each expected file. Expected files are
+   `git ls-files` under `paths` (literal pathspecs) with a configured extension. One that
+   is tracked but missing on disk (deleted, or outside a sparse checkout) is recorded as
+   missing. A git failure, or no tracked file at all: `not-established`.
 5. Regression run over the two cases. A scan error or a case Semgrep did not scan: `blocked`.
    No match on should-match, or a match on should-not-match: `failed`. The main scan does
    not run.
@@ -108,6 +108,19 @@ The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
 | `blocked`         | A scan ran and hit one of the blockers below.                              |
 | `failed`          | A drifted generated file, or a failing regression case.                    |
 | `not-established` | Not built, semgrep missing, a git failure, or no expected files.           |
+
+### Git commands
+
+The check runs git only as `git -C <repo> -c core.fsmonitor=false` followed by
+`ls-files -z -- <paths>` (tracked files, read from the index),
+`ls-files --others --exclude-standard -z -- <paths>` (untracked files, from a directory walk
+that reads the ignore files), or `rev-parse HEAD`. None of them compares worktree content
+with the index, so no repo-configured clean or smudge filter, textconv or external diff
+runs; they update no refs, so no hook runs; they use no network or pager; and fsmonitor is
+forced off. The check does not use `git status`: for a file whose stat data changed, status
+re-hashes the content through the repo's clean filter, which is a program named in the
+repo's git config. A per-file SHA-256 finds content changes instead. Semgrep may run git
+itself; for those calls only fsmonitor is forced off.
 
 The blockers are: Semgrep exit 2 or higher, any `errors[]` entry, output that is not
 Semgrep's JSON, a rule or case that changed during a scan, a match span that does not fit
@@ -162,7 +175,7 @@ outlives the run that replaced it:
 - A match is a syntactic hit, not attacker control, reachability or impact. No match is not
   proof the API is absent in forms the patterns miss.
 - Coverage counts tracked files only. Untracked files Semgrep scans can add matches, but are
-  watched by name (through `git status`), not by content.
+  watched by name (through `git ls-files --others`), not by content.
 - Changes are found by comparing before and after. A rule, case or source file that is
   edited and then restored while a scan runs is not detected.
 - Semgrep's own `extra.lines` snippet reads "requires login" in logged-out runs since

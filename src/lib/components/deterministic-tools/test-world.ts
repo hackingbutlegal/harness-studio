@@ -89,7 +89,7 @@ export function semgrepOut(results: Hit[], scanned: string[], errors: unknown[] 
 export type World = {
   files: Record<string, string>;
   tracked: string[];
-  status: string;
+  untracked: string[];
   head: string;
   semgrepInstalled: boolean;
   regression: (world: World) => RunResult;
@@ -130,10 +130,10 @@ function under(path: string, roots: string[]): boolean {
 function gitResponse(world: World, args: string[]): RunResult {
   const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "" });
   if (args.includes("rev-parse")) return ok(`${world.head}\n`);
-  if (args.includes("status")) return ok(world.status);
   if (args.includes("ls-files")) {
     const roots = args.slice(args.indexOf("--") + 1);
-    const files = world.tracked.filter((path) => under(path, roots));
+    const listed = args.includes("--others") ? world.untracked : world.tracked;
+    const files = listed.filter((path) => under(path, roots));
     return ok(files.map((path) => `${path}\0`).join(""));
   }
   return { code: 1, stdout: "", stderr: `unexpected git ${args.join(" ")}` };
@@ -172,7 +172,7 @@ export async function makeWorld(
   return {
     files,
     tracked: Object.keys(SOURCES),
-    status: "",
+    untracked: [],
     head: SHA,
     semgrepInstalled: true,
     regression: passingRegression,
