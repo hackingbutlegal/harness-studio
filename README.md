@@ -32,10 +32,14 @@ How someone uses it:
    uncertain.
 2. Confirm the settings, including three checks: the app answers, a needed tool works, and one
    harmless everyday action succeeds all the way through.
-3. Review the proposed file changes, shown before anything is written.
-4. Approve them; it writes the files into the project.
-5. Run the live test.
-6. Read the result: ready, blocked (with the reason and a next step), or not ready.
+3. Capture a baseline: one read-only survey of the code by the assistant with no harness
+   loaded, kept so later claims have something to be compared against.
+4. For each component, read the decisions it asks you to make, then review the proposed file
+   changes, shown before anything is written.
+5. Approve them; it writes the files into the project.
+6. Run the live test. For the six components that need an assistant, the studio runs your own
+   Claude Code with a spend cap and keeps the full transcript.
+7. Read the result: ready, blocked (with the reason and a next step), or not ready.
 
 A precise "blocked, here is why" is a good result: it shows exactly where things stand.
 
@@ -170,19 +174,25 @@ is read only; paste the token into the field at the top to generate or run check
 1. **Targets.** The start page lists stored targets. Under **Onboard a repo**, enter the repo's
    absolute path and choose **Detect settings**. Detection only reads the repo. Fill in
    **Task** (one sentence on what an AI agent should do in the repo; pick one of the examples
-   or write your own; for now it is only a label), choose **How the studio runs this repo**
-   (a detected compose file, or **No managed runtime** when you run it yourself or there is
-   nothing to run), review the other settings, and choose **Save target**. Readiness probes
-   are optional to save; Local Validation stays `not-established` until it has all three.
+   or write your own; it drives the baseline survey and Memory's first thread), choose **How
+   the studio runs this repo** (a detected compose file, or **No managed runtime** when you
+   run it yourself or there is nothing to run), review the other settings, and choose **Save
+   target**. The form lists the decisions Local Validation will ask for. Readiness probes are
+   optional to save; Local Validation stays `not-established` until it has all three.
 2. **Dashboard.** A target's page opens with the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of
    every built component in dependency order and writes `.work/evaluation-YYYY-MM-DD.md`.
-   **Lab** checks, starts or stops the runtime.
-3. **Component panel.** Each component has four tabs. **Learn** says what it solves and what
-   is missing. **Generate** edits the component's settings, previews every file change as a
-   diff, and writes the files only when you choose **Write**. **Evaluate** runs the live check
-   and shows Observed, Interpreted and Open questions as separate sections, plus the limit.
-   **Evidence** opens the files the check wrote under `.work/`.
+   **Baseline** shows whether Claude Code answers, captures the baseline survey (pick a model
+   from the allowed band and a budget), and compares a harnessed re-run against it; the
+   comparison lines appear under it and in the report. **Lab** checks, starts or stops the
+   runtime.
+3. **Component panel.** Each component has four tabs. **Learn** says what it solves, lists
+   the decisions to make before generating, and what is missing. **Generate** starts from an
+   example of the settings for this repo, edits them, previews every file change as a diff,
+   and writes the files only when you choose **Write**. **Evaluate** runs the live check and
+   shows Observed, Interpreted and Open questions as separate sections, plus the limit.
+   **Evidence** opens the files the check wrote under `.work/`, including the raw stream of
+   any agent run.
 
 Everything the UI shows is read from the app-owned config and the target's `.work/` files, so
 the same facts are available without the app.
@@ -392,19 +402,27 @@ curl -N "$HS/api/jobs/$JOB"
 
 ## What gets generated
 
-In the target repo, through plan and apply:
+In the target repo, through plan and apply. Every component adds one marker block to
+`<agentInstructionFile>`, replaced in place on later runs, plus its own files:
 
-| Path                     | Content                                                                           |
-| ------------------------ | --------------------------------------------------------------------------------- |
-| `<agentInstructionFile>` | A marker block for Local Validation, replaced in place on later runs (see below). |
-| `scripts/lab-up.sh`      | `<engine> compose -p <project> -f <file> up -d` (or a no-op for `no-runtime`).    |
-| `scripts/readiness.sh`   | Runs each configured probe in order (see below).                                  |
-| `scripts/stop.sh`        | `<engine> compose ... stop` for the stack you started.                            |
-| `.work/setup-record.md`  | See the `.work/` table.                                                           |
+| Component              | Files                                                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| Local Validation       | `scripts/lab-up.sh`, `scripts/readiness.sh`, `scripts/stop.sh`, `.work/setup-record.md`            |
+| External Integrations  | `scripts/gh-fact.sh`                                                                               |
+| Operational Interfaces | `scripts/<name>.sh` per command, `scripts/status.sh`, a `justfile` when none exists                |
+| Context Management     | `filters/<name>.<jq\|grep>`, `scripts/filter-<name>.sh`                                            |
+| Deterministic Tools    | `.semgrep/<id>.yml`, `.semgrep/tests/<id>/`, `scripts/scan-<id>.sh`                                |
+| Memory                 | `threads/index.md`, `threads/thr-001/index.md`, `threads/thr-001/evidence/E-001.md`                |
+| Hooks                  | `scripts/hooks/<job>.sh` and one entry in `<hooksFile>`                                            |
+| Telemetry              | `scripts/hooks/ledger-append.sh`, `scripts/decision.sh`, `.work/telemetry/schema.md`, hook entries |
+| Skills                 | `.claude/skills/<name>/SKILL.md`                                                                   |
+| Model Routing          | `.work/model-policy.json`                                                                          |
+| Security Boundaries    | `scripts/hooks/roe-deny.sh`, `scripts/hooks/roe-rules.json`, one `PreToolUse` entry                |
 
-The [generated files](docs/generated-files.md) page describes the instruction block and the
-scripts in detail, and lists what is written under `<repo>/.work/` and
-`~/.harness-studio/targets/`.
+Hook entries are merged into `<hooksFile>` by identity (event, matcher, command) without
+touching other keys. The [generated files](docs/generated-files.md) page describes each file,
+and lists what is written under `<repo>/.work/` (evidence, agent-run streams, the ledger, the
+baseline) and `~/.harness-studio/targets/`.
 
 ## Safety model
 
@@ -413,7 +431,10 @@ bind, a per-launch token with read / write / run tiers, `Host` and `Origin` chec
 content-type gate, app-owned execution config (the in-repo mirror is never read back),
 content-addressed two-phase apply, repo path containment with symlink refusal, label-scoped
 teardown (adopt vs own), a no-shell process runner with timeouts, and untrusted output treated
-as text. Each control is described with its limits in [docs/safety.md](docs/safety.md).
+as text. Agent runs add their own bounds: inline app-owned settings the run cannot edit, no
+MCP servers, a tool list, a permission mode that denies anything needing approval, a model
+band, a spend cap and a timeout; the baseline also runs read-only with every customization
+off. Each control is described with its limits in [docs/safety.md](docs/safety.md).
 
 ## Development
 

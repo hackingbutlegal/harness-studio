@@ -161,16 +161,24 @@ calls the authorization, job stream and job runner functions directly.
 src/
   instrumentation.ts       prints the per-launch token and UI link when the server starts
   app/
-    api/                   route files: onboard, plan, apply, lab, evaluate, jobs/[id]
+    api/                   route files: onboard, plan, apply, lab, evaluate, evaluate-all,
+                           baseline, jobs/[id], targets
     page.tsx, layout.tsx   start page and shell; targets/[id] and targets/[id]/[component] pages
   lib/
     api/                   handlers, JSON/HTTP mapping, lab actions, SSE stream, repo-confined fs
     adapters/              Adapter interface, compose and no-runtime adapters, readiness probes
-    components/            Component interface, registry, local-validation
+    agent/                 the Claude Code runner (stream parser, argv), model policy, run evidence,
+                           and the offline double that executes hook commands for real
+    baseline/              baseline capture and compare jobs, the survey, the report delta
+    components/            Component interface, registry, and one directory per component:
+                           local-validation, external-integrations, operational-interfaces,
+                           context-management, deterministic-tools, memory, hooks, telemetry,
+                           skills, model-routing, security-boundaries
     config/                TargetConfig schema and the app-owned store under ~/.harness-studio
     evidence/              result record and markdown rendering; process runner, target revision
     fs/                    shared atomic file write
-    generation/            marker blocks, unified diffs, content-addressed plan and apply
+    generation/            marker blocks, hooks-file merging by identity, unified diffs,
+                           content-addressed plan and apply
     jobs/                  in-process job runner with persisted state and subscriptions
     onboarding/            repo walk and draft-config detection
     report/                evaluation summary (dependency order, tuple, top gap) and report

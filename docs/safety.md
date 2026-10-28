@@ -72,3 +72,27 @@ UI:
 - **Untrusted output is text.** Probe output and target responses are truncated, have line
   terminators neutralized, and are written as bullet text. Config values containing a
   harness-studio marker are rejected so the marker block stays well-formed.
+- **Agent runs are bounded, not isolated.** Every headless Claude Code run (the baseline and
+  the six agent-dependent checks) is started with a fixed argv: `--settings` holds the
+  app-owned settings inline, so the run cannot edit the file it runs under;
+  `--setting-sources ""` and `--strict-mcp-config` keep the user's and the repo's own settings
+  and MCP servers out; `--permission-prompts none` with `--permission-mode dontAsk` denies
+  anything that would prompt; `--tools` names the few tools allowed; `--max-budget-usd` and a
+  timeout bound spend and time; the model comes from the target's routing band and a request
+  outside it is refused before anything starts. The baseline adds `--safe-mode` (no CLAUDE.md,
+  skills, plugins or hooks) and `--restricted` (no command or network tools; file tools confined
+  to the repo). None of this is a network namespace: the run is a host process as the user, and
+  a hook script runs with the user's rights. See [agent-runner](agent-runner.md).
+- **Settings are validated before a run.** In `-p` mode an invalid settings file is silently
+  ignored, which would make a hooks check pass for the wrong reason. The hook shape is
+  validated first, and a bad one is reported as `invalid-settings`, never run.
+- **Generated hook scripts are compared, never trusted.** A check compares each generated
+  script and the hooks file on disk with what `plan` generates now and reports `failed`
+  without running a file that differs. The Security Boundaries `no-settings-write` rule denies
+  writes to the hooks file, the settings files and `scripts/hooks/` through the tools the hook
+  can see.
+- **Run evidence is sensitive.** The raw stream under `.work/agent-runs/` and the ledger under
+  `.work/telemetry/` hold tool inputs and outputs. The ledger writer masks known secret shapes
+  (authorization and cookie headers, bearer tokens, `password=`, configured patterns); the
+  stream is not redacted. Both stay under `.work/`, excluded from git, and are never sent off
+  the machine. Planted or edited baseline and result files are rejected by hash.

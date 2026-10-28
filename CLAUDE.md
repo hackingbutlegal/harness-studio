@@ -1,0 +1,75 @@
+# Harness Studio
+
+Local Next.js app that generates Claude harness components into a target repo and proves each
+with a live check. Read `README.md` for what it does and `docs/development.md` for how it is
+built. This file is the short version for an agent editing the code.
+
+## What the app must never do
+
+- Claim a pass it did not observe. A check that cannot observe reports `not-established`. A
+  blocked target with a preserved reason is a good result. Observed, interpreted and open
+  questions stay in separate lists; `limit` says what the check cannot prove.
+- Run anything the target repo controls. Execution is driven only by the app-owned config in
+  `~/.harness-studio/targets/<id>.json`. A generated script on disk is compared with what
+  `plan` generates now and refused (`failed`) if it differs. The in-repo mirror
+  `.work/harness-studio.json` is never read back.
+- Write outside the repo, through a symlink, or without a plan id. Repo writes go through
+  `src/lib/api/repo-fs.ts`; evidence goes through `ctx.writeWorkFile` under `.work/`.
+- Start an agent run without bounds. Every run goes through `ctx.agent.run` with a task type,
+  a model from the band, a budget, a tool list and inline settings. Never add
+  `bypassPermissions`. Never spawn `claude` outside `src/lib/agent/claude-runner.ts`.
+- Spawn the real `claude` in a test. Tests use `fakeHost` / `unavailableHost` from
+  `src/lib/agent/fake-runner.ts`, which executes hook commands for real but fakes the model.
+
+## Layout
+
+- `src/lib/components/<name>/` is one component: `config.ts` (zod schema, wired into
+  `src/lib/config/target-config.ts`), `settings.ts`, `generate.ts`, `evaluate.ts`, `guide.ts`
+  (decisions and example settings), `index.ts`, tests. Register in
+  `src/lib/components/registry.ts`; `dependsOn` drives evaluation order and the top gap.
+- `src/lib/agent/` is the only process boundary to Claude Code. `src/lib/baseline/` captures
+  and compares the baseline. `src/lib/api/handlers.ts` and `views.ts` are framework-free;
+  route files under `src/app/api/` only parse, authorize and delegate.
+- `src/ui/` holds client components that show only what the config and `.work/` files hold.
+- Design spec and plans live outside the repo under `../docs/`; ask for the path if needed.
+
+## Gates (all must pass before a commit)
+
+```bash
+pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build
+```
+
+oxlint: complexity at most 8, at most 100 lines per function, 5 params, no `../` imports.
+TypeScript is strict with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. oxfmt
+also formats Markdown. No new dependencies without a stated reason; everything is pinned.
+
+## Conventions
+
+- Tests sit next to the code as `*.test.ts`, check behavior through public functions, and
+  cover error paths. Fake only the process, network and agent boundaries; use `mkdtemp` for
+  files. When a test exists for a path, break the code once to see it fail.
+- Docstrings on non-trivial exports say what, args, returns, throws. No commented-out code.
+  Errors name the operation, the input and a fix.
+- Docs: each component has `docs/components/<name>.md`; shared facts live in `README.md`,
+  `docs/api.md`, `docs/generated-files.md`, `docs/safety.md`, `docs/limitations.md`. Update
+  them in the same change as the code. Plain language, no superlatives.
+- Commits: imperative subject under 72 characters with a `feat:`, `fix:`, `docs:` or `chore:`
+  prefix. Work on a branch and open a PR; never push to `main`.
+- Claude Code facts that cost real runs to learn (2.1.312): use `--strict-mcp-config` or the
+  user's MCP tools make one haiku turn cost about 25 cents; `--bare` refuses an OAuth login,
+  so the baseline uses `--safe-mode`; structured output arrives as `structured_output` on the
+  result line and must be kept short, since a long answer is cut off and retried until the
+  run errors; built-in plugin hooks fire even with `--setting-sources ""`, so match generated
+  hook names rather than counting hooks.
+
+## Local testing
+
+Build, then start on a spare port so a running dev server is left alone:
+
+```bash
+pnpm build && PORT=3100 pnpm exec next start -H 127.0.0.1 -p 3100
+```
+
+Read the `harness-studio UI:` link with the token from the output. Test against a scratch
+repo, never a real one, and trash its entry from `~/.harness-studio/targets/` afterwards.
+Agent checks cost real money on the user's account: haiku, under a cent per check.
