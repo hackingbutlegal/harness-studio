@@ -1,5 +1,6 @@
 import { LEDGER_JS } from "@/lib/components/telemetry/ledger-js";
 import type { Settings } from "@/lib/components/telemetry/settings";
+import { generatedMarker } from "@/lib/generation/header";
 
 /** Repo-relative paths of the two generated scripts and the files they write. */
 export const LEDGER_SCRIPT = "scripts/hooks/ledger-append.sh";
@@ -61,6 +62,7 @@ export function ledgerAppendScript(settings: Settings): string {
 export function decisionScript(): string {
   return [
     "#!/usr/bin/env bash",
+    generatedMarker("telemetry"),
     "set -euo pipefail",
     "",
     'if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then',

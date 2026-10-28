@@ -2,6 +2,7 @@ import { BadRequestError } from "@/lib/api/errors";
 import type { DeterministicToolsConfig } from "@/lib/components/deterministic-tools/config";
 import { scanArgs } from "@/lib/components/deterministic-tools/semgrep";
 import { GIT_GUARD_ENV } from "@/lib/evidence/git";
+import { generatedMarker } from "@/lib/generation/header";
 import { shellQuote } from "@/lib/components/local-validation/scripts";
 
 export const NAME = "deterministic-tools";
@@ -80,6 +81,7 @@ export function scanScript(settings: DeterministicToolsConfig): string {
   const command = ["semgrep", ...scanArgs(paths.rule, settings.paths)].map(shellQuote).join(" ");
   return [
     "#!/usr/bin/env bash",
+    generatedMarker("deterministic-tools"),
     "set -euo pipefail",
     `# Runs Semgrep rule ${settings.rule.id} over the configured scan roots and saves the raw JSON.`,
     "# Semgrep exits 0 with or without matches. A match is not a finding.",

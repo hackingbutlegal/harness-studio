@@ -7,6 +7,7 @@ import type {
 import { shellQuote } from "@/lib/components/local-validation/scripts";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { GIT_GUARD_ENV } from "@/lib/evidence/git";
+import { generatedMarker } from "@/lib/generation/header";
 
 export const NAME = "context-management";
 
@@ -94,6 +95,7 @@ function filterStage(filter: ContextFilter): string {
 export function filterScript(filter: ContextFilter): string {
   const lines = [
     "#!/usr/bin/env bash",
+    generatedMarker(NAME),
     "set -euo pipefail",
     `# Context Management filter "${filter.name}": runs the noisy command as literal argv and`,
     `# pipes its stdout through ${filterFilePath(filter)}. stderr is not filtered.`,
