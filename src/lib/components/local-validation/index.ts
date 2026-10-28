@@ -15,6 +15,7 @@ import {
 import type { Component, EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ComponentState, ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
@@ -137,7 +138,7 @@ async function notBuilt(ctx: EvalCtx, parts: string[]): Promise<ResultRecord> {
     observed: parts.map((part) => `missing: ${part}`),
     interpreted: [message],
     openQuestions: [],
-    limit: LIMIT,
+    limit: limitFrom(ctx.cfg, LIMIT),
     evidencePaths: [],
     gap: message,
     ranAt: ctx.now().toISOString(),
@@ -184,7 +185,7 @@ async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
     observed,
     interpreted,
     openQuestions: openQuestions(state, ctx.cfg),
-    limit: blocked ? BLOCKED_LIMIT : LIMIT,
+    limit: limitFrom(ctx.cfg, blocked ? BLOCKED_LIMIT : LIMIT),
     evidencePaths: [],
     gap: gap === undefined ? null : truncate(gap.output),
     ranAt: ctx.now().toISOString(),

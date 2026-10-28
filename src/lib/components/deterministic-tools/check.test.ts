@@ -9,17 +9,44 @@ import {
   makeWorld,
   passingRegression,
   PATHS,
+  REPO,
   scanCalls,
   scanRecord,
   semgrepOut,
   SETTINGS,
   SHA,
+  STUDIO,
   type Hit,
   type World,
 } from "@/lib/components/deterministic-tools/test-world";
 
 const RUNNER = "src/Jobs/Runner.cs";
 const USERS = "src/Data/Users.cs";
+
+/** `semgrep --version` and the regression scan run in the studio folder; the rest in the repo. */
+function expectedCwd(call: World["calls"][number]): string {
+  const inStudio = call.cmd === "semgrep" || call.args.includes(PATHS.shouldMatch);
+  return inStudio ? STUDIO : REPO;
+}
+
+describe("deterministicTools.evaluate runs from the studio folder", () => {
+  test("reads the rule from the studio folder, names it in the limit and leaves the repo alone", async () => {
+    const world = await makeWorld();
+    const sources = JSON.stringify(world.files);
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("established");
+    expect(r.limit).toMatch(
+      /\. Proved from \/repo_studio with the repo added; start Claude Code there to get the same behaviour\.$/,
+    );
+    const copy = await deterministicTools.evaluate(
+      evalCtx(world, { ...cfgWith(SETTINGS), usage: "copy-into-repo" }),
+    );
+    expect(copy.limit).toMatch(
+      /\. Proved the copy in \/repo_studio; a copy you placed in the repo is not verified by this check\.$/,
+    );
+    expect(JSON.stringify(world.files)).toBe(sources);
+  });
+});
 
 describe("deterministicTools.evaluate on a complete scan", () => {
   test("full coverage is established and the matches are recorded for review", async () => {
@@ -37,9 +64,9 @@ describe("deterministicTools.evaluate on a complete scan", () => {
     );
     expect(r.limit).toMatch(/a match is not a finding/);
     expect(r.evidencePaths).toEqual([
-      `/repo/.work/${PATHS.regressionRawWork}`,
-      `/repo/.work/${PATHS.rawWork}`,
-      `/repo/.work/${PATHS.recordWork}`,
+      `/repo_studio/.work/${PATHS.regressionRawWork}`,
+      `/repo_studio/.work/${PATHS.rawWork}`,
+      `/repo_studio/.work/${PATHS.recordWork}`,
     ]);
   });
 
@@ -88,14 +115,13 @@ describe("deterministicTools.evaluate on a complete scan", () => {
     const [regression, scan] = scanCalls(world);
     expect(regression?.slice(0, 2)).toEqual(guard);
     expect(regression?.slice(-2)).toEqual([PATHS.shouldMatch, PATHS.shouldNotMatch]);
-    expect(scan?.slice(3, 7)).toEqual(["semgrep", "scan", "--config", PATHS.rule]);
+    expect(scan?.slice(3, 7)).toEqual(["semgrep", "scan", "--config", `${STUDIO}/${PATHS.rule}`]);
+    expect(regression?.slice(3, 7)).toEqual(scan?.slice(3, 7));
     expect(scan?.at(-1)).toBe("src");
     expect(world.calls.some((call) => call.cmd === "bash")).toBe(false);
     const own = world.calls.filter((call) => !call.args.includes("rev-parse"));
-    for (const call of own) {
-      expect(call.cwd).toBe("/repo");
-      expect(call.timeoutMs).toBeGreaterThan(0);
-    }
+    expect(own.map((call) => call.cwd)).toEqual(own.map(expectedCwd));
+    expect(own.every((call) => (call.timeoutMs ?? 0) > 0)).toBe(true);
     const gitCalls = world.calls.filter((call) => call.cmd === "git");
     expect(gitCalls.every((call) => call.args.includes("core.fsmonitor=false"))).toBe(true);
     const subcommands = gitCalls.map((call) => call.args.find((a) => /^[a-z][a-z-]*$/.test(a)));
@@ -108,7 +134,7 @@ describe("deterministicTools.evaluate on a complete scan", () => {
     const world = await makeWorld({}, cfg);
     world.tracked.push(PATHS.shouldMatch, PATHS.shouldNotMatch);
     world.scan = (w) => {
-      const own = hit(PATHS.shouldMatch, w.files[PATHS.shouldMatch] ?? "", 'Process.Start("ls")');
+      const own = hit(PATHS.shouldMatch, w.studio[PATHS.shouldMatch] ?? "", 'Process.Start("ls")');
       const out = JSON.parse(fullScan(w).stdout) as { results: unknown[] };
       const scanned = Object.keys(w.files).filter((p) => p.endsWith(".cs") && !p.startsWith("."));
       return semgrepOut([...(out.results as never[]), own], scanned);
@@ -259,7 +285,7 @@ describe("deterministicTools.evaluate when Semgrep's inputs change during a scan
     const world = await makeWorld();
     world.scan = (w) => {
       const out = fullScan(w);
-      w.files[PATHS.rule] = `${w.files[PATHS.rule] ?? ""}# edited\n`;
+      w.studio[PATHS.rule] = `${w.studio[PATHS.rule] ?? ""}# edited\n`;
       return out;
     };
     const r = await deterministicTools.evaluate(evalCtx(world));
@@ -277,7 +303,7 @@ describe("deterministicTools.evaluate when Semgrep's inputs change during a scan
     const world = await makeWorld();
     world.regression = (w) => {
       const out = passingRegression(w);
-      w.files[PATHS.shouldNotMatch] = 'class X { void R() { Process.Start("ls"); } }\n';
+      w.studio[PATHS.shouldNotMatch] = 'class X { void R() { Process.Start("ls"); } }\n';
       return out;
     };
     const r = await deterministicTools.evaluate(evalCtx(world));

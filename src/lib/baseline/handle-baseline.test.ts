@@ -74,7 +74,7 @@ function defaultScript(req: AgentRunRequest): FakeScript {
   return {
     toolCalls: [
       { name: "Read", input: { file_path: "threads/index.md" } },
-      { name: "Read", input: { file_path: join(repo, "scripts/readiness.sh") } },
+      { name: "Read", input: { file_path: join(studio, "scripts/readiness.sh") } },
     ],
     structuredOutput: SURVEY_B,
     costUsd: 0.02,
@@ -408,7 +408,12 @@ describe("handleBaseline compare", () => {
       tools: base?.tools,
       safeMode: false,
       restricted: true,
+      cwd: studio,
+      addDirs: [repo],
+      workDir: join(studio, ".work"),
     });
+    expect(base).toMatchObject({ cwd: repo, workDir: join(studio, ".work") });
+    expect(base?.addDirs).toBeUndefined();
     expect(harnessed?.settings).toEqual({ hooks: HOOKS.hooks });
     const rel = ".work/baseline/comparison-2026-10-28T09-30-00.000Z.json";
     const text = await readFile(join(studio, rel), "utf8");

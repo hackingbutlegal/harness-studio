@@ -26,6 +26,7 @@ import {
 } from "@/lib/components/skills/settings";
 import type { EvalCtx } from "@/lib/components/types";
 import { targetRevision, type RunResult } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 
 const MAX_OUTPUT_CHARS = 500;
@@ -46,6 +47,7 @@ async function finish(ctx: EvalCtx, outcome: Outcome): Promise<ResultRecord> {
   return {
     component: NAME,
     ...outcome,
+    limit: limitFrom(ctx.cfg, outcome.limit),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };
@@ -190,7 +192,7 @@ async function summarize(ctx: EvalCtx, settings: Settings, run: Run, outcome: Ou
 }
 
 async function runEval(ctx: EvalCtx, settings: Settings, skill: string): Promise<Outcome> {
-  const workDir = join(ctx.cfg.repoPath, ".work");
+  const workDir = join(ctx.cfg.studioPath, ".work");
   const written: string[] = [];
   for (const file of scaffoldFiles(settings, skill)) {
     written.push(await ctx.writeWorkFile(file.rel, file.content));

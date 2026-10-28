@@ -20,6 +20,7 @@ import {
 import type { Component, EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
@@ -143,10 +144,12 @@ async function record(
     observed: evidence.observed,
     interpreted: outcome.interpreted,
     openQuestions: outcome.openQuestions,
-    limit:
+    limit: limitFrom(
+      ctx.cfg,
       settings === undefined
         ? "nothing was checked: the component has no config"
         : limitFor(settings),
+    ),
     evidencePaths,
     gap: outcome.gap,
     ranAt: ctx.now().toISOString(),

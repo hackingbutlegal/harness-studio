@@ -127,7 +127,7 @@ function harness(
     writeWorkFile: async (rel, content) => {
       written[rel] = content;
       files[`.work/${rel}`] = content;
-      return `/repo/.work/${rel}`;
+      return `/repo_studio/.work/${rel}`;
     },
     now: () => NOW,
     agent: unavailableHost(),
@@ -361,13 +361,17 @@ describe("externalIntegrations.evaluate established", () => {
     );
     expect(r.openQuestions.join(" ")).toMatch(/origin remote, which the repo itself controls/);
     expect(r.evidencePaths).toEqual([
-      "/repo/.work/integrations/github-repo.response.txt",
-      "/repo/.work/integrations/github-repo.json",
-      "/repo/.work/integrations/github-repo.md",
+      "/repo_studio/.work/integrations/github-repo.response.txt",
+      "/repo_studio/.work/integrations/github-repo.json",
+      "/repo_studio/.work/integrations/github-repo.md",
     ]);
     const fetch = calls.find((c) => c.cmd === "curl" && c.args[0] === "-q");
     expect(fetch?.args).toEqual(fetchArgs("octo/hello"));
     expect(fetch?.opts).toEqual({ cwd: "/repo", timeoutMs: 30_000 });
+    expect(r.limit).toMatch(
+      /\. Proved from \/repo_studio with the repo added; start Claude Code there to get the same behaviour\.$/,
+    );
+    expect(Object.keys(written).every((rel) => !rel.startsWith("/"))).toBe(true);
     expect(JSON.parse(written["integrations/github-repo.json"] ?? "")).toEqual({
       question: QUESTION,
       source_url: "https://api.github.com/repos/octo/hello",
@@ -544,7 +548,7 @@ describe("externalIntegrations.evaluate saving the record", () => {
     expect(r.observed).toContain(
       "GET https://api.github.com/repos/octo/hello at " + "2026-10-27T12:00:00.000Z: HTTP 200",
     );
-    expect(r.evidencePaths).toEqual(["/repo/.work/integrations/github-repo.response.txt"]);
+    expect(r.evidencePaths).toEqual(["/repo_studio/.work/integrations/github-repo.response.txt"]);
     expect(r.targetRevision).toBe(SHA);
   });
 

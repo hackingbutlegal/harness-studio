@@ -21,6 +21,7 @@ import {
 import type { Component, EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
@@ -161,6 +162,7 @@ async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
   return {
     component: NAME,
     ...outcome,
+    limit: limitFrom(ctx.cfg, outcome.limit),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };

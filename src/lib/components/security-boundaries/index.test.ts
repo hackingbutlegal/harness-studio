@@ -330,7 +330,7 @@ describe("the instruction block", () => {
 describe("missing", () => {
   test("names every absent file in a fresh repo, and nothing in a built one", async () => {
     const fresh = await world(null);
-    const ctx = genCtx(fresh.dir, cfgFor(fresh.dir, SETTINGS));
+    const ctx = genCtx(fresh.dir, cfgFor(fresh.repo, SETTINGS));
     expect(await securityBoundaries.missing(ctx)).toEqual([
       "CLAUDE.md (no security-boundaries marker block)",
       "scripts/hooks/roe-deny.sh",
@@ -353,7 +353,7 @@ describe("missing", () => {
 
   test("does not need the config entry", async () => {
     const built = await world(null);
-    const parts = await securityBoundaries.missing(genCtx(built.dir, cfgFor(built.dir, null)));
+    const parts = await securityBoundaries.missing(genCtx(built.dir, cfgFor(built.repo, null)));
     expect(parts).toHaveLength(4);
   });
 });

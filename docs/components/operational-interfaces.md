@@ -95,9 +95,9 @@ not prove.
 ## Live check
 
 Evaluate first checks that the component is built, then compares every generated file
-(scripts, justfile and the marker block) with what the app-owned config generates now. Nothing
-runs if any file differs. Otherwise it runs, with the repo as working directory and a 30 second
-timeout:
+(scripts, justfile and the marker block) in the studio folder with what the app-owned config
+generates now. Nothing runs if any file differs. Otherwise it runs, with the repo as working
+directory, `$0` set to the recipe's path in the studio folder, and a 30 second timeout:
 
 1. `scripts/status.sh`, and compares its output with the result files of the five registered
    components: each record's line must appear. A result file that is not a readable record has

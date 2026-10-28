@@ -76,7 +76,7 @@ async function trackedFiles(
 
 async function contentHash(ctx: EvalCtx, path: string): Promise<string | null> {
   try {
-    const content = await ctx.readFile(path);
+    const content = await ctx.readTarget(path);
     return content === null ? null : sha256(content);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

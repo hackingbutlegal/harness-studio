@@ -40,3 +40,20 @@ export const USAGE_SUMMARY: Record<UsageMode, string> = {
     "Copy the files you approve from the studio folder into the repo yourself; the app never " +
     "writes there, and checks prove the studio copy, not the one in the repo.",
 };
+
+/**
+ * Where a harness check's agent run lives: the studio folder as the working directory, so
+ * the generated CLAUDE.md, hooks and skills load from there; the repo added with `--add-dir`;
+ * and the stream and ledger under `<studio>/.work`.
+ */
+export function harnessRunDirs(cfg: { repoPath: string; studioPath: string }): {
+  cwd: string;
+  addDirs: readonly string[];
+  workDir: string;
+} {
+  return {
+    cwd: cfg.studioPath,
+    addDirs: [cfg.repoPath],
+    workDir: join(cfg.studioPath, ".work"),
+  };
+}

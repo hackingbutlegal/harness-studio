@@ -83,13 +83,13 @@ book's procedure:
 Evaluate is behavioral. It first checks the config, that every generated file exists, and that
 each equals what plan generates now (a file that differs is never wrapped or run). It then
 asks `ctx.agent.availability()`. With all of that in order it scaffolds a throwaway plugin
-under `.work/skills-eval/plugin/` and runs `claude plugin eval` over it through the process
-runner (10 minute timeout):
+under the studio folder's `.work/skills-eval/plugin/` and runs `claude plugin eval` over it
+through the process runner, from that folder (10 minute timeout):
 
 ```text
 .work/skills-eval/plugin/
   .claude-plugin/plugin.json                       {"name": "harness-studio-skills-eval", ...}
-  skills/<name>/SKILL.md                           exact copy of the repo file
+  skills/<name>/SKILL.md                           exact copy of the generated file
   evals/should-trigger/prompt.md
   evals/should-trigger/graders/skill-used.md
   evals/should-not-trigger/prompt.md

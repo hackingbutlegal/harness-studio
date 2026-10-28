@@ -1,7 +1,7 @@
 /**
- * Test support for Deterministic Tools: an in-memory repo, a fake `Runner` that answers git
- * and semgrep calls, and builders for Semgrep's JSON output. Only the process and
- * filesystem boundary is faked; every check runs through the real component.
+ * Test support for Deterministic Tools: an in-memory repo and studio folder, a fake `Runner`
+ * that answers git and semgrep calls, and builders for Semgrep's JSON output. Only the
+ * process and filesystem boundary is faked; every check runs through the real component.
  */
 import { unavailableHost } from "@/lib/agent/fake-runner";
 import { deterministicTools } from "@/lib/components/deterministic-tools";
@@ -17,12 +17,14 @@ import type { RunResult, Runner } from "@/lib/evidence/git";
 export const SHA = "0123456789abcdef0123456789abcdef01234567";
 export const SETTINGS = EXAMPLE_CONFIG;
 export const PATHS = artifactPaths(SETTINGS);
+export const REPO = "/repo";
+export const STUDIO = "/repo_studio";
 
 export function cfgWith(settings: DeterministicToolsConfig | undefined): TargetConfig {
   return {
     id: "demo",
-    repoPath: "/repo",
-    studioPath: "/repo_studio",
+    repoPath: REPO,
+    studioPath: STUDIO,
     usage: "run-from-studio",
     label: "Demo",
     task: "inventory process and raw SQL calls",
@@ -90,7 +92,10 @@ export function semgrepOut(results: Hit[], scanned: string[], errors: unknown[] 
 }
 
 export type World = {
+  /** The target repo's files: the sources the scan covers. */
   files: Record<string, string>;
+  /** The studio folder's files: the instruction file, the rule, its cases and the script. */
+  studio: Record<string, string>;
   tracked: string[];
   untracked: string[];
   head: string;
@@ -102,7 +107,7 @@ export type World = {
 };
 
 export function passingRegression(world: World): RunResult {
-  const content = world.files[PATHS.shouldMatch] ?? "";
+  const content = world.studio[PATHS.shouldMatch] ?? "";
   return semgrepOut(
     [hit(PATHS.shouldMatch, content, 'Process.Start("ls")')],
     [PATHS.shouldMatch, PATHS.shouldNotMatch],
@@ -162,22 +167,23 @@ export function genCtx(files: Record<string, string>, cfg = cfgWith(SETTINGS)): 
   return {
     cfg,
     readFile: async (p) => files[p] ?? null,
-    readTarget: async (p) => files[p] ?? null,
+    readTarget: async () => null,
   };
 }
 
-/** A repo with SOURCES tracked and, unless `built` is false, the plan applied. */
+/** A repo with SOURCES tracked and a studio folder with the plan applied when configured. */
 export async function makeWorld(
   overrides: Partial<World> = {},
   cfg = cfgWith(SETTINGS),
 ): Promise<World> {
-  const files: Record<string, string> = { ...SOURCES, "CLAUDE.md": "# Demo\n" };
+  const studio: Record<string, string> = { "CLAUDE.md": "# Demo\n" };
   if (cfg.components?.["deterministic-tools"] !== undefined) {
-    const plan = await deterministicTools.plan(genCtx(files, cfg));
-    for (const change of plan.changes) files[change.path] = change.after;
+    const plan = await deterministicTools.plan(genCtx(studio, cfg));
+    for (const change of plan.changes) studio[change.path] = change.after;
   }
   return {
-    files,
+    files: { ...SOURCES },
+    studio,
     tracked: Object.keys(SOURCES),
     untracked: [],
     head: SHA,
@@ -200,11 +206,11 @@ export function evalCtx(world: World, cfg = cfgWith(SETTINGS)): EvalCtx {
       readiness: async () => [],
     },
     run: runnerFor(world),
-    readFile: async (p) => world.files[p] ?? null,
+    readFile: async (p) => world.studio[p] ?? null,
     readTarget: async (p) => world.files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       world.written[rel] = content;
-      return `/repo/.work/${rel}`;
+      return `${STUDIO}/.work/${rel}`;
     },
     now: () => new Date("2026-10-27T12:00:00.000Z"),
     agent: unavailableHost(),

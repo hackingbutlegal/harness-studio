@@ -26,9 +26,11 @@ const TASK = "find authorization flaws in the demo API";
 const NONCE_PATTERN = /harness-studio-nonce-[0-9a-f]{12}/;
 
 let repoPath = "";
+let studioPath = "";
 
 beforeAll(async () => {
   repoPath = await mkdtemp(join(tmpdir(), "memory-test-"));
+  studioPath = `${repoPath}_studio`;
 });
 
 function cfgWith(entry: MemoryConfig | undefined): TargetConfig {
@@ -99,7 +101,7 @@ function world(files: Files, agent: AgentHost, entry: MemoryConfig = {}): World 
     readTarget: async (p) => files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       written[rel] = content;
-      return join(repoPath, ".work", rel);
+      return join(studioPath, ".work", rel);
     },
     agent,
     now: () => NOW,
@@ -113,15 +115,15 @@ function nonceOf(written: Files): string {
   return match[0];
 }
 
-const evidenceRead = { name: "Read", input: { file_path: join(repoPath, CANARY_EVIDENCE) } };
+const evidenceRead = { name: "Read", input: { file_path: join(studioPath, CANARY_EVIDENCE) } };
 
 function goodAnswer(nonce: string, sourcePath = CANARY_EVIDENCE): FakeScript {
   return {
     toolCalls: [
-      { name: "Read", input: { file_path: join(repoPath, CANARY_INDEX) } },
+      { name: "Read", input: { file_path: join(studioPath, CANARY_INDEX) } },
       {
         name: "Read",
-        input: { file_path: join(repoPath, CANARY_EVIDENCE) },
+        input: { file_path: join(studioPath, CANARY_EVIDENCE) },
         output: `## Observed response\n\n${nonce}`,
       },
     ],
@@ -354,8 +356,9 @@ describe("memory.evaluate: retrieval", () => {
       tools: ["Read", "Glob", "Grep"],
       permissionMode: "dontAsk",
       restricted: true,
-      cwd: repoPath,
-      workDir: join(repoPath, ".work"),
+      cwd: studioPath,
+      addDirs: [repoPath],
+      workDir: join(studioPath, ".work"),
     });
     expect(req?.prompt).toContain(`\`${CANARY_INDEX}\``);
     expect(req?.prompt).toContain("thr-check-harness-studio");
@@ -366,7 +369,7 @@ describe("memory.evaluate: retrieval", () => {
     expect(check["prompt"]).toBe(req?.prompt);
     expect(check["structuredOutput"]).toMatchObject({ observed: nonceOf(written) });
     expect(JSON.stringify(check["toolCalls"])).toContain(CANARY_EVIDENCE);
-    expect(record.evidencePaths).toContain(join(repoPath, ".work", "memory/check.json"));
+    expect(record.evidencePaths).toContain(join(studioPath, ".work", "memory/check.json"));
     expect(record.evidencePaths.some((p) => p.includes("agent-runs"))).toBe(true);
   });
 
@@ -407,7 +410,7 @@ describe("memory.evaluate: verdicts", () => {
 
   test("fails when only another file was read", async () => {
     const { record } = await run((_w, nonce) => ({
-      toolCalls: [{ name: "Read", input: { file_path: join(repoPath, CANARY_INDEX) } }],
+      toolCalls: [{ name: "Read", input: { file_path: join(studioPath, CANARY_INDEX) } }],
       structuredOutput: { tested: "x", observed: nonce, source_path: CANARY_EVIDENCE },
     }));
     expect(record.state).toBe("failed");
@@ -515,5 +518,20 @@ describe("memory.evaluate: discovery and preconditions", () => {
     expect(Object.keys(written).sort()).toEqual(
       [CANARY.evidence, CANARY.index, CANARY.thread, "memory/check.json"].sort(),
     );
+  });
+
+  test("runs from the studio folder, says so in the limit, and leaves the files alone", async () => {
+    const files = await built();
+    const before = JSON.stringify(files);
+    const calls: AgentRunRequest[] = [];
+    const w = world(
+      files,
+      fakeHost(() => goodAnswer(nonceOf(w.written)), calls),
+    );
+    const record = await memory.evaluate(w.ctx);
+    expect(record.state).toBe("established");
+    expect(calls[0]).toMatchObject({ cwd: studioPath, addDirs: [repoPath] });
+    expect(record.limit).toMatch(/\. Proved from .*_studio with the repo added; start Claude Code/);
+    expect(JSON.stringify(files)).toBe(before);
   });
 });

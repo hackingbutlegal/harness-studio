@@ -1,5 +1,3 @@
-import { join } from "node:path";
-
 import type { AgentRunResult } from "@/lib/agent/types";
 import {
   answerFromLedger,
@@ -14,6 +12,7 @@ import { LIMIT, notEstablished, truncate, type Outcome } from "@/lib/components/
 import { LEDGER_PATH } from "@/lib/components/telemetry/script";
 import type { Settings } from "@/lib/components/telemetry/settings";
 import type { EvalCtx } from "@/lib/components/types";
+import { harnessRunDirs } from "@/lib/config/studio";
 import { mergeHooks } from "@/lib/generation/hooks-file";
 
 const PROMPT =
@@ -125,15 +124,13 @@ type Run = {
 };
 
 async function runAgent(ctx: EvalCtx, settings: Settings): Promise<Run | string> {
-  const { repoPath } = ctx.cfg;
   const before = countLines(await readLedger(ctx));
   let result: AgentRunResult;
   try {
     result = await ctx.agent.run({
       purpose: "telemetry-check",
       taskType: "harness-check",
-      cwd: repoPath,
-      workDir: join(repoPath, ".work"),
+      ...harnessRunDirs(ctx.cfg),
       prompt: PROMPT,
       model: ctx.agent.modelFor("harness-check"),
       maxBudgetUsd: BUDGET_USD,

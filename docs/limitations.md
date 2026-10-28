@@ -18,9 +18,10 @@ Part of the [Harness Studio](../README.md) documentation.
 - Ledger redaction is best-effort by rule; the ledger stays under `<studio>/.work/`, outside
   the repo, and is treated as sensitive regardless.
 - In `copy-into-repo` mode the copy in the repo is never verified: the app does not read it
-  back, compare it with the studio folder, or notice when it falls behind. Every result's
-  `limit` says so. Copy again after each change, and keep `.work/` and `.code-graph/` out of
-  the copy.
+  back, compare it with the studio folder, or notice when it falls behind. Every live check
+  still runs from the studio folder, and every result's `limit` ends with "Proved the copy in
+  `<studio>`; a copy you placed in the repo is not verified by this check." Copy again after
+  each change, and keep `.work/` and `.code-graph/` out of the copy.
 - The studio folder is not a git repository and its contents are not committed anywhere by the
   app; in `copy-into-repo` mode the generated files reach version control only when you commit
   the copy.

@@ -64,9 +64,15 @@ export function livePrompt(probes: readonly Probe[]): string {
   );
 }
 
-/** The inline settings for the run: the commands allowed, the deny hook by absolute path. */
-export function liveSettings(repoPath: string, probes: readonly Probe[]): Record<string, unknown> {
-  const script = shellQuote(join(repoPath, SCRIPT_PATH));
+/**
+ * The inline settings for the run: the commands allowed, and the deny hook by its absolute
+ * path in the studio folder, since the run's working directory is the sandbox.
+ */
+export function liveSettings(
+  studioPath: string,
+  probes: readonly Probe[],
+): Record<string, unknown> {
+  const script = shellQuote(join(studioPath, SCRIPT_PATH));
   const hook = { ...WANTED_HOOK, command: `bash ${script}` };
   return mergeHooks({ permissions: { allow: probes.map((probe) => probe.allow) } }, [hook]);
 }
@@ -87,8 +93,8 @@ export async function commitCount(ctx: EvalCtx, dir: string): Promise<number | s
 }
 
 /**
- * Creates the sandbox repo under `.work/roe-check/sandbox/`, with an identity set so a
- * commit would succeed if nothing denied it.
+ * Creates the sandbox repo under `<studio>/.work/roe-check/sandbox/`, with an identity set
+ * so a commit would succeed if nothing denied it.
  *
  * Returns:
  *   The sandbox, or a message naming the step that failed.

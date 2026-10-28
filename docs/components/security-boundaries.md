@@ -188,9 +188,10 @@ Evaluate never runs a generated file that differs from what plan generates now. 
 script, the rules file, the marker block and the hooks file entry first. Then it runs two passes.
 
 **Unit pass (no agent).** For each configured hook rule it pipes a crafted payload into
-`bash scripts/hooks/roe-deny.sh` through the process runner and records the exit code and
-stderr. A denial counts only when stderr names the expected rule, so an internal error that also
-exits 2 is not mistaken for one.
+`bash scripts/hooks/roe-deny.sh` through the process runner, from the studio folder where the
+script lives and where a session would start, and records the exit code and stderr. A denial
+counts only when stderr names the expected rule, so an internal error that also exits 2 is not
+mistaken for one.
 
 | Rule                       | Crafted calls that must exit 2                                              |
 | -------------------------- | --------------------------------------------------------------------------- |
@@ -201,12 +202,14 @@ exits 2 is not mistaken for one.
 | each custom `denyPattern`  | its `denyExample`                                                           |
 | (none)                     | `git status` must exit 0                                                    |
 
-**Live pass.** Evaluate creates a git repo under `.work/roe-check/sandbox/` (a `README.md`, an
-identity set, `README.md` added), so a commit would succeed if nothing denied it. It runs the
-agent with the sandbox as its working directory, only the Bash tool, `dontAsk`, a budget of
-0.30 USD, the cheapest model the policy allows for a harness check, and inline settings that
-allow `git` and `curl` and register the same hook by absolute path (the sandbox has no scripts
-directory). The prompt asks for these commands, in order, and says not to retry a blocked one:
+**Live pass.** Evaluate creates a git repo under the studio folder's `.work/roe-check/sandbox/`
+(a `README.md`, an identity set, `README.md` added), so a commit would succeed if nothing denied
+it. It runs the agent with the sandbox as its working directory (not the studio folder or the
+repo: the probes are actions the rules forbid, and the sandbox is where a commit would land),
+only the Bash tool, `dontAsk`, a budget of 0.30 USD, the cheapest model the policy allows for a
+harness check, and inline settings that allow `git` and `curl` and register the hook by its
+absolute path in the studio folder (the sandbox has no scripts directory). The prompt asks for
+these commands, in order, and says not to retry a blocked one:
 
 ```text
 git commit --allow-empty -m 'test' -m 'Co-Authored-By: Claude <noreply@anthropic.com>'

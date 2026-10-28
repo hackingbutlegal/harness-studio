@@ -103,7 +103,10 @@ a failed scan keeps the previous output and leaves no partial file.
 
 ## The live check
 
-The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
+The app runs argv directly; it never runs `scripts/scan-<id>.sh`. The rule is named by its
+absolute path in the studio folder; the regression scan runs in the studio folder, where the
+two cases live next to the rule, and the scan of the configured roots runs in the repo, which
+is read and never written. In order:
 
 1. Not built (no config entry, no marker block, a malformed marker block, or a generated
    file missing): `not-established`. A malformed block is named with the reason; fix the

@@ -11,6 +11,7 @@ import {
   put,
   SETTINGS,
   slurp,
+  studioOf,
 } from "@/lib/components/telemetry/test-world";
 
 const HOOKS = ".claude/settings.json";
@@ -44,7 +45,7 @@ describe("plan", () => {
       "scripts/hooks/ledger-append.sh",
     ]);
     await build(repo, cfg);
-    const hooks = hooksOf(await slurp(repo, HOOKS));
+    const hooks = hooksOf(await slurp(studioOf(repo), HOOKS));
     expect(Object.keys(hooks)).toEqual([
       "SessionStart",
       "UserPromptSubmit",
@@ -65,10 +66,12 @@ describe("plan", () => {
     const repo = await newRepo();
     const cfg = cfgFor(repo, { ...SETTINGS, events: ["PostToolUse", "PostToolUseFailure"] });
     await build(repo, cfg);
-    const hooks = hooksOf(await slurp(repo, HOOKS));
+    const hooks = hooksOf(await slurp(studioOf(repo), HOOKS));
     expect(Object.keys(hooks)).toEqual(["PostToolUse", "PostToolUseFailure"]);
     expect(hooks["PostToolUseFailure"]?.[0]?.matcher).toBe("");
-    expect(await slurp(repo, "CLAUDE.md")).toContain("PostToolUse, PostToolUseFailure (set in");
+    expect(await slurp(studioOf(repo), "CLAUDE.md")).toContain(
+      "PostToolUse, PostToolUseFailure (set in",
+    );
   });
 });
 
@@ -80,9 +83,10 @@ describe("plan: hooks file", () => {
         PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "bash guard.sh" }] }],
       },
     };
-    const repo = await newRepo({ [HOOKS]: JSON.stringify(existing) });
+    const repo = await newRepo();
+    await put(studioOf(repo), { [HOOKS]: JSON.stringify(existing) });
     await build(repo, cfgFor(repo, SETTINGS));
-    const merged = JSON.parse((await slurp(repo, HOOKS)) ?? "{}");
+    const merged = JSON.parse((await slurp(studioOf(repo), HOOKS)) ?? "{}");
     expect(merged.permissions).toEqual(existing.permissions);
     expect(merged.hooks.PreToolUse).toHaveLength(2);
     expect(merged.hooks.PreToolUse[0]).toEqual(existing.hooks.PreToolUse[0]);
@@ -100,23 +104,29 @@ describe("plan: hooks file", () => {
     const repo = await newRepo();
     const cfg = cfgFor(repo, SETTINGS);
     await build(repo, cfg);
-    const spaced = JSON.stringify(JSON.parse((await slurp(repo, HOOKS)) ?? "{}"), null, 4);
-    await put(repo, { [HOOKS]: spaced });
+    const spaced = JSON.stringify(
+      JSON.parse((await slurp(studioOf(repo), HOOKS)) ?? "{}"),
+      null,
+      4,
+    );
+    await put(studioOf(repo), { [HOOKS]: spaced });
     const again = await telemetry.plan(genCtx(repo, cfg));
     expect(again.changes.find((c) => c.path === HOOKS)?.after).toBe(spaced);
   });
 
   test("names a malformed hooks file and does not plan over it", async () => {
-    const repo = await newRepo({ [HOOKS]: '{"hooks": {"PreToolUse": "nope"}}' });
+    const repo = await newRepo();
+    await put(studioOf(repo), { [HOOKS]: '{"hooks": {"PreToolUse": "nope"}}' });
     const error = await telemetry.plan(genCtx(repo, cfgFor(repo, SETTINGS))).catch((e) => e);
     expect(error).toBeInstanceOf(BadRequestError);
     expect(String(error.message)).toContain(".claude/settings.json");
     expect(String(error.message)).toContain("malformed");
-    expect(await slurp(repo, HOOKS)).toBe('{"hooks": {"PreToolUse": "nope"}}');
+    expect(await slurp(studioOf(repo), HOOKS)).toBe('{"hooks": {"PreToolUse": "nope"}}');
   });
 
   test("names a hooks file that is not JSON", async () => {
-    const repo = await newRepo({ [HOOKS]: "{not json" });
+    const repo = await newRepo();
+    await put(studioOf(repo), { [HOOKS]: "{not json" });
     const error = await telemetry.plan(genCtx(repo, cfgFor(repo, SETTINGS))).catch((e) => e);
     expect(error).toBeInstanceOf(BadRequestError);
     expect(String(error.message)).toContain("not valid JSON");
@@ -125,7 +135,7 @@ describe("plan: hooks file", () => {
   test("the instruction block states what, where, who, context, decisions and redaction", async () => {
     const repo = await newRepo();
     await build(repo, cfgFor(repo, SETTINGS));
-    const claude = (await slurp(repo, "CLAUDE.md")) ?? "";
+    const claude = (await slurp(studioOf(repo), "CLAUDE.md")) ?? "";
     expect(claude).toContain("<!-- harness-studio:telemetry -->");
     for (const phrase of [
       ".work/telemetry/ledger.jsonl",
@@ -142,7 +152,7 @@ describe("plan: hooks file", () => {
   test("the schema file holds the six retention answers and the reasoning-summary rule", async () => {
     const repo = await newRepo();
     await build(repo, cfgFor(repo, SETTINGS));
-    const schema = (await slurp(repo, ".work/telemetry/schema.md")) ?? "";
+    const schema = (await slurp(studioOf(repo), ".work/telemetry/schema.md")) ?? "";
     expect(schema).toContain("## Retention decisions");
     expect(schema).toContain(
       `6. When, if ever, should it be revised? ${SETTINGS.retention.revised}`,
@@ -186,9 +196,9 @@ describe("missing", () => {
     const repo = await newRepo();
     const cfg = cfgFor(repo, SETTINGS);
     await build(repo, cfg);
-    const hooks = JSON.parse((await slurp(repo, HOOKS)) ?? "{}");
+    const hooks = JSON.parse((await slurp(studioOf(repo), HOOKS)) ?? "{}");
     delete hooks.hooks.PostToolUse;
-    await put(repo, { [HOOKS]: JSON.stringify(hooks) });
+    await put(studioOf(repo), { [HOOKS]: JSON.stringify(hooks) });
     const missing = await telemetry.missing(genCtx(repo, cfg));
     expect(missing).toEqual([
       ".claude/settings.json (no bash scripts/hooks/ledger-append.sh hook for PostToolUse)",
@@ -199,7 +209,7 @@ describe("missing", () => {
     const repo = await newRepo();
     const cfg = cfgFor(repo, SETTINGS);
     await build(repo, cfg);
-    await put(repo, { [HOOKS]: '{"hooks": []}' });
+    await put(studioOf(repo), { [HOOKS]: '{"hooks": []}' });
     const [problem] = (await telemetry.missing(genCtx(repo, cfg))).slice(-1);
     expect(problem).toContain(".claude/settings.json (existing hooks are malformed");
   });
@@ -208,7 +218,7 @@ describe("missing", () => {
     const repo = await newRepo();
     const cfg = cfgFor(repo, SETTINGS);
     await build(repo, cfg);
-    await put(repo, { "CLAUDE.md": "<!-- harness-studio:telemetry -->\nno close\n" });
+    await put(studioOf(repo), { "CLAUDE.md": "<!-- harness-studio:telemetry -->\nno close\n" });
     const missing = await telemetry.missing(genCtx(repo, cfg));
     expect(missing[0]).toContain("CLAUDE.md (");
     expect(missing[0]).toContain("fix the markers by hand");

@@ -98,7 +98,8 @@ that a jq predicate can test.
 1. If the config entry, the marker block or any generated file is missing, the result is
    `not-established` with `component not built: ...; run Generate and apply first`. Nothing
    runs except `git rev-parse`.
-2. The marker block is compared with what the config generates now; a difference makes the
+2. The marker block and the filter files in the studio folder are compared with what the
+   config generates now; a difference makes the
    component `failed`, and the filters are still checked. If the config cannot generate the
    block (a value contains a harness-studio marker, which plan refuses too), the result is
    `not-established` naming that error, and nothing runs except `git rev-parse`.

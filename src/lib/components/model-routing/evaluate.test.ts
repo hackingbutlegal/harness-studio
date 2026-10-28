@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -15,22 +14,27 @@ import type { AgentRunRequest, AgentRunner } from "@/lib/agent/types";
 import { EXAMPLE_CONFIG, type ModelRoutingConfig } from "@/lib/components/model-routing/config";
 import { modelRouting } from "@/lib/components/model-routing";
 import { built, cfgWith, evalCtx } from "@/lib/components/model-routing/test-world";
+import { newWorldDirs, snapshotDir } from "@/lib/components/test-world-dirs";
 
 const LEDGER = ".work/telemetry/ledger.jsonl";
 const POLICY = ".work/model-policy.json";
 
+let root: string;
+let repo: string;
+/** The studio folder, where the generated files, the ledger and the evidence live. */
 let dir: string;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "model-routing-"));
+  ({ root, repo, studio: dir } = await newWorldDirs("model-routing"));
+  await writeFile(join(repo, "README.md"), "# Demo\n");
 });
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true });
 });
 
 async function run(agent: AgentHost, entry: ModelRoutingConfig = EXAMPLE_CONFIG) {
-  const ctx = await evalCtx(dir, await built(cfgWith(entry, dir)), agent, entry);
+  const ctx = await evalCtx(repo, await built(cfgWith(entry, repo)), agent, entry);
   return modelRouting.evaluate(ctx);
 }
 
@@ -69,6 +73,7 @@ describe("model routing evaluation", () => {
         maxBudgetUsd: 0.1,
         prompt: "Reply with the single word ok.",
         cwd: dir,
+        addDirs: [repo],
         workDir: join(dir, ".work"),
       });
     }
@@ -205,7 +210,7 @@ describe("model routing evaluation: gaps", () => {
   });
 
   test("not-established when the component is not built", async () => {
-    const ctx = await evalCtx(dir, { "CLAUDE.md": "# Demo\n" }, fakeHost({}));
+    const ctx = await evalCtx(repo, { "CLAUDE.md": "# Demo\n" }, fakeHost({}));
     const record = await modelRouting.evaluate(ctx);
     expect(record.state).toBe("not-established");
     expect(record.gap).toContain("component not built");
@@ -213,7 +218,7 @@ describe("model routing evaluation: gaps", () => {
 
   test("not-established when the config has no entry", async () => {
     const files = await built();
-    const ctx = await evalCtx(dir, files, fakeHost({}), null);
+    const ctx = await evalCtx(repo, files, fakeHost({}), null);
     const record = await modelRouting.evaluate(ctx);
     expect(record.state).toBe("not-established");
     expect(record.gap).toContain('components["model-routing"]');
@@ -223,7 +228,7 @@ describe("model routing evaluation: gaps", () => {
     const files = await built();
     files[POLICY] = '{"edited":true}\n';
     const calls: AgentRunRequest[] = [];
-    const ctx = await evalCtx(dir, files, fakeHost({}, calls));
+    const ctx = await evalCtx(repo, files, fakeHost({}, calls));
     const record = await modelRouting.evaluate(ctx);
     expect(record.state).toBe("failed");
     expect(calls).toEqual([]);
@@ -231,7 +236,7 @@ describe("model routing evaluation: gaps", () => {
   });
 
   test("not-established when the evidence file cannot be written", async () => {
-    const ctx = await evalCtx(dir, await built(), fakeHost({}));
+    const ctx = await evalCtx(repo, await built(), fakeHost({}));
     ctx.writeWorkFile = async () => {
       throw new Error("disk full");
     };
@@ -245,5 +250,18 @@ describe("model routing evaluation: gaps", () => {
     expect(record.component).toBe("model-routing");
     expect(record.ranAt).toBe("2026-10-27T12:00:00.000Z");
     expect(record.targetRevision).toMatch(/0123456789abcdef/);
+  });
+
+  test("proves from the studio folder, names it in the limit and leaves the repo untouched", async () => {
+    const before = await snapshotDir(repo);
+    const record = await run(fakeHost({}));
+    expect(record.state).toBe("established");
+    expect(record.limit).toBe(
+      "two one-turn governed runs: they show which models the ledger recorded for these two " +
+        `task types now, not what an interactive session or any other run used. Proved from ${dir} ` +
+        "with the repo added; start Claude Code there to get the same behaviour.",
+    );
+    expect(await readFile(join(dir, LEDGER), "utf8")).toContain("RunSummary");
+    expect(await snapshotDir(repo)).toEqual(before);
   });
 });

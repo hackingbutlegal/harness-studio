@@ -77,14 +77,14 @@ describe("deterministicTools.missing", () => {
       PATHS.script,
     ]);
     const world = await makeWorld();
-    expect(await deterministicTools.missing(genCtx(world.files))).toEqual([]);
+    expect(await deterministicTools.missing(genCtx(world.studio))).toEqual([]);
   });
 });
 
 describe("deterministicTools.evaluate before running anything", () => {
   test("a component that is not built is not established and runs no scan", async () => {
     const world = await makeWorld();
-    delete world.files[PATHS.script];
+    delete world.studio[PATHS.script];
     const r = await deterministicTools.evaluate(evalCtx(world));
     expect(r.state).toBe("not-established");
     expect(r.gap).toBe(`component not built: ${PATHS.script}; run Generate and apply first`);
@@ -106,7 +106,7 @@ describe("deterministicTools.evaluate before running anything", () => {
 
   test("a drifted rule is failed, named, and never handed to semgrep", async () => {
     const world = await makeWorld();
-    world.files[PATHS.rule] = `${world.files[PATHS.rule] ?? ""}      - pattern: "x"\n`;
+    world.studio[PATHS.rule] = `${world.studio[PATHS.rule] ?? ""}      - pattern: "x"\n`;
     const r = await deterministicTools.evaluate(evalCtx(world));
     expect(r.state).toBe("failed");
     expect(r.gap).toContain(PATHS.rule);
@@ -118,7 +118,7 @@ describe("deterministicTools.evaluate before running anything", () => {
 
   test("an edited marker block counts as drift", async () => {
     const world = await makeWorld();
-    world.files["CLAUDE.md"] = (world.files["CLAUDE.md"] ?? "").replace(
+    world.studio["CLAUDE.md"] = (world.studio["CLAUDE.md"] ?? "").replace(
       "A match is not a finding.",
       "Every match is a finding.",
     );
@@ -164,7 +164,7 @@ describe("deterministicTools reports what it cannot save or read", () => {
       const r = await deterministicTools.evaluate(refusingWrite(world, rel));
       expect(r.state).toBe("not-established");
       expect(r.gap).toBe(`cannot save .work/${rel}: ${REFUSED}`);
-      expect(r.evidencePaths).not.toContain(`/repo/.work/${rel}`);
+      expect(r.evidencePaths).not.toContain(`/repo_studio/.work/${rel}`);
       expect(scanRecord(world)).toMatchObject({ reason: r.gap, needs_review: null, matches: [] });
     },
   );
@@ -176,17 +176,17 @@ describe("deterministicTools reports what it cannot save or read", () => {
     expect(r.gap).toBe(`cannot save .work/${PATHS.recordWork}: ${REFUSED}`);
     expect(r.interpreted).toContain("before the save failed, the check ended established");
     expect(r.evidencePaths).toEqual([
-      `/repo/.work/${PATHS.regressionRawWork}`,
-      `/repo/.work/${PATHS.rawWork}`,
+      `/repo_studio/.work/${PATHS.regressionRawWork}`,
+      `/repo_studio/.work/${PATHS.rawWork}`,
     ]);
   });
 
   test("a malformed marker block is reported by missing() and evaluate(), not thrown", async () => {
     const world = await makeWorld();
     const open = "<!-- harness-studio:deterministic-tools -->";
-    world.files["CLAUDE.md"] = `${world.files["CLAUDE.md"] ?? ""}${open}\n`;
+    world.studio["CLAUDE.md"] = `${world.studio["CLAUDE.md"] ?? ""}${open}\n`;
     const part = `CLAUDE.md (${MALFORMED}; fix the markers by hand)`;
-    expect(await deterministicTools.missing(genCtx(world.files))).toEqual([part]);
+    expect(await deterministicTools.missing(genCtx(world.studio))).toEqual([part]);
     const r = await deterministicTools.evaluate(evalCtx(world));
     expect(r.state).toBe("not-established");
     expect(r.gap).toBe(`component not built: ${part}; run Generate and apply first`);

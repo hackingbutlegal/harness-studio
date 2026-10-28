@@ -132,13 +132,14 @@ Evaluate first compares both scripts and the hooks file with what plan generates
 runs the redaction probe, which needs no agent. Then it runs the agent.
 
 1. **Probe.** A crafted `PostToolUse` payload holding `Authorization: Bearer abc123` and
-   `password=hunter2` is piped through `bash scripts/hooks/ledger-append.sh` into
-   `.work/telemetry/redaction-probe.jsonl`. The line must contain `[redacted]` and neither
-   secret.
-2. **Agent run.** The run uses task type `harness-check`, the policy's floor model, a budget of
-   0.25 USD, only the Bash tool and `Bash(echo:*)` allowed. Its inline settings hold exactly the
-   generated hook entries. The prompt asks for `echo telemetry-one`, then `echo telemetry-two`,
-   then a one-word reply. The check counts the ledger lines before and after.
+   `password=hunter2` is piped through `bash scripts/hooks/ledger-append.sh`, run from the
+   studio folder, into the studio folder's `.work/telemetry/redaction-probe.jsonl`. The line
+   must contain `[redacted]` and neither secret.
+2. **Agent run.** The run starts in the studio folder with the repo added, and uses task type
+   `harness-check`, the policy's floor model, a budget of 0.25 USD, only the Bash tool and
+   `Bash(echo:*)` allowed. Its inline settings hold exactly the generated hook entries. The
+   prompt asks for `echo telemetry-one`, then `echo telemetry-two`, then a one-word reply. The
+   check counts the ledger lines before and after.
 
 | State             | Condition                                                                                                                                                                                                                                                                                                                                         |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

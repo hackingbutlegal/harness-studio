@@ -20,6 +20,7 @@ import type {
 import { filterFiles, instructionBody, NAME } from "@/lib/components/context-management/generate";
 import type { EvalCtx } from "@/lib/components/types";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ComponentState, ResultRecord } from "@/lib/evidence/record";
 import { upsertMarkerBlock } from "@/lib/generation/markers";
 
@@ -237,7 +238,7 @@ export async function notRunRecord(
     observed,
     interpreted: [gap],
     openQuestions: [],
-    limit: `nothing was run; ${LIMIT}`,
+    limit: limitFrom(ctx.cfg, `nothing was run; ${LIMIT}`),
     evidencePaths: [],
     gap,
     ranAt: ctx.now().toISOString(),
@@ -311,7 +312,7 @@ export async function evaluateBuilt(
       ...outcomes.flatMap((o) => o.interpreted),
     ],
     openQuestions: outcomes.flatMap((o) => o.openQuestions),
-    limit: LIMIT,
+    limit: limitFrom(ctx.cfg, LIMIT),
     evidencePaths: outcomes.flatMap((o) => o.evidencePaths),
     gap: gapOf(state, drift, outcomes),
     ranAt: ctx.now().toISOString(),

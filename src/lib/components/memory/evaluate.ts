@@ -1,5 +1,3 @@
-import { join } from "node:path";
-
 import type { AgentRunResult } from "@/lib/agent/types";
 import {
   CANARY_EVIDENCE,
@@ -23,7 +21,9 @@ import {
 } from "@/lib/components/memory/settings";
 import { parseIndexRows } from "@/lib/components/memory/templates";
 import type { EvalCtx } from "@/lib/components/types";
+import { harnessRunDirs } from "@/lib/config/studio";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { upsertMarkerBlock } from "@/lib/generation/markers";
 
@@ -51,6 +51,7 @@ async function finish(ctx: EvalCtx, outcome: Outcome): Promise<ResultRecord> {
   return {
     component: NAME,
     ...outcome,
+    limit: limitFrom(ctx.cfg, outcome.limit),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };
@@ -192,8 +193,7 @@ async function retrieve(ctx: EvalCtx, settings: Settings, observed: string[]): P
   const result = await agent.run({
     purpose: "memory-check",
     taskType: "harness-check",
-    cwd: cfg.repoPath,
-    workDir: join(cfg.repoPath, ".work"),
+    ...harnessRunDirs(cfg),
     prompt: checkPrompt(),
     model: agent.modelFor("harness-check"),
     maxBudgetUsd: BUDGET_USD,

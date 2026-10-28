@@ -12,7 +12,18 @@ UI:
   `repoPath` and refuses in any other form. Live checks start in the studio folder with the
   repo passed as `--add-dir`, which is the setup the `run-from-studio` mode asks the user to
   run; in `copy-into-repo` mode the user copies approved files into the repo by hand, and every
-  result's `limit` says that copy is unverified.
+  result's `limit` says that copy is unverified. Every record's `limit` ends with the sentence
+  that names where it was proved: `Proved from <studio> with the repo added; start Claude Code
+  there to get the same behaviour.` or, in `copy-into-repo` mode, `Proved the copy in
+  <studio>; a copy you placed in the repo is not verified by this check.`
+- **Checks never write into the repo.** Evidence, the Security Boundaries sandbox
+  (`.work/roe-check/sandbox/`), the Skills eval plugin, the Memory canary, the ledger and every
+  agent stream live under `<studio>/.work/`. Generated scripts run from the studio folder: hook
+  commands are relative to the session's working directory, which is the studio folder, or
+  name the script by its absolute studio path; the Deterministic Tools scan names the rule by
+  its studio path and reads the repo; recipes run in the repo with `$0` set to their studio
+  path. Commands you configured still run in the repo. Each component's tests assert the repo
+  is byte-identical after a check, so a check that writes into it fails the suite.
 
 - **Loopback bind.** `pnpm dev` and `pnpm start` bind `127.0.0.1`.
 - **Token tiers.** `read` routes need no token. `write` (confirm, plan, apply) and `run`
@@ -87,9 +98,13 @@ UI:
   and MCP servers out; `--permission-prompts none` with `--permission-mode dontAsk` denies
   anything that would prompt; `--tools` names the few tools allowed; `--max-budget-usd` and a
   timeout bound spend and time; the model comes from the target's routing band and a request
-  outside it is refused before anything starts. The baseline adds `--safe-mode` (no CLAUDE.md,
-  skills, plugins or hooks) and `--restricted` (no command or network tools; file tools confined
-  to the repo). A settings proposal run uses the same two flags, a $0.50 budget, a five minute
+  outside it is refused before anything starts. Harness checks start in the studio folder with
+  `--add-dir <repo>`, so the generated CLAUDE.md, hooks and skills load from where the user
+  would start a session. The baseline capture starts in the repo with no harness and adds
+  `--safe-mode` (no CLAUDE.md, skills, plugins or hooks) and `--restricted` (no command or
+  network tools; file tools confined to the repo); the comparison re-runs it from the studio
+  folder with the repo added and the studio hooks file as settings. A settings proposal run
+  starts in the repo, uses the same two flags, a $0.50 budget, a five minute
   timeout and a structured-output schema with size caps, and its answer is treated as a
   suggestion: validated with the component's zod schema and cross-checks, tagged "proposed by
   Claude" in the form, and never saved without the user pressing Save, except in the
@@ -103,8 +118,8 @@ UI:
   ignored, which would make a hooks check pass for the wrong reason. The hook shape is
   validated first, and a bad one is reported as `invalid-settings`, never run.
 - **Generated hook scripts are compared, never trusted.** A check compares each generated
-  script and the hooks file on disk with what `plan` generates now and reports `failed`
-  without running a file that differs. The Security Boundaries `no-settings-write` rule denies
+  script and the hooks file in the studio folder with what `plan` generates now and reports
+  `failed` without running a file that differs. The Security Boundaries `no-settings-write` rule denies
   writes to the hooks file, the settings files and `scripts/hooks/` through the tools the hook
   can see.
 - **Run evidence is sensitive.** The raw stream under `.work/agent-runs/` and the ledger under

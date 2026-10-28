@@ -105,7 +105,7 @@ function evalCtx(probes: ProbeResult[]): EvalCtx {
     run: shaRunner,
     readFile: readFrom(BUILT),
     readTarget: readFrom(BUILT),
-    writeWorkFile: async (rel) => `/repo/.work/${rel}`,
+    writeWorkFile: async (rel) => `/repo_studio/.work/${rel}`,
     now: () => new Date("2026-10-27T12:00:00.000Z"),
     agent: unavailableHost(),
   };
@@ -647,6 +647,17 @@ describe("localValidation.evaluate blocked record", () => {
         "<service>) and re-run readiness after it recovers; do not modify the target.",
     );
     expect(r.limit).toContain("no log tail is captured in this version");
+    expect(r.limit).toMatch(
+      /\. Proved from \/repo_studio with the repo added; start Claude Code there to get the same behaviour\.$/,
+    );
+  });
+
+  test("the limit says the studio copy is unverified in the repo under copy-into-repo", async () => {
+    const ctx = { ...evalCtxFalse200(), cfg: { ...baseCfg, usage: "copy-into-repo" as const } };
+    const r = await localValidation.evaluate(ctx);
+    expect(r.limit).toMatch(
+      /\. Proved the copy in \/repo_studio; a copy you placed in the repo is not verified by this check\.$/,
+    );
   });
 
   test("a status call that throws is recorded, and the record is still blocked", async () => {

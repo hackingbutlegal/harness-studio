@@ -1,5 +1,3 @@
-import { join } from "node:path";
-
 import { bandFor, modelRank, PolicyRefusal, type ModelBand } from "@/lib/agent/policy";
 import { LEDGER_FILE, type AgentRunResult, type ModelAlias } from "@/lib/agent/types";
 import {
@@ -17,7 +15,9 @@ import {
   type Settings,
 } from "@/lib/components/model-routing/settings";
 import type { EvalCtx } from "@/lib/components/types";
+import { harnessRunDirs } from "@/lib/config/studio";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { sha256 } from "@/lib/generation/apply";
 
@@ -51,6 +51,7 @@ async function finish(ctx: EvalCtx, outcome: Outcome): Promise<ResultRecord> {
   return {
     component: NAME,
     ...outcome,
+    limit: limitFrom(ctx.cfg, outcome.limit),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };
@@ -90,8 +91,7 @@ async function runProbe(ctx: EvalCtx, kind: Kind, probe: Probe): Promise<Omit<Pr
   const result = await ctx.agent.run({
     purpose: `model-routing-${kind}`,
     taskType: probe.type,
-    cwd: ctx.cfg.repoPath,
-    workDir: join(ctx.cfg.repoPath, ".work"),
+    ...harnessRunDirs(ctx.cfg),
     prompt: probe.prompt,
     model,
     maxBudgetUsd: PROBE_BUDGET_USD,

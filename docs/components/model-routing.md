@@ -89,7 +89,8 @@ No subagents are generated.
 ## Live check
 
 Evaluate first compares `.work/model-policy.json` with what plan generates now. Then it makes
-two governed runs through `ctx.agent.run`, each with no tools, `dontAsk` permissions and a
+two governed runs through `ctx.agent.run`, each started in the studio folder with the repo
+added, with no tools, `dontAsk` permissions and a
 `$0.10` budget: `model-routing-cheap` under `probes.cheap.type` and `model-routing-expensive`
 under `probes.expensive.type`. Each run's model is the policy's pick for its task type, the
 floor. Then it reads `.work/telemetry/ledger.jsonl`, finds the `RunSummary` line whose `run_id`

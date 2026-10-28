@@ -12,6 +12,7 @@ import {
 } from "@/lib/components/hooks/settings";
 import type { EvalCtx } from "@/lib/components/types";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { sha256 } from "@/lib/generation/apply";
 
@@ -109,6 +110,7 @@ export async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
   return {
     component: NAME,
     ...outcome,
+    limit: limitFrom(ctx.cfg, outcome.limit),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };

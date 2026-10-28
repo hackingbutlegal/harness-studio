@@ -49,7 +49,7 @@ async function readBytes(
 ): Promise<SourceBytes | string> {
   let content: string | null;
   try {
-    content = await ctx.readFile(path);
+    content = await ctx.readTarget(path);
   } catch (error) {
     return `cannot read ${path}: ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -90,7 +90,7 @@ function expressionAt(source: SourceBytes, result: SemgrepResult): string | null
  * and column, is refused rather than guessed.
  *
  * Args:
- *   ctx: The evaluation context; files are read through its repo-confined `readFile`.
+ *   ctx: The evaluation context; files are read through its repo-confined `readTarget`.
  *   results: Parsed scan results, in any order; duplicates are kept.
  *   hashes: Content hashes captured before the scan; a file that no longer matches is refused.
  *

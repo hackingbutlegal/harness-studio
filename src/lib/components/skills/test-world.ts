@@ -1,7 +1,8 @@
 /**
- * Test support for Skills: an in-memory repo, a fake `Runner` that stands in for git and for
- * `claude plugin eval`, and result documents in the shape the real tool wrote on 2.1.312.
- * Only the process and filesystem boundary is faked; every check runs the real component.
+ * Test support for Skills: an in-memory studio folder and repo, a fake `Runner` that stands in
+ * for git and for `claude plugin eval`, and result documents in the shape the real tool wrote
+ * on 2.1.312. Only the process and filesystem boundary is faked; every check runs the real
+ * component.
  */
 import { readFileSync } from "node:fs";
 
@@ -16,6 +17,8 @@ export const SHA = "0123456789abcdef0123456789abcdef01234567";
 export const SETTINGS = EXAMPLE_CONFIG;
 export const SKILL_FILE = ".claude/skills/handoff-bundle/SKILL.md";
 export const RESULT_REL = ".work/skills-eval/result.json";
+/** Where the in-memory studio folder's `.work` would be on disk. */
+export const WORK_DIR = "/repo_studio/.work";
 
 export function cfgWith(settings: SkillsConfig | undefined): TargetConfig {
   return {
@@ -74,7 +77,10 @@ export type EvalCall = {
 };
 
 export type World = {
+  /** The studio folder: the instruction file and the generated skill. */
   files: Record<string, string>;
+  /** The target repo, which no check may change. */
+  target: Record<string, string>;
   written: Record<string, string>;
   calls: EvalCall[];
   /** What the fake `claude plugin eval` does: the result text to write (or none) and the exit. */
@@ -85,7 +91,7 @@ export function genCtx(files: Record<string, string>, cfg = cfgWith(SETTINGS)): 
   return {
     cfg,
     readFile: async (p) => files[p] ?? null,
-    readTarget: async (p) => files[p] ?? null,
+    readTarget: async () => null,
   };
 }
 
@@ -102,7 +108,7 @@ function runnerFor(world: World): Runner {
   };
 }
 
-/** A repo with the plan applied, unless `built` is false, and an eval that passes. */
+/** A studio folder with the plan applied, unless `built` is false, and an eval that passes. */
 export async function makeWorld(
   overrides: Partial<World> = {},
   cfg = cfgWith(SETTINGS),
@@ -115,6 +121,7 @@ export async function makeWorld(
   }
   return {
     files,
+    target: { "README.md": "# Target\n", "src/index.ts": "export {};\n" },
     written: {},
     calls: [],
     eval: { code: 0, stderr: "", result: JSON.stringify(passDoc()) },
@@ -136,10 +143,10 @@ export function evalCtx(world: World, cfg = cfgWith(SETTINGS), available = true)
       if (p.startsWith(".work/")) return world.written[p.slice(".work/".length)] ?? null;
       return world.files[p] ?? null;
     },
-    readTarget: async (p) => world.files[p] ?? null,
+    readTarget: async (p) => world.target[p] ?? null,
     writeWorkFile: async (rel, content) => {
       world.written[rel] = content;
-      return `/repo/.work/${rel}`;
+      return `${WORK_DIR}/${rel}`;
     },
     now: () => new Date("2026-10-27T12:00:00.000Z"),
     agent: available ? fakeHost({}) : unavailableHost("claude is not installed in this test"),

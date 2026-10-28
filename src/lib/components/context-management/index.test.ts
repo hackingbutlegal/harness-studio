@@ -82,7 +82,7 @@ function evalCtx(files: Record<string, string>, target: TargetConfig, calls: str
     run,
     readFile: async (p) => files[p] ?? null,
     readTarget: async (p) => files[p] ?? null,
-    writeWorkFile: async (rel) => `/repo/.work/${rel}`,
+    writeWorkFile: async (rel) => `/repo_studio/.work/${rel}`,
     now: () => new Date("2026-10-27T12:00:00.000Z"),
   };
 }

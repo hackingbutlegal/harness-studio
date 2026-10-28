@@ -1,5 +1,6 @@
 import type { EvalCtx } from "@/lib/components/types";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { NAME } from "@/lib/components/telemetry/settings";
 
@@ -19,11 +20,12 @@ export const LIMIT =
   "repo's own settings load them in a normal session, that every tool and event is covered, " +
   "or that secrets in other shapes are masked";
 
-/** Stamps the record with the component name, the time and the target revision. */
+/** Stamps the record with the component name, where it was proved, the time and the revision. */
 export async function finish(ctx: EvalCtx, outcome: Outcome): Promise<ResultRecord> {
   return {
     component: NAME,
     ...outcome,
+    limit: limitFrom(ctx.cfg, outcome.limit),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };

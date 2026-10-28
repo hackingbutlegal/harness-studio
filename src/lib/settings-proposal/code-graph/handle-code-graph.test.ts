@@ -128,9 +128,9 @@ describe("handleCodeGraph", () => {
     });
     release();
     expect((await waitForJob(first.jobId)).state).toBe("done");
-    const third = await handlers.handleCodeGraph({ targetId: "demo" }, OK);
-    expect(third).toMatchObject({ detail: expect.stringMatching(/running$/) });
-    if (!("refused" in third)) await waitForJob(third.jobId);
+    expect(await handlers.handleCodeGraph({ targetId: "demo" }, OK)).toMatchObject({
+      detail: expect.stringMatching(/running$/),
+    });
   });
 
   test("ends the job in error when analyze fails, with the repo untouched", async () => {

@@ -12,16 +12,18 @@ import {
   runScript,
   SETTINGS,
   slurp,
+  studioOf,
 } from "@/lib/components/telemetry/test-world";
 
 const WRITER = "scripts/hooks/ledger-append.sh";
 const LEDGER = ".work/telemetry/ledger.jsonl";
 
+/** Builds the component and returns the studio folder, where the scripts and the ledger live. */
 async function builtRepo(redactPatterns = SETTINGS.redactPatterns): Promise<string> {
   const repo = await newRepo();
   const entry = { ...SETTINGS, ...(redactPatterns === undefined ? {} : { redactPatterns }) };
   await build(repo, cfgFor(repo, entry));
-  return repo;
+  return studioOf(repo);
 }
 
 function post(extra: Record<string, unknown> = {}): string {
