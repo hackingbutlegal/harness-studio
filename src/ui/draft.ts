@@ -4,10 +4,8 @@ const CONFIG_KEYS = [
   "id",
   "repoPath",
   "label",
-  "task",
   "agentInstructionFile",
   "hooksFile",
-  "orchestration",
   "containerEngine",
   "commandAllowlist",
   "readiness",
@@ -41,15 +39,15 @@ export function idFromRepoPath(repoPath: string): string {
 }
 
 /**
- * Turns a detected draft into the config the user edits before saving: only config fields,
- * plus an id from the folder name and empty `task`, `readiness` and `commandAllowlist` where
- * detection left them out. Nothing is guessed beyond what detection reported.
+ * Turns a detected draft into the JSON the user edits before saving: only config fields, plus
+ * an id from the folder name and empty `readiness` and `commandAllowlist` where detection left
+ * them out. `task` and `orchestration` are left to the form (see `run-method.ts`). Nothing is
+ * guessed beyond what detection reported.
  */
 export function draftToConfig(draft: DraftConfig, repoPath: string): Record<string, unknown> {
   const filled: Record<string, unknown> = {
     id: idFromRepoPath(repoPath),
     repoPath,
-    task: "",
     commandAllowlist: [],
     readiness: [],
   };

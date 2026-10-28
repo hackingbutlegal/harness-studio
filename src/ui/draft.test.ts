@@ -15,7 +15,7 @@ describe("idFromRepoPath", () => {
 });
 
 describe("draftToConfig", () => {
-  test("keeps detected fields, fills the rest empty and drops detection notes", () => {
+  test("keeps detected fields, fills the rest empty and leaves out task and orchestration", () => {
     const draft = {
       repoPath: "/work/app",
       label: "app",
@@ -28,9 +28,29 @@ describe("draftToConfig", () => {
       id: "app",
       repoPath: "/work/app",
       label: "app",
-      task: "",
       agentInstructionFile: "CLAUDE.md",
-      orchestration: { adapter: "no-runtime", handle: {} },
+      commandAllowlist: [],
+      readiness: [],
+    });
+  });
+
+  test("leaves task and orchestration to the form even when detection proposed them", () => {
+    const draft: DraftConfig = {
+      task: "inventory sql",
+      orchestration: { adapter: "compose", handle: { file: "compose.yml", project: "app" } },
+      candidates: [],
+      ambiguities: [],
+    };
+    const config = draftToConfig(draft, "/work/app");
+    expect(config).not.toHaveProperty("task");
+    expect(config).not.toHaveProperty("orchestration");
+  });
+
+  test("a draft with no proposals still gets an id, empty allowlist and empty readiness", () => {
+    const draft: DraftConfig = { candidates: [], ambiguities: [] };
+    expect(draftToConfig(draft, "/work/rust-projects")).toEqual({
+      id: "rust-projects",
+      repoPath: "/work/rust-projects",
       commandAllowlist: [],
       readiness: [],
     });
