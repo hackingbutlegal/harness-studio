@@ -45,6 +45,7 @@ valid JSON or not a valid record is shown as `resultError`, never trusted.
 Details:
 
 - **400.** A body that is not JSON gets the fixed message `request body must be valid JSON`.
+  Onboard detection refuses a relative `repoPath` and asks for an absolute one.
   A validation failure names the route and each failing field. Confirm also returns 400 for a
   missing `repoPath` directory or a compose `handle` missing `file` or `project`.
 - **401.** Missing or wrong token, a non-loopback `Host`, a missing `Host` on a write or run

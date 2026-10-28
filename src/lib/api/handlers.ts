@@ -7,7 +7,7 @@
  * than throwing. An invalid body throws `BadRequestError`; a library failure throws `Error`.
  */
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 import { z } from "zod";
 
@@ -280,6 +280,12 @@ export function createHandlers(deps: HandlerDeps) {
   return {
     async handleOnboard(body: unknown): Promise<DraftConfig> {
       const { repoPath } = parseBody(onboardBody, body, "onboard");
+      if (!isAbsolute(repoPath)) {
+        throw new BadRequestError(
+          `repoPath ${JSON.stringify(repoPath)} is relative; use an absolute path, for ` +
+            "example /Users/you/code/app",
+        );
+      }
       return deps.detect(repoPath, deps.run);
     },
 
