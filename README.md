@@ -128,6 +128,14 @@ in this version.
 The app needs local filesystem and container access. It runs on your machine only and is not
 meant to be deployed to a host.
 
+`pnpm install` also brings in [GitNexus](https://www.npmjs.com/package/gitnexus) (pinned,
+about 1.3 GB on disk with its native modules: two onnxruntime builds, LadybugDB and the
+tree-sitter grammars), which the app spawns to build a code graph of a target repo for
+settings proposals. It is licensed under PolyForm Noncommercial 1.0, so a checkout of this app
+with that dependency installed is for noncommercial use; the app's own code stays MIT. The
+dashboard's "Index code graph" button and what the index writes are described in
+[safety.md](docs/safety.md#code-graph).
+
 ## Install and run
 
 ```bash

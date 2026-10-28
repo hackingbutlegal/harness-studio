@@ -46,3 +46,10 @@ Part of the [Harness Studio](../README.md) documentation.
   `justfile` of its own.
 - A mismatch between the in-repo mirror and the app-owned config is not detected yet; the
   app-owned copy is always used.
+- The code graph (GitNexus) has symbols only for C, C++, C#, Go, Java, JavaScript/TypeScript,
+  PHP, Python, Ruby, Rust, Swift and Kotlin; for anything else the index holds files and no
+  flows. Indexing takes seconds for a small repo and minutes for a large one, bounded at ten
+  minutes, and runs again after every commit because the record names one commit. Only
+  `query` is used (no `context` or `impact`) and its output is cut to about 800 characters.
+  The dependency adds about 1.3 GB to `node_modules`. Cancelling the index job marks it
+  cancelled but does not kill the running `analyze`.
