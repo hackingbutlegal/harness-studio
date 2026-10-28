@@ -1,6 +1,8 @@
 import type { OperationalInterfacesConfig } from "@/lib/components/operational-interfaces/config";
 import type { Decision } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind named recipes, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -32,7 +34,7 @@ export function decisions(): readonly Decision[] {
  * log tail; without a managed runtime there are no containers to read, so it does not.
  * Local Validation's `status`, `readiness` and `stop` recipes are always generated.
  */
-export function exampleSettings(cfg: TargetConfig): OperationalInterfacesConfig {
+function defaultSettings(cfg: TargetConfig): OperationalInterfacesConfig {
   const test = {
     name: "test",
     command: "pnpm test",
@@ -55,4 +57,9 @@ export function exampleSettings(cfg: TargetConfig): OperationalInterfacesConfig 
       build,
     ],
   };
+}
+
+/** Proposes the example settings, all from defaults. */
+export function proposeSettings(cfg: TargetConfig): Proposal {
+  return allDefault(defaultSettings(cfg));
 }

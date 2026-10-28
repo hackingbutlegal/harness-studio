@@ -7,6 +7,8 @@ import {
   type HooksConfig,
 } from "@/lib/components/hooks/config";
 import type { Decision } from "@/lib/components/types";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind a hook, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -48,6 +50,11 @@ export function decisions(): readonly Decision[] {
 }
 
 /** A complete example entry. */
-export function exampleSettings(): HooksConfig {
+function defaultSettings(): HooksConfig {
   return EXAMPLE_CONFIG;
+}
+
+/** Proposes the example settings, all from defaults. */
+export function proposeSettings(): Proposal {
+  return allDefault(defaultSettings());
 }

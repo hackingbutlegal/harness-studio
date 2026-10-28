@@ -1,5 +1,7 @@
 import type { Decision } from "@/lib/components/types";
 import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind a readiness check, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -53,4 +55,9 @@ export function exampleSettings(cfg: Pick<TargetConfig, "containerEngine">): Rea
       },
     },
   ];
+}
+
+/** Proposes the example probes, all from defaults. */
+export function proposeSettings(cfg: Pick<TargetConfig, "containerEngine">): Proposal {
+  return allDefault(exampleSettings(cfg));
 }

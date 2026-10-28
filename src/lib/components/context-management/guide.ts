@@ -1,6 +1,8 @@
 import type { ContextManagementConfig } from "@/lib/components/context-management/config";
 import type { Decision } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind a context filter, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -73,6 +75,11 @@ const COMPOSE_FILTERS: ContextManagementConfig = {
  * grep over a log. Otherwise there are no containers to read, so the filters run git, which
  * every repo has.
  */
-export function exampleSettings(cfg: TargetConfig): ContextManagementConfig {
+function defaultSettings(cfg: TargetConfig): ContextManagementConfig {
   return cfg.orchestration.adapter === "compose" ? COMPOSE_FILTERS : GIT_FILTERS;
+}
+
+/** Proposes the example settings, all from defaults. */
+export function proposeSettings(cfg: TargetConfig): Proposal {
+  return allDefault(defaultSettings(cfg));
 }

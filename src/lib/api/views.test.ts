@@ -14,7 +14,7 @@ import {
 import {
   decisionsOf,
   evaluateAll,
-  exampleSettingsOf,
+  proposalOf,
   listTargets,
   targetView,
   workFile,
@@ -285,7 +285,7 @@ describe("decisions and example settings", () => {
         expect(decision.why).not.toBe("");
       }
     }
-    const example = view.components[0]?.exampleSettings;
+    const example = view.components[0]?.proposal.settings;
     expect(Array.isArray(example)).toBe(true);
     expect((example as { kind: string }[]).map((p) => p.kind)).toEqual([
       "reach",
@@ -300,12 +300,12 @@ describe("decisions and example settings", () => {
       decisions: () => {
         throw new Error("decisions broke");
       },
-      exampleSettings: () => {
-        throw new Error("example broke");
+      proposeSettings: () => {
+        throw new Error("proposal broke");
       },
     };
     expect(decisionsOf(broken)).toEqual([]);
-    expect(exampleSettingsOf(broken, config())).toBeUndefined();
+    expect(proposalOf(broken, config())).toEqual({ settings: undefined, sources: {} });
   });
 });
 
