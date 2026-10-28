@@ -14,6 +14,19 @@ const regexText = z
     }
   });
 
+const repoRelativePath = z
+  .string()
+  .min(1)
+  .superRefine((path, ctx) => {
+    const escapes = path.startsWith("/") || path.split("/").includes("..");
+    if (escapes || /[\0\n\r]/.test(path)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "must be a repo-relative path without .. segments, newlines or a leading /",
+      });
+    }
+  });
+
 /** Patterns the control hook denies when no `denyPatterns` are configured. */
 export const DEFAULT_DENY_PATTERNS = [
   String.raw`\bsudo\b`,
@@ -51,14 +64,14 @@ export const hooksConfigSchema = z.discriminatedUnion("job", [
     .object({
       job: z.literal("enrich"),
       /** Repo-relative file whose content the SessionStart hook adds to context. */
-      contextFile: z.string().min(1).optional(),
+      contextFile: repoRelativePath.optional(),
     })
     .strict(),
   z
     .object({
       job: z.literal("observe"),
       /** Repo-relative JSON Lines file the PostToolUse hook appends to. */
-      logFile: z.string().min(1).optional(),
+      logFile: repoRelativePath.optional(),
     })
     .strict(),
 ]);
