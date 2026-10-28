@@ -1,8 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 
 import { contextManagementConfigSchema } from "@/lib/components/context-management/config";
 import type { ContextManagementConfig } from "@/lib/components/context-management/config";
@@ -46,9 +42,10 @@ describe("Operational Interfaces proposal", () => {
     expect(proposal.sources["/commands/3/command"]).toBe("detected");
   });
 
-  test("without detected facts or matching scripts it keeps the defaults", () => {
+  test("without detected facts, matching scripts or a package manager it keeps the defaults", () => {
     for (const cfg of [
       targetWith(),
+      targetWith({ detected: factsWith({ packageScripts: SCRIPTS }) }),
       targetWith({ detected: factsWith({ packageScripts: { dev: "x" } }) }),
     ]) {
       const proposal = interfacesProposal(cfg);
@@ -72,6 +69,12 @@ describe("Context Management proposal", () => {
     expect(contextManagementConfigSchema.safeParse(settings).success).toBe(true);
   });
 
+  test("no detected package manager keeps the default filters", () => {
+    const detected = factsWith({ packageScripts: SCRIPTS });
+    const proposal = contextProposal(targetWith({ detected }));
+    expect((proposal.settings as ContextManagementConfig).filters).toHaveLength(2);
+  });
+
   test("compose, or no test script, keeps the default filters", () => {
     const compose = contextProposal(targetWith({ detected: pnpm, adapter: "compose" }));
     expect((compose.settings as ContextManagementConfig).filters).toHaveLength(2);
@@ -81,14 +84,22 @@ describe("Context Management proposal", () => {
 });
 
 describe("Local Validation proposal", () => {
-  test("no-runtime with a test script probes the package manager and the tests", () => {
+  test("no-runtime with a test script proposes reach, tool and normal-operation probes", () => {
     const proposal = validationProposal(targetWith({ detected: pnpm }));
     expect(proposal.settings).toEqual([
-      { kind: "tool", run: { command: "pnpm --version" } },
+      { kind: "reach", run: { command: "pnpm --version" } },
+      { kind: "tool", run: { command: "node --version" } },
       { kind: "normal-operation", run: { command: "pnpm test" } },
     ] satisfies ReadinessProbe[]);
-    expect(proposal.sources["/0/run/command"]).toBe("detected");
-    expect(proposal.sources["/1/run/command"]).toBe("detected");
+    for (const index of [0, 1, 2]) {
+      expect(proposal.sources[`/${index}/run/command`]).toBe("detected");
+    }
+  });
+
+  test("with no package manager detected it keeps the example probes, all default", () => {
+    const detected = factsWith({ packageScripts: SCRIPTS });
+    const proposal = validationProposal(targetWith({ detected }));
+    expect(Object.values(proposal.sources).every((s) => s === "default")).toBe(true);
   });
 
   test("compose keeps the example probes, all default", () => {
@@ -108,19 +119,9 @@ describe("Local Validation proposal", () => {
 });
 
 describe("Deterministic Tools proposal", () => {
-  let repo = "";
-  beforeEach(async () => {
-    repo = await mkdtemp(join(tmpdir(), "scan-proposal-"));
-  });
-  afterEach(async () => {
-    await rm(repo, { recursive: true, force: true });
-  });
-
-  test("TypeScript gets its template over the src directory when it exists", async () => {
-    await mkdir(join(repo, "src"));
-    const proposal = scanProposal(
-      targetWith({ repoPath: repo, detected: factsWith({ languages: ["TypeScript"] }) }),
-    );
+  test("TypeScript gets its template over the directory detection found", () => {
+    const detected = factsWith({ languages: ["TypeScript"], languageDirs: { TypeScript: "src" } });
+    const proposal = scanProposal(targetWith({ detected }));
     const settings = proposal.settings as DeterministicToolsConfig;
     expect(settings.extensions).toEqual([".ts", ".tsx"]);
     expect(settings.paths).toEqual(["src"]);
@@ -131,12 +132,17 @@ describe("Deterministic Tools proposal", () => {
     expect(deterministicToolsConfigSchema.safeParse(settings).success).toBe(true);
   });
 
-  test("without a source directory the whole repo is scanned and the path is a default", () => {
-    const proposal = scanProposal(
-      targetWith({ repoPath: repo, detected: factsWith({ languages: ["Python"] }) }),
-    );
+  test("without a detected directory the whole repo is scanned and the path is a default", () => {
+    const detected = factsWith({ languages: ["Python"] });
+    const proposal = scanProposal(targetWith({ detected }));
     expect((proposal.settings as DeterministicToolsConfig).paths).toEqual(["."]);
     expect(proposal.sources["/paths/0"]).toBe("default");
+  });
+
+  test("makes no filesystem access: a nonexistent repo path is fine", () => {
+    const detected = factsWith({ languages: ["Go"], languageDirs: { Go: "." } });
+    const proposal = scanProposal(targetWith({ repoPath: "/nonexistent-repo", detected }));
+    expect((proposal.settings as DeterministicToolsConfig).paths).toEqual(["."]);
   });
 
   test("no language with a template proposes the C# example, all default", () => {

@@ -7,6 +7,7 @@ const detected: DetectedFacts = {
   packageScripts: { test: "vitest", build: "next build" },
   packageManager: "pnpm",
   languages: ["TypeScript"],
+  languageDirs: { TypeScript: "src" },
   runMethod: "no-runtime",
   instructionFile: { path: "CLAUDE.md", existed: true },
   tools: { semgrep: false, just: false },

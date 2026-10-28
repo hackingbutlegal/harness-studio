@@ -84,6 +84,7 @@ export const detectedSchema = z.object({
   packageScripts: z.record(z.string(), z.string()),
   packageManager: z.enum(["pnpm", "npm", "yarn", "none"]),
   languages: z.array(z.string()).max(5),
+  languageDirs: z.record(z.string(), z.string()),
   runMethod: z.enum([
     "compose",
     "no-runtime",

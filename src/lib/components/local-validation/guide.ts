@@ -59,10 +59,10 @@ export function exampleSettings(cfg: Pick<TargetConfig, "containerEngine">): Rea
 }
 
 /**
- * Proposes probes for a repo with no managed runtime and a `test` script: the package manager
- * must run (`tool`) and the test script must pass (`normal-operation`). No `reach` probe is
- * proposed because no URL was detected; the user adds one if the app serves requests. Both
- * commands are tagged `detected`. Any other target gets the example probes, all `default`.
+ * Proposes probes for a repo with no managed runtime and a `test` script, so the check can
+ * reach `established`: the package manager answers `--version` (`reach`), `node --version`
+ * runs (`tool`) and the test script passes (`normal-operation`). All three commands are
+ * tagged `detected`. Any other target gets the example probes, all `default`.
  */
 export function proposeSettings(
   cfg: Pick<TargetConfig, "containerEngine" | "orchestration" | "detected">,
@@ -73,11 +73,11 @@ export function proposeSettings(
       : scriptCommand(cfg.detected, "test");
   if (cfg.detected === undefined || test === undefined) return allDefault(exampleSettings(cfg));
   const probes: ReadinessProbe[] = [
-    { kind: "tool", run: { command: `${managerOf(cfg.detected)} --version` } },
+    { kind: "reach", run: { command: `${managerOf(cfg.detected)} --version` } },
+    { kind: "tool", run: { command: "node --version" } },
     { kind: "normal-operation", run: { command: test } },
   ];
   const proposal = allDefault(probes);
-  proposal.sources["/0/run/command"] = "detected";
-  proposal.sources["/1/run/command"] = "detected";
+  for (const index of probes.keys()) proposal.sources[`/${index}/run/command`] = "detected";
   return proposal;
 }

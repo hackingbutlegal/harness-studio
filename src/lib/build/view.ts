@@ -35,17 +35,20 @@ export interface BuildView {
  *
  * Args:
  *   detected: Facts stored by detection, if any.
+ *   adapter: The adapter the target's orchestration uses; when it differs from the detected
+ *     run method the sentence says the run method is not confirmed.
  *
  * Returns:
  *   A comma-separated summary, or a hint to re-detect when nothing was stored.
  */
-export function factsSentence(detected: DetectedFacts | undefined): string {
+export function factsSentence(detected: DetectedFacts | undefined, adapter: string): string {
   if (detected === undefined) return "nothing detected yet; re-detect from the Targets page";
   const parts: string[] = [];
   if (detected.languages.length > 0) parts.push(detected.languages.join(", "));
   if (detected.packageManager !== "none") parts.push(detected.packageManager);
-  if (detected.runMethod === "compose") parts.push("compose file");
-  if (detected.runMethod === "no-runtime") parts.push("no compose file");
+  if (detected.runMethod !== adapter) parts.push("run method not confirmed");
+  else if (detected.runMethod === "compose") parts.push("compose file");
+  else if (detected.runMethod === "no-runtime") parts.push("no compose file");
   const scripts = Object.keys(detected.packageScripts);
   if (scripts.length > 0) parts.push(`package scripts: ${scripts.join(", ")}`);
   return parts.join(", ");
@@ -92,7 +95,7 @@ export async function buildView(deps: HandlerDeps, targetId: string): Promise<Bu
     targetId,
     label: cfg.label,
     task: cfg.task,
-    facts: factsSentence(cfg.detected),
+    facts: factsSentence(cfg.detected, cfg.orchestration.adapter),
     components,
   };
 }

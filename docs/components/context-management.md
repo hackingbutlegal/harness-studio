@@ -54,7 +54,7 @@ The settings live in the app-owned target config under
 Proposed settings depend on the target's runtime. With the `compose` adapter the proposal
 filters `docker compose ps` and `docker compose logs`, as above. With `no-runtime` there are no
 containers, so it filters `git status --porcelain --branch` and `git log --oneline -20`, which
-run in any repo. If detection also found a `test` script, a third filter `test-failures` runs
+run in any repo. If detection also found a `test` script and a package manager, a third filter `test-failures` runs
 that script with the detected package manager and keeps lines matching `FAIL|✗|Error`; its
 command is tagged `detected` and the rest `default`.
 

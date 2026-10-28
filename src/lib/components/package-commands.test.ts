@@ -11,6 +11,7 @@ function facts(
     packageScripts: scripts,
     packageManager,
     languages: [],
+    languageDirs: {},
     runMethod: "no-runtime",
     instructionFile: { path: "CLAUDE.md", existed: false },
     tools: { semgrep: false, just: false },
@@ -30,7 +31,12 @@ describe("scriptCommand", () => {
     expect(scriptCommand(facts("npm", { test: "y" }), "test")).toBe("npm test");
   });
 
-  test("a package.json without a lockfile falls back to npm", () => {
+  test("no detected package manager yields no command, even for an existing script", () => {
+    expect(scriptCommand(facts("none", { test: "x", lint: "y" }), "test")).toBeUndefined();
+    expect(scriptCommand(facts("none", { test: "x", lint: "y" }), "lint")).toBeUndefined();
+  });
+
+  test("managerOf names npm when none was detected", () => {
     expect(managerOf(facts("none", {}))).toBe("npm");
   });
 

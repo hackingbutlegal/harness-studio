@@ -487,6 +487,24 @@ describe("detectTarget: detected facts", () => {
     expect(d.detected?.detectedAt).toBe("2026-10-28T00:00:00.000Z");
   });
 
+  test("when git cannot list files the manager still comes from the root, languages are empty", async () => {
+    const repo = await tempRepo({
+      "package.json": JSON.stringify({ scripts: { test: "vitest" } }),
+      "pnpm-lock.yaml": "lockfileVersion: 9\n",
+      "src/a.ts": "export {};\n",
+    });
+    const d = await detectTarget(repo, fakeRunner({ repo, gitCode: 128 }));
+    expect(d.detected?.packageManager).toBe("pnpm");
+    expect(d.detected?.languages).toEqual([]);
+    expect(d.detected?.languageDirs).toEqual({});
+  });
+
+  test("with two compose files the user must choose and runMethod is the candidate kind", async () => {
+    const d = await detectTarget(fixture("two-compose"), fakeGitRunner);
+    expect(d.orchestration).toBeUndefined();
+    expect(d.detected?.runMethod).toBe("compose");
+  });
+
   test("an existing instruction file is recorded as existing", async () => {
     const repo = await tempRepo({ "AGENTS.md": "rules\n" });
     const d = await detectTemp(repo, { tracked: ["AGENTS.md"] });

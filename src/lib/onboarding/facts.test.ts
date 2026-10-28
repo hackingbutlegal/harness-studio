@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import type { RunResult, Runner } from "@/lib/evidence/git";
-import { detectFacts, languagesOf, packageManagerOf } from "@/lib/onboarding/facts";
+import {
+  detectFacts,
+  languageDirsOf,
+  languagesOf,
+  packageManagerOf,
+  probeRemote,
+  probeTools,
+} from "@/lib/onboarding/facts";
 
 const NOW = () => new Date("2026-10-28T00:00:00Z");
 const INSTRUCTION = { path: "CLAUDE.md", existed: false };
@@ -26,10 +33,13 @@ afterEach(async () => {
 function inputFor(overrides: Partial<Parameters<typeof detectFacts>[0]> = {}) {
   return {
     repoPath: dir,
+    rootEntries: [] as string[],
     tracked: new Set<string>(),
     candidates: [],
+    orchestration: undefined,
     instructionFile: INSTRUCTION,
-    run: failingRunner,
+    tools: { semgrep: false, just: false },
+    originRemote: null,
     now: NOW,
     ...overrides,
   };
@@ -53,12 +63,49 @@ describe("languagesOf", () => {
   });
 });
 
+describe("languageDirsOf", () => {
+  test("picks the top-level directory with most files, and . for the root", () => {
+    const paths = ["src/a.ts", "src/b.ts", "lib/c.ts", "d.py", "e.py", "tools/f.py", "README.md"];
+    expect(languageDirsOf(paths, ["TypeScript", "Python"])).toEqual({
+      TypeScript: "src",
+      Python: ".",
+    });
+  });
+
+  test("breaks ties by directory name and omits unplaced or unlisted languages", () => {
+    const paths = ["b/x.go", "a/y.go", "z.rs"];
+    expect(languageDirsOf(paths, ["Go", "Ruby"])).toEqual({ Go: "a" });
+  });
+});
+
 describe("packageManagerOf", () => {
-  test("prefers pnpm, then npm, then yarn", () => {
-    expect(packageManagerOf(new Set(["pnpm-lock.yaml", "package-lock.json"]))).toBe("pnpm");
-    expect(packageManagerOf(new Set(["package-lock.json", "yarn.lock"]))).toBe("npm");
-    expect(packageManagerOf(new Set(["yarn.lock"]))).toBe("yarn");
-    expect(packageManagerOf(new Set([]))).toBe("none");
+  test("prefers pnpm, then npm, then yarn, from root entries", () => {
+    expect(packageManagerOf(["pnpm-lock.yaml", "package-lock.json"])).toBe("pnpm");
+    expect(packageManagerOf(["package-lock.json", "yarn.lock"])).toBe("npm");
+    expect(packageManagerOf(["yarn.lock"])).toBe("yarn");
+    expect(packageManagerOf([])).toBe("none");
+  });
+});
+
+describe("probes", () => {
+  test("probeTools reports each tool by its exit code and treats a throw as absent", async () => {
+    const run: Runner = async (cmd) => {
+      if (cmd === "semgrep") throw new Error("spawn failed");
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    expect(await probeTools(run)).toEqual({ semgrep: false, just: true });
+  });
+
+  test("probeRemote returns the trimmed URL, or null on failure or an empty answer", async () => {
+    const ok: Runner = async () => ({ code: 0, stdout: "u\n", stderr: "" });
+    const empty: Runner = async () => ({ code: 0, stdout: "\n", stderr: "" });
+    const throws: Runner = async () => {
+      throw new Error("spawn failed");
+    };
+    expect(await probeRemote(dir, ok)).toBe("u");
+    expect(await probeRemote(dir, empty)).toBeNull();
+    expect(await probeRemote(dir, failingRunner)).toBeNull();
+    expect(await probeRemote(dir, throws)).toBeNull();
   });
 });
 
@@ -69,6 +116,7 @@ describe("detectFacts", () => {
       packageScripts: {},
       packageManager: "none",
       languages: [],
+      languageDirs: {},
       runMethod: "no-runtime",
       instructionFile: INSTRUCTION,
       tools: { semgrep: false, just: false },
@@ -77,34 +125,32 @@ describe("detectFacts", () => {
     });
   });
 
-  test("reads package.json scripts and the origin remote", async () => {
+  test("reads package.json scripts and uses the passed probes and root entries", async () => {
     await writeFile(
       join(dir, "package.json"),
       JSON.stringify({ scripts: { test: "vitest", build: "tsc", broken: 3 } }),
     );
-    const run: Runner = async (cmd, args) => {
-      if (cmd === "git") {
-        const ok = args.join(" ") === `-C ${dir} remote get-url origin`;
-        return ok ? { code: 0, stdout: "git@github.com:o/r.git\n", stderr: "" } : FAIL;
-      }
-      return cmd === "just" ? { code: 0, stdout: "just 1.0", stderr: "" } : FAIL;
-    };
-    const tracked = new Set(["package.json", "pnpm-lock.yaml", "src/a.ts"]);
-    const facts = await detectFacts(inputFor({ run, tracked }));
+    const facts = await detectFacts(
+      inputFor({
+        tracked: new Set(["package.json", "src/a.ts"]),
+        rootEntries: ["package.json", "pnpm-lock.yaml"],
+        tools: { semgrep: false, just: true },
+        originRemote: "https://example.com/o/r.git",
+      }),
+    );
     expect(facts.packageScripts).toEqual({ test: "vitest", build: "tsc" });
     expect(facts.packageManager).toBe("pnpm");
     expect(facts.languages).toEqual(["TypeScript"]);
-    expect(facts.originRemote).toBe("git@github.com:o/r.git");
+    expect(facts.languageDirs).toEqual({ TypeScript: "src" });
+    expect(facts.originRemote).toBe("https://example.com/o/r.git");
     expect(facts.tools).toEqual({ semgrep: false, just: true });
   });
 
-  test("treats a runner that throws as a missing tool and remote", async () => {
-    const run: Runner = async () => {
-      throw new Error("spawn failed");
-    };
-    const facts = await detectFacts(inputFor({ run }));
-    expect(facts.tools).toEqual({ semgrep: false, just: false });
-    expect(facts.originRemote).toBeNull();
+  test("with tracking unknown (empty set) there are no languages, but the lock file counts", async () => {
+    const facts = await detectFacts(inputFor({ rootEntries: ["pnpm-lock.yaml"] }));
+    expect(facts.languages).toEqual([]);
+    expect(facts.languageDirs).toEqual({});
+    expect(facts.packageManager).toBe("pnpm");
   });
 
   test("an unparseable package.json yields no scripts", async () => {
@@ -113,10 +159,17 @@ describe("detectFacts", () => {
     expect(facts.packageScripts).toEqual({});
   });
 
-  test("runMethod is compose for a sole compose file, else the first candidate kind", async () => {
+  test("runMethod is the chosen adapter, else the first candidate kind, else no-runtime", async () => {
     const compose = { kind: "compose" as const, path: "compose.yml", tracked: true, note: "" };
     const dev = { kind: "dev-script" as const, path: "dev/up.sh", tracked: true, note: "" };
-    expect((await detectFacts(inputFor({ candidates: [dev, compose] }))).runMethod).toBe("compose");
-    expect((await detectFacts(inputFor({ candidates: [dev] }))).runMethod).toBe("dev-script");
+    const chosen = { adapter: "compose" as const, handle: { file: "compose.yml" } };
+    const none = { adapter: "no-runtime" as const, handle: {} };
+    const runMethod = async (overrides: Parameters<typeof inputFor>[0]) =>
+      (await detectFacts(inputFor(overrides))).runMethod;
+    expect(await runMethod({ candidates: [dev, compose], orchestration: chosen })).toBe("compose");
+    expect(await runMethod({ candidates: [dev], orchestration: none })).toBe("no-runtime");
+    expect(await runMethod({ candidates: [dev] })).toBe("dev-script");
+    expect(await runMethod({ candidates: [compose, compose] })).toBe("compose");
+    expect(await runMethod({})).toBe("no-runtime");
   });
 });

@@ -15,8 +15,9 @@ refuses with a 400 and an example when it is missing.
 
 Proposed settings: the first detected language with a template (TypeScript, JavaScript,
 Python, C# or Go) supplies the rule, the extensions and the two regression snippets. The scan
-path is the first of `src`, `lib` and `app` that is a directory in the repo, else `.`. The
-language, the extensions and a found directory are tagged `detected`; the patterns, message and
+path is the top-level directory that holds most of the language's tracked files (detection
+records it as `languageDirs`), else `.`. Proposing reads no files. The language, the extensions
+and a directory from detection are tagged `detected`; the patterns, message and
 snippets come from the app's rule library and are tagged `default`. With no language that has a
 template, the C# example below is proposed, all `default`.
 
