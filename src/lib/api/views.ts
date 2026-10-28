@@ -15,6 +15,7 @@ import { MODEL_ALIASES, type ClaudeAvailability, type ModelAlias } from "@/lib/a
 import { readStoredBaseline, type StoredBaseline } from "@/lib/baseline/read";
 import { BASELINE_DIR, BASELINE_FILE } from "@/lib/baseline/record";
 import { DEFAULT_BASELINE_BUDGET_USD, MAX_BASELINE_BUDGET_USD } from "@/lib/baseline/run";
+import { recommend } from "@/lib/build/recommend";
 import { listComponents } from "@/lib/components/registry";
 import type { Component, Decision, GenCtx, Proposal } from "@/lib/components/types";
 import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
@@ -68,10 +69,16 @@ export interface BaselineView extends StoredBaseline {
   files: string[];
 }
 
+/** How many of the recommended (`yes`) components are already built in the repo. */
+export interface BuildProgress {
+  built: number;
+  recommended: number;
+}
+
 export interface TargetView {
   config: TargetConfig;
   components: ComponentView[];
-  summary: Summary;
+  summary: Summary & { build: BuildProgress };
   baseline: BaselineView;
   /** Whether the local Claude Code answers, from `claude --version`. */
   claude: ClaudeAvailability;
@@ -193,6 +200,12 @@ function baselineView(cfg: TargetConfig, stored: StoredBaseline): BaselineView {
   };
 }
 
+function buildProgress(cfg: TargetConfig, components: readonly ComponentView[]): BuildProgress {
+  const built = new Set(components.filter((c) => c.missing.length === 0).map((c) => c.name));
+  const wanted = recommend(cfg, built).filter((r) => r.include === "yes");
+  return { built: wanted.filter((r) => r.built).length, recommended: wanted.length };
+}
+
 async function claudeStatus(deps: HandlerDeps): Promise<ClaudeAvailability> {
   try {
     return await deps.claudeAvailability();
@@ -256,7 +269,7 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
   return {
     config: cfg,
     components,
-    summary,
+    summary: { ...summary, build: buildProgress(cfg, components) },
     baseline: baselineView(cfg, stored),
     claude: await claudeStatus(deps),
   };

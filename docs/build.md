@@ -2,6 +2,21 @@
 
 Part of the [Harness Studio](../README.md) documentation.
 
+## The Build page
+
+The page is at `/targets/<id>/build`; `/targets/<id>/build#<component>` opens at one
+component. These places link to it:
+
+- The dashboard shows "Build the harness: N of M recommended components built" while a
+  recommended (`yes`) component is not built. `summary.build` in the target view carries the
+  two numbers.
+- A dashboard row for a component that is not built says "Not built. Open Build.".
+- A component's Generate tab says "Prefer a form? Open Build."
+
+On the page you read the facts detection found, see each component with its recommendation
+and reason, answer its decisions in a form, then preview the chosen components together and
+write them. It uses the routes under [The combined plan](#the-combined-plan).
+
 ## Recommendation rules
 
 The Build page lists every component in build order, so a component always comes after the

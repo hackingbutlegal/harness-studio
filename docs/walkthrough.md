@@ -201,6 +201,32 @@ and appends a `.work/` line to the repo's `.git/info/exclude` unless an equivale
 already there. If the repo is not a git repository, confirm still succeeds and `notes`
 contains `"not a git repository: add .work/ to your ignore rules by hand"`.
 
+## Build all (write tier)
+
+After the config is stored, one preview and one write can cover several components. This is the
+route pair behind the Build page.
+
+```bash
+curl -s "$HS/api/build/plan" -H 'content-type: application/json' \
+  -H "x-harness-token: $TOKEN" \
+  -d '{"targetId": "example-app", "components": ["local-validation", "hooks"]}' | tee build.json
+```
+
+The response is one plan with a diff for every changed path. Components that edit the same
+file share one change. A chosen component with no saved settings stops the plan, and the
+error names it. Review `diffs`, then write the whole build by plan id:
+
+```bash
+BUILD=$(jq -r .id build.json)
+curl -s "$HS/api/build/apply" -H 'content-type: application/json' \
+  -H "x-harness-token: $TOKEN" \
+  -d "{\"targetId\": \"example-app\", \"planId\": \"$BUILD\"}"
+```
+
+If any file changed since the preview, the whole build is refused and nothing is written.
+`GET /api/targets/:id/build` returns the recommendations the page shows. The next steps plan
+and apply one component at a time, which is still available. See [Guided build](build.md).
+
 ## 3. Plan a component (write tier)
 
 ```bash

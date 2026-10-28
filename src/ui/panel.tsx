@@ -156,8 +156,19 @@ function TabBody({
   reload: () => void;
 }) {
   if (tab === "Learn") return <LearnTab component={component} />;
-  if (tab === "Generate")
-    return <GenerateTab view={view} component={component} onChanged={reload} />;
+  if (tab === "Generate") {
+    return (
+      <>
+        <p className="hint">
+          Prefer a form?{" "}
+          <Link href={`/targets/${encodeURIComponent(view.config.id)}/build#${component.name}`}>
+            Open Build.
+          </Link>
+        </p>
+        <GenerateTab view={view} component={component} onChanged={reload} />
+      </>
+    );
+  }
   if (tab === "Evaluate")
     return <EvaluateTab view={view} component={component} onChanged={reload} />;
   return <EvidenceTab view={view} component={component} />;

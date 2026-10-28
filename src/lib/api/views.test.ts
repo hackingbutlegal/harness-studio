@@ -21,6 +21,7 @@ import {
   MAX_FILE_CHARS,
 } from "@/lib/api/views";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
+import { recommend } from "@/lib/build/recommend";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
 import type { Component } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
@@ -145,6 +146,18 @@ describe("targetView", () => {
     expect(lv?.missing).toEqual([]);
     expect(lv?.result).toBeNull();
     expect(view.summary.rows[0]?.gap).toBe("built but not evaluated yet");
+  });
+
+  test("counts built components among the recommended ones in summary.build", async () => {
+    const handlers = createHandlers(deps);
+    await handlers.handleConfirm({ confirm: config() }, OK);
+    const fresh = (await targetView(deps, "demo")).summary.build;
+    const recommended = recommend(config(), new Set()).filter((r) => r.include === "yes");
+    expect(fresh).toEqual({ built: 0, recommended: recommended.length });
+    const plan = await handlers.handlePlan({ targetId: "demo", component: "local-validation" }, OK);
+    if ("refused" in plan) throw new Error(plan.reason);
+    await handlers.handleApply({ targetId: "demo", planId: plan.id }, OK);
+    expect((await targetView(deps, "demo")).summary.build.built).toBe(1);
   });
 
   test("does not trust a result file the app did not write", async () => {
