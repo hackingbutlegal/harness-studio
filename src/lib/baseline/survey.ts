@@ -9,6 +9,15 @@ export const SURVEY_TOOLS = ["Read", "Glob", "Grep"] as const;
 
 const SCALAR_FIELDS: readonly SurveyField[] = ["what_it_is", "how_it_runs"];
 
+/**
+ * Bounds on the answer. A long answer is cut off before its closing brace, which the CLI
+ * reports as a schema failure and retries until the run errors; an observed haiku run did
+ * exactly that. Short, capped fields keep the whole object inside one reply.
+ */
+const MAX_SCALAR_CHARS = 600;
+const MAX_ITEMS = 6;
+const MAX_ITEM_CHARS = 300;
+
 const FIELD_TITLES: Record<SurveyField, string> = {
   what_it_is: "What it is",
   how_it_runs: "How it runs",
@@ -27,8 +36,12 @@ export const SURVEY_SCHEMA: Record<string, unknown> = {
     SURVEY_FIELDS.map((field) => [
       field,
       SCALAR_FIELDS.includes(field)
-        ? { type: "string" }
-        : { type: "array", items: { type: "string" } },
+        ? { type: "string", maxLength: MAX_SCALAR_CHARS }
+        : {
+            type: "array",
+            maxItems: MAX_ITEMS,
+            items: { type: "string", maxLength: MAX_ITEM_CHARS },
+          },
     ]),
   ),
   required: [...SURVEY_FIELDS],
@@ -48,8 +61,11 @@ export function surveyPrompt(task: string): string {
     "You can only read files: Read, Glob and Grep. No command can be run and no network " +
       "can be reached, so do not try.",
     "",
-    "Answer with the structured fields:",
-    "- what_it_is: what this repository is, in a few sentences.",
+    "Answer with the structured fields. Be brief: each text field is at most " +
+      `${MAX_SCALAR_CHARS} characters, each list has at most ${MAX_ITEMS} items of one ` +
+      "sentence each, and every field must be present (an empty list is fine). Return the " +
+      "whole object in one reply.",
+    "- what_it_is: what this repository is, in two or three sentences.",
     "- how_it_runs: how it is built, started and tested, as far as the files show.",
     "- input_boundaries: where the main input-handling boundaries are (file and function).",
     "- first_tests: what you would test first for the task, and why, one item each.",
