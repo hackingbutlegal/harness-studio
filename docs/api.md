@@ -43,6 +43,23 @@ the verified baseline and comparison (or `error` when a file is untrusted), the 
 capture may use and the files to open; `claude` is `{ available, version, reason }`. The only
 process the view runs is the Claude Code availability check.
 
+## Detected facts
+
+The onboard draft carries a `detected` object, and confirm stores it in the target config
+(`~/.harness-studio/targets/<id>.json`). Detection records it once; nothing reads the repo for
+these facts later, and re-detecting replaces it. It does not change which commands run.
+
+| Field             | Meaning                                                                        |
+| ----------------- | ------------------------------------------------------------------------------ |
+| `packageScripts`  | The string `scripts` of the root `package.json`; empty when there is none      |
+| `packageManager`  | `pnpm`, `npm` or `yarn` from a tracked root lock file, else `none`             |
+| `languages`       | Up to five languages by tracked file count, from file extensions               |
+| `runMethod`       | `compose` for a sole compose file, else the kind of the first run-method found |
+| `instructionFile` | The instruction file path and whether it existed at detect time                |
+| `tools`           | `semgrep` and `just`: whether `<tool> --version` exited 0                      |
+| `originRemote`    | The `origin` remote URL, or `null` when there is none                          |
+| `detectedAt`      | ISO timestamp of the detection                                                 |
+
 ## Response mapping
 
 | Status | Body                                                   | When                                                         |

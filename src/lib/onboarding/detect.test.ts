@@ -466,3 +466,30 @@ describe("detectTarget: files the studio generated", () => {
     expect(d.candidates.map((c) => c.kind)).toContain("dev-script");
   });
 });
+
+describe("detectTarget: detected facts", () => {
+  test("a repo with package scripts and a pnpm lock file records them", async () => {
+    const scripts = { test: "vitest", build: "tsc" };
+    const repo = await tempRepo({
+      "package.json": JSON.stringify({ scripts }),
+      "pnpm-lock.yaml": "lockfileVersion: 9\n",
+      "src/a.ts": "export {};\n",
+    });
+    const tracked = ["package.json", "pnpm-lock.yaml", "src/a.ts"];
+    const now = () => new Date("2026-10-28T00:00:00Z");
+    const d = await detectTarget(repo, fakeRunner({ repo, tracked }), now);
+    expect(d.detected?.packageScripts).toEqual(scripts);
+    expect(d.detected?.packageManager).toBe("pnpm");
+    expect(d.detected?.languages).toEqual(["TypeScript"]);
+    expect(d.detected?.runMethod).toBe("no-runtime");
+    expect(d.detected?.instructionFile).toEqual({ path: "CLAUDE.md", existed: false });
+    expect(d.detected?.originRemote).toBeNull();
+    expect(d.detected?.detectedAt).toBe("2026-10-28T00:00:00.000Z");
+  });
+
+  test("an existing instruction file is recorded as existing", async () => {
+    const repo = await tempRepo({ "AGENTS.md": "rules\n" });
+    const d = await detectTemp(repo, { tracked: ["AGENTS.md"] });
+    expect(d.detected?.instructionFile).toEqual({ path: "AGENTS.md", existed: true });
+  });
+});
