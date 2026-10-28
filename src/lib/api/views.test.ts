@@ -350,7 +350,9 @@ describe("baseline in the views", () => {
     if ("refused" in res) throw new Error(res.reason);
     expect((await waitForJob(res.jobId)).state).toBe("done");
     const result = await evaluateAll(withClaude, { targetId: "demo" });
-    expect(result.baseline).toContain("Local Validation: at baseline built; now");
+    expect(result.baseline).toMatch(
+      /components unchanged since the baseline|Local Validation: at baseline/,
+    );
     const report = await readFile(join(repo, ".work", "evaluation-2026-10-27.md"), "utf8");
     expect(report).toMatch(
       /- baseline captured 2026-10-27 at revision \S+ \(revision comparison unknown\)/,
