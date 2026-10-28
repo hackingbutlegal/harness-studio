@@ -117,7 +117,7 @@ in this version.
 | ---------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Node.js          | 22.x (`engines.node`, enforced by `engine-strict`) | Runs the app; also used by `scripts/readiness.sh`.                                                       |
 | pnpm             | 10.16 or later (developed with 11.x)               | Package manager. Not pinned by the repo; `minimumReleaseAge` needs 10.16+.                               |
-| git              | any recent                                         | Tracked-file detection, `target_revision`, and the `.git/info/exclude` entry.                            |
+| git              | any recent                                         | Tracked-file detection, `target_revision`, and the shared clone the code graph is built from.            |
 | curl             | any recent                                         | URL readiness probes, in the app and in `readiness.sh`.                                                  |
 | Docker or Podman | with the `compose` subcommand                      | Only for targets using the `compose` adapter.                                                            |
 | Claude Code      | 2.1.312 or later, logged in                        | The baseline and the six agent-dependent checks (`claude -p`). Without it they report `not-established`. |
@@ -131,10 +131,11 @@ meant to be deployed to a host.
 `pnpm install` also brings in [GitNexus](https://www.npmjs.com/package/gitnexus) (pinned,
 about 1.3 GB on disk with its native modules: two onnxruntime builds, LadybugDB and the
 tree-sitter grammars), which the app spawns to build a code graph of a target repo for
-settings proposals. It is licensed under PolyForm Noncommercial 1.0, so a checkout of this app
-with that dependency installed is for noncommercial use; the app's own code stays MIT. The
-dashboard's "Index code graph" button and what the index writes are described in
-[safety.md](docs/safety.md#code-graph).
+settings proposals. The graph is built in a shared git clone under the studio folder
+(`<repo>_studio/.code-graph/src`), never in the repo itself. It is licensed under PolyForm
+Noncommercial 1.0, so a checkout of this app with that dependency installed is for
+noncommercial use; the app's own code stays MIT. The dashboard's "Index code graph" button and
+what the index writes are described in [safety.md](docs/safety.md#code-graph).
 
 ## Install and run
 

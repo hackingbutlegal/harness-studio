@@ -61,14 +61,15 @@ unavailable, a model outside the `baseline-survey` band, a budget over $5, a bas
 already running for the target, and for compare no complete verified baseline or a model or
 budget in the body. See [baseline.md](baseline.md).
 
-**Code graph** starts the `code-graph-index` job: when `.gitnexus/` holds no index record or
-its `lastCommit` is not the repo's HEAD, the app runs its pinned `gitnexus analyze
---index-only` in the repo, restores `AGENTS.md`, `CLAUDE.md` and `.gitignore` to their prior
-content, and adds `.gitnexus/` to `.git/info/exclude`; when the record already names HEAD the
-job only reports that. Progress streams from `/api/jobs/:id`; a failed `analyze` ends the job
-in the `error` state with its first error line. The one refusal is an index job already
-running for the target. Cancelling the job does not stop a running `analyze`. See
-[safety.md](safety.md#code-graph).
+**Code graph** starts the `code-graph-index` job: when the clone at
+`<repo>_studio/.code-graph/src` holds no index record or its `lastCommit` is not the repo's
+HEAD, the app makes or updates that shared clone (`git clone --shared`, then a detached
+checkout of HEAD) and runs its pinned `gitnexus analyze --index-only` inside it; nothing in
+the repo changes. When the record already names HEAD the job only reports that. Progress
+streams from `/api/jobs/:id`; a failed git command or `analyze` ends the job in the `error`
+state with its first error line, as does a symlinked `.code-graph/` or a repo without a
+commit. The one refusal is an index job already running for the target. Cancelling the job
+does not stop a running `analyze`. See [safety.md](safety.md#code-graph).
 
 **Settings proposal** starts the `settings-proposal` job for one component: it brings the
 code graph up to date (the same step as `/api/code-graph`), queries it for the component's

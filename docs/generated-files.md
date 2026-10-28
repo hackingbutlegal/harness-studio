@@ -79,19 +79,21 @@ and Hooks, Telemetry and Security Boundaries merge entries into the hooks file b
 The setup record has the sections Observed, Interpreted, Open questions and Limit, plus
 `target_revision`.
 
-## Under `<repo>/.gitnexus/` (the code graph, excluded from git)
+## Under `<repo>_studio/.code-graph/` (the code graph)
 
-| Path                         | Written by                                                                                                                                                     |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.gitnexus/gitnexus.json`    | `gitnexus analyze`: the index record (`repoPath`, `lastCommit`, `indexedAt`, `stats`); the app reads `lastCommit` and `stats` only. `meta.json` is its mirror. |
-| `.gitnexus/lbug`, `*-cache/` | `gitnexus analyze`: the embedded graph database and parser caches.                                                                                             |
-| `.gitnexus/.gitignore`       | `gitnexus analyze`: `*`, so the directory ignores itself.                                                                                                      |
+| Path                             | Written by                                                                                                                                                                       |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/`                           | `git clone --shared`: a clone of the repo checked out detached at the repo's HEAD commit; `src/.git/objects/info/alternates` points at the repo's objects, so nothing is copied. |
+| `src/.gitnexus/gitnexus.json`    | `gitnexus analyze`: the index record (`repoPath`, `lastCommit`, `indexedAt`, `stats`); the app reads `lastCommit` and `stats` only. `meta.json` is its mirror.                   |
+| `src/.gitnexus/lbug`, `*-cache/` | `gitnexus analyze`: the embedded graph database and parser caches.                                                                                                               |
+| `src/.gitnexus/.gitignore`       | `gitnexus analyze`: `*`, so the directory ignores itself.                                                                                                                        |
 
-The app adds `.gitnexus/` to `.git/info/exclude` after every index run and restores
-`AGENTS.md`, `CLAUDE.md` and `.gitignore` to their prior content (see
-[safety.md](safety.md#code-graph)). gitnexus also registers the repo in
+Nothing is written into the repo for the code graph: no `.gitnexus/`, no `.git/info/exclude`
+entry, no `AGENTS.md`, `CLAUDE.md` or `.gitignore` edit (see
+[safety.md](safety.md#code-graph)). gitnexus registers the clone in
 `~/.gitnexus/registry.json`, outside the app store; remove the entry with `gitnexus remove`
-or by editing that file if you stop using the index.
+or by editing that file if you stop using the index. Deleting `.code-graph/` removes the
+clone and the index; the next index run makes both again.
 
 ## Under `~/.harness-studio/targets/` (app-owned)
 
