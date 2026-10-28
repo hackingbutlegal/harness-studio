@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 
 import type { ComponentView, TargetView } from "@/lib/api/views";
 import { api, errorText } from "@/ui/api";
+import { DecisionList } from "@/ui/decisions";
 import { GenerateTab } from "@/ui/generate-tab";
 import { RecordView } from "@/ui/record-view";
 import { useToken } from "@/ui/token-context";
@@ -22,6 +23,15 @@ function LearnTab({ component }: { component: ComponentView }) {
           Depends on: {component.dependsOn.join(", ")}. Its checks are unproven until that is
           established.
         </p>
+      )}
+      {component.decisions.length > 0 && (
+        <div className="field">
+          <h3>Decide before you generate</h3>
+          <DecisionList decisions={component.decisions} />
+          <p className="hint">
+            Next: open Generate and fill the settings; the example there matches these decisions.
+          </p>
+        </div>
       )}
       {component.missing.length === 0 ? (
         <p>Built: every file it generates is in the repo.</p>

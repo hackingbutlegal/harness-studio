@@ -11,9 +11,18 @@ import {
   evalContext,
   type HandlerDeps,
 } from "@/lib/api/handlers";
-import { evaluateAll, listTargets, targetView, workFile, MAX_FILE_CHARS } from "@/lib/api/views";
+import {
+  decisionsOf,
+  evaluateAll,
+  exampleSettingsOf,
+  listTargets,
+  targetView,
+  workFile,
+  MAX_FILE_CHARS,
+} from "@/lib/api/views";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
-import { COMPONENT_NAMES } from "@/lib/components/registry";
+import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
+import type { Component } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner, type Runner } from "@/lib/evidence/git";
 
@@ -255,5 +264,40 @@ describe("workFile", () => {
   test("answers a missing file with NotFoundError", async () => {
     await onboardAndBuildValidation();
     await expect(workFile(deps, "demo", ".work/none.md")).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("decisions and example settings", () => {
+  test("every component in the view lists decisions and Local Validation shows its probes", async () => {
+    await onboardAndBuildValidation();
+    const view = await targetView(deps, "demo");
+    for (const component of view.components) {
+      expect(component.decisions.length).toBeGreaterThan(0);
+      for (const decision of component.decisions) {
+        expect(decision.question).not.toBe("");
+        expect(decision.why).not.toBe("");
+      }
+    }
+    const example = view.components[0]?.exampleSettings;
+    expect(Array.isArray(example)).toBe(true);
+    expect((example as { kind: string }[]).map((p) => p.kind)).toEqual([
+      "reach",
+      "tool",
+      "normal-operation",
+    ]);
+  });
+
+  test("a component whose guide throws gives no decisions and no example", () => {
+    const broken: Component = {
+      ...getComponent("local-validation"),
+      decisions: () => {
+        throw new Error("decisions broke");
+      },
+      exampleSettings: () => {
+        throw new Error("example broke");
+      },
+    };
+    expect(decisionsOf(broken)).toEqual([]);
+    expect(exampleSettingsOf(broken, config())).toBeUndefined();
   });
 });

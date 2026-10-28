@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { DraftConfig } from "@/lib/onboarding/detect";
-import { draftToConfig, idFromRepoPath } from "@/ui/draft";
+import { draftToConfig, idFromRepoPath, readinessExample } from "@/ui/draft";
 
 describe("idFromRepoPath", () => {
   test.each([
@@ -54,5 +54,22 @@ describe("draftToConfig", () => {
       commandAllowlist: [],
       readiness: [],
     });
+  });
+});
+
+describe("readinessExample", () => {
+  const draft: DraftConfig = { candidates: [], ambiguities: [] };
+
+  test("gives the three probe kinds, with docker as the tool when detection found no engine", () => {
+    const example = readinessExample(draft) as { kind: string; run: { command?: string } }[];
+    expect(example.map((probe) => probe.kind)).toEqual(["reach", "tool", "normal-operation"]);
+    expect(example[1]?.run.command).toBe("docker compose version");
+  });
+
+  test("uses the engine detection found", () => {
+    const example = readinessExample({ ...draft, containerEngine: "podman" }) as {
+      run: { command?: string };
+    }[];
+    expect(example[1]?.run.command).toBe("podman compose version");
   });
 });

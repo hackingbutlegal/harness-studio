@@ -11,7 +11,7 @@ import { BadRequestError, NotFoundError, parseBody } from "@/lib/api/errors";
 import { evaluateAndRecord, type HandlerDeps } from "@/lib/api/handlers";
 import { workRelPath } from "@/lib/api/repo-fs";
 import { listComponents } from "@/lib/components/registry";
-import type { Component, GenCtx } from "@/lib/components/types";
+import type { Component, Decision, GenCtx } from "@/lib/components/types";
 import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
 import { parseResultRecord, type ResultRecord } from "@/lib/evidence/record";
@@ -47,6 +47,10 @@ export interface ComponentView {
   resultError?: string;
   /** The result's evidence files as repo-relative `.work/` paths, for the file view. */
   evidenceFiles: string[];
+  /** The ordered questions the user answers before generating; empty if the component fails. */
+  decisions: Decision[];
+  /** A complete example of the settings for this repo; undefined when there is none. */
+  exampleSettings: unknown;
 }
 
 export interface TargetView {
@@ -91,6 +95,24 @@ async function missingOf(component: Component, ctx: GenCtx): Promise<string[]> {
     return await component.missing(ctx);
   } catch (error) {
     return [`cannot check files: ${message(error)}`];
+  }
+}
+
+/** The component's decisions, or none when it cannot list them; the dashboard must still load. */
+export function decisionsOf(component: Component): Decision[] {
+  try {
+    return [...component.decisions()];
+  } catch {
+    return [];
+  }
+}
+
+/** The component's example settings for `cfg`, or undefined when it has none or throws. */
+export function exampleSettingsOf(component: Component, cfg: TargetConfig): unknown {
+  try {
+    return component.exampleSettings(cfg);
+  } catch {
+    return undefined;
   }
 }
 
@@ -186,6 +208,8 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
       missing: await missingOf(component, ctx),
       ...stored,
       evidenceFiles: evidenceFiles(cfg.repoPath, stored.result),
+      decisions: decisionsOf(component),
+      exampleSettings: exampleSettingsOf(component, cfg),
     });
   }
   const entries: SummaryEntry[] = components.map((c) => ({

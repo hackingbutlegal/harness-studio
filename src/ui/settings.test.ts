@@ -1,7 +1,15 @@
 import { describe, expect, test } from "vitest";
 
 import type { TargetConfig } from "@/lib/config/target-config";
-import { diffLineKind, settingsOf, shortTime, withSettings } from "@/ui/settings";
+import {
+  diffLineKind,
+  editorText,
+  parseSettingsText,
+  settingsOf,
+  shortTime,
+  startsFromExample,
+  withSettings,
+} from "@/ui/settings";
 
 const CONFIG: TargetConfig = {
   id: "t",
@@ -54,5 +62,49 @@ describe("shortTime", () => {
 
   test("leaves text that is not a date unchanged", () => {
     expect(shortTime("never")).toBe("never");
+  });
+});
+
+describe("editorText and startsFromExample", () => {
+  const example = [{ kind: "tool" }];
+
+  test("shows the example when nothing is saved", () => {
+    expect(editorText(undefined, example)).toBe(JSON.stringify(example, null, 2));
+    expect(startsFromExample(undefined, example)).toBe(true);
+  });
+
+  test("treats an empty readiness list as nothing saved", () => {
+    expect(editorText([], example)).toBe(JSON.stringify(example, null, 2));
+    expect(startsFromExample([], example)).toBe(true);
+  });
+
+  test("keeps saved settings even when an example exists", () => {
+    const saved = { question: "q" };
+    expect(editorText(saved, example)).toBe(JSON.stringify(saved, null, 2));
+    expect(startsFromExample(saved, example)).toBe(false);
+  });
+
+  test("is blank when there is neither saved settings nor an example", () => {
+    expect(editorText(undefined, undefined)).toBe("");
+    expect(startsFromExample(undefined, undefined)).toBe(false);
+  });
+});
+
+describe("parseSettingsText", () => {
+  test("parses JSON and treats blank text as no settings", () => {
+    expect(parseSettingsText('{"a": 1}')).toEqual({ ok: true, value: { a: 1 } });
+    expect(parseSettingsText("  \n")).toEqual({ ok: true, value: undefined });
+  });
+
+  test("reports line and column of a syntax error", () => {
+    const result = parseSettingsText('{\n  "a": 1,\n  "b" 2\n}');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toMatch(/^Not valid JSON at line 3, column \d+:/);
+  });
+
+  test("reports a truncated document as not valid JSON", () => {
+    const truncated = parseSettingsText("{");
+    expect(truncated.ok).toBe(false);
+    if (!truncated.ok) expect(truncated.message).toMatch(/^Not valid JSON/);
   });
 });
