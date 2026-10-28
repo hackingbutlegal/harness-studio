@@ -235,6 +235,23 @@ describe("handleConfirm", () => {
     expect(calls).toEqual([{ method: "writeConfig", args: [cfgFor("new")] }]);
   });
 
+  test("refuses a stored id unless replace is true, and writes nothing", async () => {
+    const res = await h().handleConfirm({ confirm: cfgFor("t") }, OK);
+    expect(res).toEqual({
+      refused: "t",
+      reason:
+        `target t already exists at ${cfgFor("t").repoPath}; send replace: true to replace it, ` +
+        "or open its page to edit it",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("replaces a stored id when replace is true", async () => {
+    const res = await h().handleConfirm({ confirm: cfgFor("t"), replace: true }, OK);
+    expect(res).toEqual({ stored: cfgFor("t"), notes: [] });
+    expect(calls).toEqual([{ method: "writeConfig", args: [cfgFor("t")] }]);
+  });
+
   test("throws on an invalid config", async () => {
     await expect(h().handleConfirm({ confirm: { id: "x" } }, OK)).rejects.toThrow(BadRequestError);
     expect(calls).toEqual([]);

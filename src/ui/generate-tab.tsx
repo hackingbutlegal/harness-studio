@@ -60,6 +60,7 @@ function SettingsEditor({
       const result = await api.confirm(
         token ?? "",
         withSettings(view.config, component.name, parsed.value),
+        true,
       );
       if ("refused" in result) return setError(result.reason);
       setError(null);

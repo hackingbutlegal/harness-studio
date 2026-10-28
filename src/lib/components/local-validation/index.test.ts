@@ -13,6 +13,7 @@ import { getComponent } from "@/lib/components/registry";
 import type { EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
+import { generatedMarker } from "@/lib/generation/header";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 
@@ -248,6 +249,7 @@ describe("localValidation.plan scripts", () => {
       const script = changeFor(plan.changes, path);
       expect(script.startsWith("#!/usr/bin/env bash\n")).toBe(true);
       expect(script).toContain("set -euo pipefail");
+      expect(script.split("\n")[1]).toBe(generatedMarker("local-validation"));
     }
     expect(changeFor(plan.changes, "scripts/lab-up.sh")).toContain(
       "'docker' compose -p 'demo' -f 'compose.yml' up -d",

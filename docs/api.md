@@ -7,7 +7,7 @@ Part of the [Harness Studio](../README.md) documentation.
 | Route                                      | Tier       | Body or query                                 | Returns                                                     |
 | ------------------------------------------ | ---------- | --------------------------------------------- | ----------------------------------------------------------- |
 | `POST /api/onboard`                        | read       | `{ repoPath }`                                | The detected draft config                                   |
-| `POST /api/onboard`                        | write      | `{ confirm }`                                 | `{ stored, notes }`                                         |
+| `POST /api/onboard`                        | write      | `{ confirm, replace? }`                       | `{ stored, notes }`, or a refusal when the id is stored     |
 | `POST /api/plan`                           | write      | `{ targetId, component }`                     | The plan with a unified diff per changed path               |
 | `POST /api/apply`                          | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal                                  |
 | `POST /api/lab`                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`               |
@@ -67,6 +67,10 @@ Details:
 - **500.** Anything else, for example a stored config that is not valid JSON.
 
 ## Refusals
+
+Confirm refuses an id that is already stored, with `refused` set to the id, unless the body
+carries `replace: true`. The Targets page form never sends `replace`; the Generate tab sends
+it when it saves a component's settings to the target it is editing.
 
 Refusals from the safety rules (stale plan, run already recorded, nothing to stop, lab job
 cancel) are returned with status 200 as `{ "refused": "<value>", "reason": "..." }`, so check

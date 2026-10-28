@@ -1,8 +1,9 @@
 import { tokenizeCommand } from "@/lib/adapters/probes";
 import { RUN_LABEL } from "@/lib/adapters/types";
 import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
+import { generatedMarker } from "@/lib/generation/header";
 
-const HEADER = ["#!/usr/bin/env bash", "set -euo pipefail"];
+const HEADER = ["#!/usr/bin/env bash", generatedMarker("local-validation"), "set -euo pipefail"];
 const CD_REPO = `cd "$(dirname "$0")/.."`;
 const OWN_STACK_COMMENT = [
   "# Operates on YOUR stack: started by you, adopted by the studio (status and readiness only).",
