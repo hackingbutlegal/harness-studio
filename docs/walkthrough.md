@@ -21,6 +21,25 @@ The examples use a generic self-hosted web app, `example-app`, whose stack is de
 `deploy/docker-compose.yml`. The paths, URLs and values are examples; adjust them to your
 target.
 
+## Deciding, then generating
+
+The browser UI orders the same steps as a guide. For each component the panel has four tabs:
+
+1. **Learn** describes the problem and lists the decisions to make, under "Decide before you
+   generate". Each decision is a question, why it matters, the options when it is a pick, and
+   the default when one exists. For Local Validation they are: how the studio runs the repo,
+   what proves the app answers, which tool must work, and which harmless request travels the
+   dependency chain.
+2. **Generate** holds the settings as JSON. With nothing saved, the editor starts from an example
+   built for the repo, and "Reset to example" brings it back. Save settings checks that the text
+   is valid JSON and then sends it; the server's refusal, if any, is shown as written.
+   "Preview changes" then shows a diff of every file.
+3. **Write** is the approval in Generate: the files are written only when you approve, and not
+   if one changed since the preview.
+4. **Evaluate** runs the live check and shows what it observed and what it could not prove.
+
+The steps below are the API calls behind this flow.
+
 ## 1. Detect a draft config (read tier)
 
 ```bash

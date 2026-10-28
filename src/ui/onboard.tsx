@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { decisions as localValidationDecisions } from "@/lib/components/local-validation/guide";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 import { api, errorText } from "@/ui/api";
-import { draftToConfig, READINESS_EXAMPLE } from "@/ui/draft";
+import { DecisionList } from "@/ui/decisions";
+import { draftToConfig, readinessExample } from "@/ui/draft";
 import {
   composeFile,
   initialRunForm,
@@ -77,6 +79,8 @@ function TaskField({ task, onChange }: { task: string; onChange: (task: string) 
           </li>
         ))}
       </ul>
+      <h3>What you will decide</h3>
+      <DecisionList decisions={localValidationDecisions()} compact />
     </div>
   );
 }
@@ -181,7 +185,7 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
         probes: reach (the app answers), tool (a needed tool works) and normal-operation (a harmless
         request that travels the dependency chain). Example:
       </p>
-      <pre className="file">{JSON.stringify(READINESS_EXAMPLE, null, 2)}</pre>
+      <pre className="file">{JSON.stringify(readinessExample(draft), null, 2)}</pre>
       {error !== null && <p className="notice notice--error">{error}</p>}
       <div className="actions">
         <button

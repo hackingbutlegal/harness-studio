@@ -43,3 +43,43 @@ export function shortTime(iso: string): string {
   if (Number.isNaN(date.getTime())) return iso;
   return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
+
+/**
+ * Text for the settings editor: the saved settings, or the example when none are saved. Local
+ * Validation counts an empty readiness list as nothing saved.
+ */
+export function editorText(saved: unknown, example: unknown): string {
+  const nothingSaved = saved === undefined || (Array.isArray(saved) && saved.length === 0);
+  const shown = nothingSaved ? example : saved;
+  return shown === undefined ? "" : JSON.stringify(shown, null, 2);
+}
+
+/** True when the editor starts from the example because nothing is saved yet. */
+export function startsFromExample(saved: unknown, example: unknown): boolean {
+  return example !== undefined && editorText(saved, example) === editorText(undefined, example);
+}
+
+export type ParsedSettings = { ok: true; value: unknown } | { ok: false; message: string };
+
+/** 1-based line and column of a character offset in `text`. */
+function lineAndColumn(text: string, offset: number): { line: number; column: number } {
+  const before = text.slice(0, offset).split("\n");
+  return { line: before.length, column: (before.at(-1) ?? "").length + 1 };
+}
+
+/**
+ * Parses the editor text. Blank text is "no settings" (`value` undefined). A parse failure
+ * carries the parser's message and, when it reports a position, the line and column.
+ */
+export function parseSettingsText(text: string): ParsedSettings {
+  if (text.trim() === "") return { ok: true, value: undefined };
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const offset = /position (\d+)/.exec(reason)?.[1];
+    if (offset === undefined) return { ok: false, message: `Not valid JSON: ${reason}` };
+    const { line, column } = lineAndColumn(text, Number(offset));
+    return { ok: false, message: `Not valid JSON at line ${line}, column ${column}: ${reason}` };
+  }
+}
