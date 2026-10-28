@@ -1,6 +1,6 @@
 import { evaluate } from "@/lib/components/hooks/evaluate";
 import { missingParts, plannedChanges } from "@/lib/components/hooks/generate";
-import { decisions, exampleSettings } from "@/lib/components/hooks/guide";
+import { decisions, proposeSettings } from "@/lib/components/hooks/guide";
 import { scriptPath } from "@/lib/components/hooks/script";
 import { NAME, requireSettings } from "@/lib/components/hooks/settings";
 import type { Component, GenCtx } from "@/lib/components/types";
@@ -42,5 +42,5 @@ export const hooks: Component = {
   plan,
   evaluate,
   decisions,
-  exampleSettings,
+  proposeSettings,
 };

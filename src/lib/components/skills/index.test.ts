@@ -10,7 +10,7 @@ describe("skills component", () => {
     expect(skills.title).toBe("Skills");
     expect(skills.dependsOn).toEqual([]);
     expect(skills.evidenceFile).toBe(".work/evidence/skills.md");
-    expect(skills.exampleSettings(cfgWith(SETTINGS))).toEqual(SETTINGS);
+    expect(skills.proposeSettings(cfgWith(SETTINGS)).settings).toEqual(SETTINGS);
     expect(skills.decisions().length).toBeGreaterThan(3);
     expect(skills.describe()).toContain("does not prove the procedure is followed");
   });

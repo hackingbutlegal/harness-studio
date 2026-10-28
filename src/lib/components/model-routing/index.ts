@@ -1,4 +1,4 @@
-import { decisions, exampleSettings } from "@/lib/components/model-routing/guide";
+import { decisions, proposeSettings } from "@/lib/components/model-routing/guide";
 import { evaluate } from "@/lib/components/model-routing/evaluate";
 import {
   instructionBody,
@@ -51,5 +51,5 @@ export const modelRouting: Component = {
   plan,
   evaluate,
   decisions,
-  exampleSettings,
+  proposeSettings,
 };

@@ -1,6 +1,6 @@
 import { evaluate } from "@/lib/components/skills/evaluate";
 import { buildPlan, missingParts } from "@/lib/components/skills/generate";
-import { decisions, exampleSettings } from "@/lib/components/skills/guide";
+import { decisions, proposeSettings } from "@/lib/components/skills/guide";
 import { NAME } from "@/lib/components/skills/settings";
 import type { Component } from "@/lib/components/types";
 
@@ -30,5 +30,5 @@ export const skills: Component = {
   plan: buildPlan,
   evaluate,
   decisions,
-  exampleSettings,
+  proposeSettings,
 };

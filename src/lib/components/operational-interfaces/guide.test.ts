@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 
 import { operationalInterfacesConfigSchema } from "@/lib/components/operational-interfaces/config";
-import { exampleSettings } from "@/lib/components/operational-interfaces/guide";
+import type { OperationalInterfacesConfig } from "@/lib/components/operational-interfaces/config";
+import { proposeSettings } from "@/lib/components/operational-interfaces/guide";
 import type { TargetConfig } from "@/lib/config/target-config";
 
 function target(adapter: "compose" | "no-runtime"): TargetConfig {
@@ -19,21 +20,25 @@ function target(adapter: "compose" | "no-runtime"): TargetConfig {
   };
 }
 
-describe("operational interfaces exampleSettings", () => {
+function settingsFor(adapter: "compose" | "no-runtime"): OperationalInterfacesConfig {
+  return proposeSettings(target(adapter)).settings as OperationalInterfacesConfig;
+}
+
+describe("operational interfaces proposeSettings", () => {
   test("compose keeps the log tail, using the target's container engine", () => {
-    const example = exampleSettings(target("compose"));
+    const example = settingsFor("compose");
     expect(example.commands.map((c) => c.name)).toEqual(["test", "logs", "build"]);
     expect(example.commands[1]?.command).toBe("podman compose logs --tail 100");
   });
 
   test("no-runtime has no compose recipe", () => {
-    const example = exampleSettings(target("no-runtime"));
+    const example = settingsFor("no-runtime");
     expect(example.commands.map((c) => c.name)).toEqual(["test", "build"]);
     expect(JSON.stringify(example)).not.toMatch(/compose/);
   });
 
   test.each(["compose", "no-runtime"] as const)("%s example passes the schema", (adapter) => {
-    const parsed = operationalInterfacesConfigSchema.safeParse(exampleSettings(target(adapter)));
+    const parsed = operationalInterfacesConfigSchema.safeParse(settingsFor(adapter));
     expect(parsed.success).toBe(true);
   });
 });

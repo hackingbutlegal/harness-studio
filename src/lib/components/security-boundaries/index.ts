@@ -5,7 +5,7 @@ import {
   instructionBody,
   missingParts,
 } from "@/lib/components/security-boundaries/generate";
-import { decisions, exampleSettings } from "@/lib/components/security-boundaries/guide";
+import { decisions, proposeSettings } from "@/lib/components/security-boundaries/guide";
 import { NAME, requireSettings } from "@/lib/components/security-boundaries/settings";
 import type { Component, GenCtx } from "@/lib/components/types";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
@@ -59,5 +59,5 @@ export const securityBoundaries: Component = {
   plan,
   evaluate,
   decisions,
-  exampleSettings,
+  proposeSettings,
 };

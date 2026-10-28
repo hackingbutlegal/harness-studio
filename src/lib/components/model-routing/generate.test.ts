@@ -118,6 +118,6 @@ describe("model routing generation: edges", () => {
 
   test("guide gives decisions and a complete example", () => {
     expect(modelRouting.decisions().length).toBeGreaterThan(0);
-    expect(modelRouting.exampleSettings(cfgWith(undefined))).toEqual(EXAMPLE_CONFIG);
+    expect(modelRouting.proposeSettings(cfgWith(undefined)).settings).toEqual(EXAMPLE_CONFIG);
   });
 });
