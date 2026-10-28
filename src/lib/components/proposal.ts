@@ -1,5 +1,10 @@
 import type { Proposal } from "@/lib/components/types";
 
+/** Escapes one key for use as a JSON pointer segment (RFC 6901). */
+export function pointerSegment(key: string | number): string {
+  return String(key).replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
 /** Lists the JSON pointer of every leaf (non-object, non-array value) in `value`. */
 export function leafPointers(value: unknown, prefix = ""): string[] {
   if (Array.isArray(value)) {
@@ -7,7 +12,7 @@ export function leafPointers(value: unknown, prefix = ""): string[] {
   }
   if (typeof value === "object" && value !== null) {
     return Object.entries(value).flatMap(([key, item]) =>
-      leafPointers(item, `${prefix}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`),
+      leafPointers(item, `${prefix}/${pointerSegment(key)}`),
     );
   }
   return [prefix];
