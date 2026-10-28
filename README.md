@@ -185,7 +185,7 @@ is read only; paste the token into the field at the top to generate or run check
    **Baseline** shows whether Claude Code answers, captures the baseline survey (pick a model
    from the allowed band and a budget), and compares a harnessed re-run against it; the
    comparison lines appear under it and in the report. **Lab** checks, starts or stops the
-   runtime.
+   runtime; a target with no managed runtime only supports **Check status**.
 3. **Component panel.** Each component has four tabs. **Learn** says what it solves, lists
    the decisions to make before generating, and what is missing. **Generate** starts from an
    example of the settings for this repo, edits them, previews every file change as a diff,

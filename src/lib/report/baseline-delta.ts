@@ -48,6 +48,26 @@ function componentLine(row: SummaryRow, built: readonly string[]): string {
   return `${oneLine(row.title)}: at baseline ${then}; now ${now}`;
 }
 
+function changed(row: SummaryRow, built: readonly string[]): boolean {
+  if (built.includes(row.component) !== row.built) return true;
+  return row.built && row.state !== "established";
+}
+
+function componentLines(rows: readonly SummaryRow[], built: readonly string[]): string[] {
+  const differing = rows.filter((row) => changed(row, built));
+  const same = rows.filter((row) => !differing.includes(row));
+  const lines = differing.map((row) => componentLine(row, built));
+  if (same.length === 0) return lines;
+  const builtCount = same.filter((row) => row.built).length;
+  const what =
+    builtCount === same.length
+      ? "all built"
+      : builtCount === 0
+        ? "none built"
+        : `${builtCount} built, ${same.length - builtCount} not built`;
+  return [`${same.length} components unchanged since the baseline (${what})`, ...lines];
+}
+
 function fieldsLine(c: ComparisonRecord): string {
   if (c.harnessed_run.structured_output === null) {
     return (
@@ -96,7 +116,7 @@ export function baselineDelta(
   const built = baseline.inventory.components_built;
   return [
     headline(baseline, currentRevision),
-    ...rows.map((row) => componentLine(row, built)),
+    ...componentLines(rows, built),
     ...(comparison === null ? [NO_COMPARISON] : comparisonLines(comparison)),
     QUALITY_NOT_MEASURED,
   ].join("\n");

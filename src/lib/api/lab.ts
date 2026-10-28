@@ -142,6 +142,9 @@ async function stopLab(deps: HandlerDeps, cfg: TargetConfig, adapter: Adapter): 
  * recorded run, in a `lab-stop` job, then removes the record. Nothing in the target repo
  * decides what gets stopped.
  *
+ * A `no-runtime` target has nothing to start or stop, so those actions are refused and no
+ * run record is written.
+ *
  * Returns:
  *   The adapter's status, a status naming the started job with its `jobId`, or a refusal
  *   when a job is still running, when starting while a run is recorded, or when stopping
@@ -157,6 +160,10 @@ export async function runLab(
   action: LabAction,
 ): Promise<LabResult> {
   const adapter = deps.getAdapter(cfg.orchestration.adapter);
+  if (action !== "status" && cfg.orchestration.adapter === "no-runtime") {
+    const reason = `no managed runtime for this target; nothing to ${action} (use Check status)`;
+    return { refused: cfg.id, reason };
+  }
   if (action === "status") return adapter.status(cfg, deps.run);
   if (action === "start") return serialized(cfg.id, () => startLab(deps, cfg, adapter));
   return serialized(cfg.id, () => stopLab(deps, cfg, adapter));
