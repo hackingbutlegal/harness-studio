@@ -23,6 +23,14 @@ confirm, so a first harness takes one click before Preview; open a row to change
 afterwards. The proposal is the same one the row's form starts from, with each field tagged
 "detected in the repo" or "default".
 
+Each row also has **Propose with Claude** and **Copy prompt**. The first runs a bounded
+read-only Claude Code job (sonnet, $0.50, five minutes) that reads the repo and fills the form
+with every field tagged "proposed by Claude", plus what Claude read, assumed and left open in
+three separate lists; fields that fail validation are marked. The second puts the same prompt
+on the clipboard (or shows it) for your own Claude Code session in the repo; paste its whole
+reply, fences included, into "Edit as JSON". Neither saves anything: Save settings does.
+"Use the proposed settings" applies only the app's own proposals, never Claude's.
+
 In Local Validation's readiness list, each probe's `run` is a choice between a command and a URL; picking one swaps in that kind's fields.
 
 ## Recommendation rules

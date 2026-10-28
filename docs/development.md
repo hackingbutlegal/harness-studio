@@ -65,6 +65,7 @@ type Component = {
   evaluate(ctx: EvalCtx): Promise<ResultRecord>;
   decisions(): readonly Decision[]; // the questions the user answers before generating
   proposeSettings(cfg: TargetConfig): Proposal; // proposed settings and where each value came from
+  propose: ProposeSpec; // what a Claude run reads and how it decides; see src/lib/components/types.ts
 };
 ```
 
@@ -73,7 +74,12 @@ type Component = {
 2. Make `evaluate` return a `ResultRecord` with separate `observed`, `interpreted` and
    `openQuestions`, a `limit`, and `targetRevision`. If the check cannot observe the
    condition, return `not-established`.
-3. Write `decisions()` and `proposeSettings(cfg)` (see [Guiding the user](#guiding-the-user)).
+3. Write `decisions()` and `proposeSettings(cfg)` (see [Guiding the user](#guiding-the-user)),
+   and `propose.ts`: the expert paragraph, reading plan, field guide, caps (every free string
+   needs `maxLength`, every array `maxItems`, so the whole answer stays under the CLI's 4 KiB
+   structured-output cut; `schema.test.ts` checks the worst case), code graph concepts and
+   cross-checks. `src/lib/settings-proposal/run.ts` is the second example, after the
+   baseline, of starting a governed agent run from a handler as a job.
 4. Add the name to `COMPONENT_NAMES` and the object to `COMPONENTS` in
    `src/lib/components/registry.ts`. The API validates `component` against that list, and
    the dashboard and evaluate-all order components by `dependsOn`.

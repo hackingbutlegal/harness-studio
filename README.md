@@ -197,7 +197,11 @@ is read only; paste the token into the field at the top to generate or run check
    built. Open Build." link, or a component's Generate tab. It lists every component in build
    order with a recommendation (`yes`, `optional` or `no`) and the reason, a form for each
    component's settings, a one-click "Use the proposed settings" for every checked
-   component, and one preview and one write for the chosen components. Saving a target lands
+   component, and one preview and one write for the chosen components. Each settings block
+   has **Propose with Claude**, a bounded read-only Claude Code run (sonnet, $0.50 cap) that
+   fills the form with values tagged "proposed by Claude" and lists what it read, assumed and
+   left open, and **Copy prompt** for your own Claude Code session; paste the reply back into
+   the JSON editor. Nothing is saved until you press Save settings. Saving a target lands
    here. See [Guided build](docs/build.md).
 3. **Dashboard.** A target's page opens with the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of
@@ -238,7 +242,10 @@ Routing on Telemetry; Security Boundaries on Hooks and Local Validation. While a
 not established, the dashboard marks the dependent's result as resting on an unproven one.
 Settings for every component except Local Validation live under `components` in the target
 config; the Learn tab lists the decisions behind them, the Generate tab starts from an example
-and edits them, and plan answers a missing entry with a 400 that shows an example.
+and edits them, and plan answers a missing entry with a 400 that shows an example. Both the
+Build page and the Generate tab can ask Claude Code to propose the settings from the repo,
+with the code graph (GitNexus) as extra context; the answer is validated and shown as a
+proposal, never saved on its own.
 
 The six agent-dependent checks run your installed Claude Code with `claude -p`, inline
 app-owned settings, no MCP servers, a model chosen from the target's routing policy and a
