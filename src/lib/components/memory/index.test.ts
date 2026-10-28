@@ -292,7 +292,9 @@ async function applied(files: Files): Promise<Files> {
 describe("memory.missing", () => {
   test("names the config when there is no entry", async () => {
     const parts = await memory.missing(unconfigured({}));
-    expect(parts).toEqual(['components["memory"] in the target config (not set)']);
+    expect(parts).toEqual([
+      'components["memory"] in the target config (not set; add it on the Generate tab)',
+    ]);
   });
 
   test("lists the block and every file in an empty repo", async () => {

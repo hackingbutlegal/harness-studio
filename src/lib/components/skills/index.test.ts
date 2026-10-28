@@ -59,7 +59,7 @@ describe("skills.plan", () => {
 describe("skills.missing", () => {
   test("names the absent config first", async () => {
     expect(await skills.missing(genCtx({}, cfgWith(undefined)))).toEqual([
-      'components["skills"] config (not set; add it when confirming the target)',
+      'components["skills"] in the target config (not set; add it on the Generate tab)',
     ]);
   });
 

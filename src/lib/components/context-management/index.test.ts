@@ -159,7 +159,7 @@ describe("contextManagement.plan", () => {
 describe("contextManagement.missing", () => {
   test("names the absent config entry", async () => {
     expect(await contextManagement.missing(genCtx({}, noComponents))).toEqual([
-      'components["context-management"] in the target config (not set)',
+      'components["context-management"] in the target config (not set; add it on the Generate tab)',
     ]);
   });
 
@@ -207,6 +207,8 @@ describe("contextManagement.evaluate when not built", () => {
   test("without a config entry it is not-established and names the config", async () => {
     const r = await contextManagement.evaluate(evalCtx({}, noComponents, []));
     expect(r.state).toBe("not-established");
-    expect(r.gap).toContain('components["context-management"] in the target config (not set)');
+    expect(r.gap).toContain(
+      'components["context-management"] in the target config (not set; add it on the Generate tab)',
+    );
   });
 });
