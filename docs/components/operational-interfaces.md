@@ -61,6 +61,13 @@ that names a repo file, such as `./x.sh` or `make`, runs that repo's code. Git h
 repo's `.git/config` beyond `core.fsmonitor`, which is the only setting the check turns off.
 Mark a command `safe` only if you would run it by hand in that checkout.
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read the `package.json` scripts, a justfile, Makefile or
+Taskfile, the CI workflows, the README, CONTRIBUTING and `scripts/` first, then propose this
+block. The answer is capped: at most 6 commands; a name at most 24 characters, a command at most
+80, a description at most 60.
+
 ## What gets generated
 
 | Path                     | Content                                                                                  |

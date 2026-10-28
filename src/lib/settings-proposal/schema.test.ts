@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vitest";
 
+import { type ComponentName, listComponents } from "@/lib/components/registry";
 import {
   cappedSettingsSchema,
   COMMAND_PATTERN,
   envelopeSchema,
+  MAX_SERIALIZED_CHARS,
   META_CAPS,
 } from "@/lib/settings-proposal/schema";
 
@@ -80,5 +82,126 @@ describe("envelopeSchema", () => {
       items: { type: "string", maxLength: META_CAPS.observed.maxLength },
     });
     expect((props["settings"] as Node)["type"]).toBe("object");
+  });
+});
+
+/** The longest member of a string enum, as a worst case fills it. */
+function longestString(values: unknown[]): string {
+  let longest = "";
+  for (const value of values) {
+    if (typeof value === "string" && value.length > longest.length) longest = value;
+  }
+  return longest;
+}
+
+function longestSerialized(candidates: unknown[]): unknown {
+  let longest: unknown;
+  let size = -1;
+  for (const candidate of candidates) {
+    const length = JSON.stringify(candidate).length;
+    if (length > size) {
+      longest = candidate;
+      size = length;
+    }
+  }
+  return longest;
+}
+
+function largestString(node: Node, path: string): string {
+  if ("const" in node) return String(node["const"]);
+  if (Array.isArray(node["enum"])) return longestString(node["enum"]);
+  const maxLength = node["maxLength"];
+  if (typeof maxLength !== "number") throw new Error(`${path}: string without maxLength`);
+  return "x".repeat(maxLength);
+}
+
+function largestArray(node: Node, path: string): unknown[] {
+  const maxItems = node["maxItems"];
+  if (typeof maxItems !== "number") throw new Error(`${path}: array without maxItems`);
+  const items = node["items"];
+  if (typeof items !== "object" || items === null) throw new Error(`${path}: array without items`);
+  return Array.from({ length: maxItems }, () => largestValue(items as Node, `${path}/*`));
+}
+
+function largestObject(node: Node, path: string): Record<string, unknown> {
+  const properties = (node["properties"] ?? {}) as Record<string, Node>;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(properties)) {
+    out[key] = largestValue(child, `${path}/${key}`);
+  }
+  return out;
+}
+
+function largestScalar(node: Node, path: string): unknown {
+  switch (node["type"]) {
+    case "string":
+      return largestString(node, path);
+    case "number":
+    case "integer":
+      return 999;
+    case "boolean":
+      return true;
+    default:
+      throw new Error(`${path}: cannot size a node of type ${String(node["type"])}`);
+  }
+}
+
+/** The biggest JSON value the schema node admits, with every optional field present. */
+function largestValue(node: Node, path: string): unknown {
+  const branches = (node["anyOf"] ?? node["oneOf"]) as Node[] | undefined;
+  if (branches !== undefined) {
+    return longestSerialized(branches.map((branch) => largestValue(branch, path)));
+  }
+  if (node["type"] === "object") return largestObject(node, path);
+  if (node["type"] === "array") return largestArray(node, path);
+  return largestScalar(node, path);
+}
+
+describe("every component's caps", () => {
+  const components = listComponents().map((c) => [c.name as ComponentName, c] as const);
+
+  test.each(components)("%s: the worst-case answer fits under the CLI cut", (name, component) => {
+    const schema = envelopeSchema(name, component.propose.caps);
+    const answer = largestValue(schema as Node, "");
+    const size = JSON.stringify(answer).length;
+    expect(size, `${name} worst case is ${size} characters`).toBeLessThan(MAX_SERIALIZED_CHARS);
+  });
+
+  test.each(components)(
+    "%s: the envelope has no $schema and every object is closed",
+    (name, component) => {
+      const schema = envelopeSchema(name, component.propose.caps);
+      expect(JSON.stringify(schema)).not.toContain('"$schema"');
+      const closed = objectNodes(schema as Node).every(
+        (node) => node["additionalProperties"] === false,
+      );
+      expect(closed).toBe(true);
+    },
+  );
+
+  test.each(components)("%s: every caps pointer lands on a schema node", (name, component) => {
+    const bare = JSON.stringify(cappedSettingsSchema(name, {}));
+    for (const [pointer, cap] of Object.entries(component.propose.caps)) {
+      const capped = JSON.stringify(cappedSettingsSchema(name, { [pointer]: cap }));
+      expect(capped, `${name}: ${pointer} changed nothing`).not.toBe(bare);
+      for (const [key, value] of Object.entries(cap)) {
+        const fragment = `"${key}":${JSON.stringify(value)}`;
+        expect(capped, `${name}: ${pointer} did not set ${key}`).toContain(fragment);
+      }
+    }
+  });
+
+  test.each(components)("%s: command fields carry the command pattern", (name, component) => {
+    const patterns = Object.entries(component.propose.caps)
+      .filter(([pointer]) => /\/(command|probeCommand)$/.test(pointer))
+      .map(([, cap]) => cap.pattern);
+    expect(patterns.every((pattern) => pattern === COMMAND_PATTERN)).toBe(true);
+    const withCommands = [
+      "local-validation",
+      "operational-interfaces",
+      "context-management",
+      "hooks",
+    ];
+    if (withCommands.includes(name)) expect(patterns.length).toBeGreaterThan(0);
   });
 });

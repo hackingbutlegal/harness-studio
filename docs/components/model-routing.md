@@ -60,6 +60,13 @@ runs always have a band.
 }
 ```
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read CLAUDE.md or AGENTS.md, `docs/`, the README and the
+target task first, then propose this block. The answer is capped: at most 5 tasks, each with a
+type of 24 characters, a description of 60 and at most 4 patterns of 20; probe types at most 24
+and prompts at most 60.
+
 ## Generated files
 
 | Path                      | Content                                                               |

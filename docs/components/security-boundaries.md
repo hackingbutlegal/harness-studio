@@ -87,6 +87,14 @@ must differ from every library id and every other custom id.
 
 A custom rule with `denyPattern` is `hook`; without it, `advisory`.
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read `.env.example`, the deploy configs (`vercel.json`,
+`fly.toml`, Terraform, `k8s/`), the compose file, every `https://` in `src` and the README
+first, then propose this block. The answer is capped: at most 7 library ids; at most 2 custom
+rules with an id of 24 characters, text of 80, deny pattern and example of 60; at most 6 hosts
+of 40, 4 paths of 40, 4 out of scope items of 70 and 4 stop conditions of 90.
+
 ## Generated files
 
 | Path                           | Content                                                                                                         |

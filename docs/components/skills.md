@@ -42,6 +42,13 @@ the config is read. A name or description that breaks it is refused with the fie
 problem and the fix. The description is written to the frontmatter as a JSON string, which is
 valid YAML, so a colon or a quote in it cannot break the frontmatter.
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read `.claude/skills`, `.claude/commands`, any runbooks,
+CONTRIBUTING and CLAUDE.md first, then propose this block. The answer is capped: the name at
+most 64 characters, the description at most 300, `shouldTrigger` at most 160, `shouldNotTrigger`
+at most 120.
+
 ## Generated files
 
 | Path                             | Content                                                       |

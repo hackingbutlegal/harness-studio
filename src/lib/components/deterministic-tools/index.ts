@@ -10,6 +10,7 @@ import {
   type DeterministicToolsConfig,
 } from "@/lib/components/deterministic-tools/config";
 import { decisions, proposeSettings } from "@/lib/components/deterministic-tools/guide";
+import { propose } from "@/lib/components/deterministic-tools/propose";
 import {
   artifactPaths,
   generatedFiles,
@@ -188,4 +189,5 @@ export const deterministicTools: Component = {
   evaluate,
   decisions,
   proposeSettings,
+  propose,
 };

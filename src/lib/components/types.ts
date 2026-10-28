@@ -117,4 +117,6 @@ export type Component = {
    * `{ settings: undefined, sources: {} }`.
    */
   proposeSettings(cfg: TargetConfig): Proposal;
+  /** What a Claude run needs to propose these settings from the repo; see `ProposeSpec`. */
+  propose: ProposeSpec;
 };

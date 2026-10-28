@@ -1,6 +1,7 @@
 import { evaluate } from "@/lib/components/telemetry/evaluate";
 import { missingParts } from "@/lib/components/telemetry/generate";
 import { decisions, proposeSettings } from "@/lib/components/telemetry/guide";
+import { propose } from "@/lib/components/telemetry/propose";
 import { plan } from "@/lib/components/telemetry/plan";
 import { NAME } from "@/lib/components/telemetry/settings";
 import type { Component } from "@/lib/components/types";
@@ -34,4 +35,5 @@ export const telemetry: Component = {
   evaluate,
   decisions,
   proposeSettings,
+  propose,
 };
