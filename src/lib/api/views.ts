@@ -8,7 +8,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 
 import { BadRequestError, NotFoundError, parseBody } from "@/lib/api/errors";
-import { evaluateAndRecord, type HandlerDeps } from "@/lib/api/handlers";
+import { configFor, evaluateAndRecord, type HandlerDeps } from "@/lib/api/handlers";
 import { workRelPath } from "@/lib/api/repo-fs";
 import { APP_TASK_TYPES, bandFor, policyFromConfig, withinBand } from "@/lib/agent/policy";
 import { MODEL_ALIASES, type ClaudeAvailability, type ModelAlias } from "@/lib/agent/types";
@@ -95,13 +95,6 @@ const evaluateAllBody = z.object({
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-async function configFor(deps: HandlerDeps, targetId: string): Promise<TargetConfig> {
-  if (!TARGET_ID_PATTERN.test(targetId) || !(await deps.listTargetIds()).includes(targetId)) {
-    throw new NotFoundError(`unknown target ${JSON.stringify(targetId)}; onboard it first`);
-  }
-  return deps.readConfig(targetId);
 }
 
 function genContext(deps: HandlerDeps, cfg: TargetConfig): GenCtx {

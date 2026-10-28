@@ -11,7 +11,7 @@ import { dirname, isAbsolute, join } from "node:path";
 
 import { z } from "zod";
 
-import { BadRequestError, parseBody } from "@/lib/api/errors";
+import { BadRequestError, NotFoundError, parseBody } from "@/lib/api/errors";
 import { excludeWorkDir } from "@/lib/api/git-exclude";
 import { LAB_ACTIONS, runLab } from "@/lib/api/lab";
 import {
@@ -271,7 +271,7 @@ export async function evaluateAndRecord(
 async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord> {
   const { targetId, component } = parseBody(componentBody, body, "evaluate");
   const evaluator = getComponent(component);
-  return evaluateAndRecord(deps, await deps.readConfig(targetId), evaluator);
+  return evaluateAndRecord(deps, await configFor(deps, targetId), evaluator);
 }
 
 /**
@@ -324,7 +324,7 @@ export function createHandlers(deps: HandlerDeps) {
       if (refusal !== undefined) return refusal;
       const { targetId, component } = parseBody(componentBody, body, "plan");
       const planner = getComponent(component);
-      const cfg = await deps.readConfig(targetId);
+      const cfg = await configFor(deps, targetId);
       const readFile = (p: string) => deps.readRepoFile(cfg.repoPath, p);
       const plan = await planner.plan({ cfg, readFile });
       planStore().set(planKey(cfg.id, plan.id), { repoPath: cfg.repoPath, plan });
@@ -335,7 +335,7 @@ export function createHandlers(deps: HandlerDeps) {
       const refusal = unauthorized(auth);
       if (refusal !== undefined) return refusal;
       const { targetId, planId } = parseBody(applyBody, body, "apply");
-      const cfg = await deps.readConfig(targetId);
+      const cfg = await configFor(deps, targetId);
       const stored = storedPlanFor(cfg, planId);
       if ("refused" in stored) return stored;
       const { repoPath } = cfg;
@@ -352,7 +352,7 @@ export function createHandlers(deps: HandlerDeps) {
       const refusal = unauthorized(auth);
       if (refusal !== undefined) return refusal;
       const { targetId, action } = parseBody(labBody, body, "lab");
-      return runLab(deps, await deps.readConfig(targetId), action);
+      return runLab(deps, await configFor(deps, targetId), action);
     },
 
     async handleEvaluate(body: unknown, auth: AuthResult): Promise<EvaluateResult> {
@@ -363,12 +363,23 @@ export function createHandlers(deps: HandlerDeps) {
       const refusal = unauthorized(auth);
       if (refusal !== undefined) return refusal;
       const { targetId, ...req } = parseBody(baselineBody, body, "baseline");
-      return runBaseline(deps, await deps.readConfig(targetId), req);
+      return runBaseline(deps, await configFor(deps, targetId), req);
     },
   };
 }
 
 export type Handlers = ReturnType<typeof createHandlers>;
+
+/**
+ * Reads a stored target's config, or throws NotFoundError (a 404) when no target has that
+ * id, so an unknown id is answered the same way on every route.
+ */
+export async function configFor(deps: HandlerDeps, targetId: string): Promise<TargetConfig> {
+  if (!TARGET_ID_PATTERN.test(targetId) || !(await deps.listTargetIds()).includes(targetId)) {
+    throw new NotFoundError(`unknown target ${JSON.stringify(targetId)}; onboard it first`);
+  }
+  return deps.readConfig(targetId);
+}
 
 function errorCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;

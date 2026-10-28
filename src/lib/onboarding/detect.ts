@@ -2,6 +2,7 @@ import type { Stats } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { BadRequestError } from "@/lib/api/errors";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
 import {
@@ -309,12 +310,12 @@ async function detectCandidates(
  *   `id` and `task` are always left for the user.
  *
  * Throws:
- *   Error naming `repoPath` when it does not exist or is not a directory.
+ *   BadRequestError (a 400) naming `repoPath` when it does not exist or is not a directory.
  */
 export async function detectTarget(repoPath: string, run: Runner): Promise<DraftConfig> {
   const path = resolve(repoPath);
   if (!(await isDirectory(path, true))) {
-    throw new Error(`repoPath ${repoPath} does not exist or is not a directory`);
+    throw new BadRequestError(`repoPath ${repoPath} does not exist or is not a directory`);
   }
   const repo: RepoRoot = { path, real: await realpath(path) };
   const [found, instructions, containerEngine] = await Promise.all([
