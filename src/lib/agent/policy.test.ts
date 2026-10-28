@@ -80,6 +80,14 @@ describe("bands", () => {
     expect(modelFor(DEFAULT_POLICY, "harness-check")).toBe("haiku");
     expect(modelFor(DEFAULT_POLICY, "disclosure-draft")).toBe("sonnet");
   });
+
+  it("routes settings proposals to sonnet at least, opus at most", () => {
+    expect(bandFor(DEFAULT_POLICY, APP_TASK_TYPES.settingsProposal)).toEqual({
+      floor: "sonnet",
+      ceiling: "opus",
+    });
+    expect(modelFor(DEFAULT_POLICY, APP_TASK_TYPES.settingsProposal)).toBe("sonnet");
+  });
 });
 
 describe("policyFromConfig", () => {
@@ -94,7 +102,12 @@ describe("policyFromConfig", () => {
       "harness-check",
       "triage",
       APP_TASK_TYPES.baselineSurvey,
+      APP_TASK_TYPES.settingsProposal,
     ]);
+    expect(bandFor(policy, APP_TASK_TYPES.settingsProposal)).toEqual({
+      floor: "sonnet",
+      ceiling: "opus",
+    });
     expect(bandFor(policy, "harness-check")).toEqual({ floor: "sonnet", ceiling: "sonnet" });
     expect(policy.tasks.some((task) => task.type === "exploit-reasoning")).toBe(false);
   });

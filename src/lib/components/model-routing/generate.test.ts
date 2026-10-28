@@ -32,7 +32,12 @@ describe("model routing generation", () => {
       "exploit-reasoning",
       "disclosure-draft",
       "baseline-survey",
+      "settings-proposal",
     ]);
+    expect(tasks.find((t) => t.type === "settings-proposal")).toMatchObject({
+      floor: "sonnet",
+      ceiling: "opus",
+    });
     expect(tasks.find((t) => t.type === "baseline-survey")).toMatchObject({
       floor: "haiku",
       ceiling: "opus",
