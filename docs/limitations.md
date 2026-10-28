@@ -46,6 +46,11 @@ Part of the [Harness Studio](../README.md) documentation.
   `justfile` of its own.
 - A mismatch between the in-repo mirror and the app-owned config is not detected yet; the
   app-owned copy is always used.
+- The automated build saves settings and writes files without a per-diff approval; that is
+  what pressing its button means. It writes only through the paths the Build page uses
+  (config validation, the combined plan, base hash checks), logs every path with its line
+  counts, and leaves anything that fails validation for the Build page. A run costs real
+  money per component (opus by default) and cannot be resumed after a server restart.
 - A settings proposal is a suggestion. Validation is the component's zod schema plus a few
   cross-checks (a script exists, a path exists, a probe matches its deny patterns, a probe
   names a known task type) and warnings; it cannot tell whether a command is the right one.
@@ -58,3 +63,7 @@ Part of the [Harness Studio](../README.md) documentation.
   `query` is used (no `context` or `impact`) and its output is cut to about 800 characters.
   The dependency adds about 1.3 GB to `node_modules`. Cancelling the index job marks it
   cancelled but does not kill the running `analyze`.
+  `gitnexus query` resolves the repo through `~/.gitnexus/registry.json`; if that entry is
+  removed while `.gitnexus/` stays in the repo, queries fail with "Repository ... not found"
+  until the index is rebuilt (delete `.gitnexus/` or run `gitnexus analyze --force` yourself).
+  The proposal continues without graph context either way.

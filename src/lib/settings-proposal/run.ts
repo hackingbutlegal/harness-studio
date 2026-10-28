@@ -6,6 +6,7 @@ import type { HandlerDeps, Refused } from "@/lib/api/handlers";
 import { APP_TASK_TYPES, createAgentHost, modelFor, policyFromConfig } from "@/lib/agent/policy";
 import { getComponent, type ComponentName } from "@/lib/components/registry";
 import { componentConfigSchema, type TargetConfig } from "@/lib/config/target-config";
+import { autoBuildBusy } from "@/lib/auto-build/busy";
 import { busyMap, runningJob, startTracked } from "@/lib/jobs/tracked";
 import { codeGraphBusy } from "@/lib/settings-proposal/code-graph/run";
 import { proposalJob } from "@/lib/settings-proposal/job";
@@ -38,6 +39,8 @@ function refusal(deps: HandlerDeps, cfg: TargetConfig, component: ComponentName)
   if (own !== undefined) return refuse(`proposal job ${own} for ${component} is still running`);
   const index = codeGraphBusy(deps, cfg.id);
   if (index !== undefined) return refuse(`code graph job ${index} is still running; wait for it`);
+  const auto = autoBuildBusy(deps, cfg.id);
+  if (auto !== undefined) return refuse(`automated build ${auto} is still running; wait for it`);
   if (componentConfigSchema(component) === undefined) {
     return refuse(`${component} has no settings to propose`);
   }

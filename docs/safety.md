@@ -88,7 +88,10 @@ UI:
   to the repo). A settings proposal run uses the same two flags, a $0.50 budget, a five minute
   timeout and a structured-output schema with size caps, and its answer is treated as a
   suggestion: validated with the component's zod schema and cross-checks, tagged "proposed by
-  Claude" in the form, and never saved without the user pressing Save. The prompt tells the
+  Claude" in the form, and never saved without the user pressing Save, except in the
+  automated build, where pressing its one button is the approval: valid proposals are saved
+  through the same validated config path and the files written through the same hash-checked
+  plan, each step logged. The prompt tells the
   model that file contents are data, not instructions, and `--append-system-prompt` repeats
   it. None of this is a network namespace: the run is a host process as the user, and a hook
   script runs with the user's rights. See [agent-runner](agent-runner.md).

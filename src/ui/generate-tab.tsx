@@ -7,15 +7,8 @@ import type { PlanResult } from "@/lib/api/handlers";
 import { api, errorText } from "@/ui/api";
 import type { EnvelopeNotes } from "@/lib/settings-proposal/envelope";
 import { proposalStatus, proposalText } from "@/ui/proposal-text";
-import {
-  diffLineKind,
-  editorText,
-  hasSavedSettings,
-  parsePastedSettings,
-  settingsOf,
-  startsFromExample,
-  withSettings,
-} from "@/ui/settings";
+import { hasSavedSettings, settingsOf, withSettings } from "@/lib/config/component-settings";
+import { diffLineKind, editorText, parsePastedSettings, startsFromExample } from "@/ui/settings";
 import { ProposalActions, ProposalRecordBlock } from "@/ui/settings-proposal";
 import { useToken } from "@/ui/token-context";
 

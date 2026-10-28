@@ -30,6 +30,7 @@ import {
   type SummaryEntry,
 } from "@/lib/report/summary";
 import { codeGraphView, type CodeGraphView } from "@/lib/settings-proposal/code-graph/status";
+import { AUTO_BUILD_DEFAULT_MODEL } from "@/lib/auto-build/model";
 import { readProposalRecord } from "@/lib/settings-proposal/read";
 import type { ProposalRecord } from "@/lib/settings-proposal/record";
 
@@ -91,6 +92,8 @@ export interface TargetView {
   claude: ClaudeAvailability;
   /** The GitNexus index under `.gitnexus/`: missing, stale or current against HEAD. */
   codeGraph: CodeGraphView;
+  /** Models the automated build may use, cheapest first, and the one it starts with. */
+  autoBuild: { models: ModelAlias[]; defaultModel: ModelAlias };
 }
 
 export interface EvaluateAllResult extends Summary {
@@ -207,6 +210,15 @@ function evidenceFiles(repoPath: string, result: ResultRecord | null): string[] 
   return [...new Set([`.work/results/${result.component}.json`, ...files])];
 }
 
+function autoBuildView(cfg: TargetConfig): TargetView["autoBuild"] {
+  const band = bandFor(policyFromConfig(cfg), APP_TASK_TYPES.settingsProposal);
+  const models = MODEL_ALIASES.filter((model) => withinBand(model, band));
+  const defaultModel = withinBand(AUTO_BUILD_DEFAULT_MODEL, band)
+    ? AUTO_BUILD_DEFAULT_MODEL
+    : band.floor;
+  return { models, defaultModel };
+}
+
 function baselineView(cfg: TargetConfig, stored: StoredBaseline): BaselineView {
   const band = bandFor(policyFromConfig(cfg), APP_TASK_TYPES.baselineSurvey);
   const files =
@@ -297,6 +309,7 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
     baseline: baselineView(cfg, stored),
     claude: await claudeStatus(deps),
     codeGraph: await codeGraphView(deps, cfg),
+    autoBuild: autoBuildView(cfg),
   };
 }
 

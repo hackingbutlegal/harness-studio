@@ -18,6 +18,8 @@ export interface ProposalPromptInput {
   cfg: TargetConfig;
   /** Rendered code graph hints; the block is omitted when absent or empty. */
   codeGraph?: string;
+  /** Settings already saved for other components (see `configuredSummary`); omitted when absent. */
+  configured?: string;
 }
 
 /** The read-only tools a proposal run gets: the same three as the baseline survey. */
@@ -54,6 +56,16 @@ function decisionLine(decision: Decision, index: number): string {
 function startingPoint(component: Component, cfg: TargetConfig): string {
   const { settings } = component.proposeSettings(cfg);
   return settings === undefined ? "(none)" : JSON.stringify(settings);
+}
+
+function configuredBlock(configured: string | undefined): string[] {
+  if (configured === undefined || configured === "") return [];
+  return [
+    "Settings already saved for this target (decisions made earlier; stay consistent with " +
+      "them, and do not repeat a command, filter or rule another component already covers):",
+    configured,
+    "",
+  ];
 }
 
 function codeGraphBlock(codeGraph: string | undefined): string[] {
@@ -124,6 +136,7 @@ export function proposalPrompt(input: ProposalPromptInput, variant: PromptVarian
       "contradicts, drop what has no basis in a file):",
     startingPoint(component, cfg),
     "",
+    ...configuredBlock(input.configured),
     "Field guide:",
     ...propose.fieldGuide.map((line) => `- ${line}`),
     "",

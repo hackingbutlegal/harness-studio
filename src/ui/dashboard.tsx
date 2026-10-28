@@ -27,7 +27,8 @@ function BuildPrompt({ view }: { view: TargetView }) {
   return (
     <p className="fix-first__build">
       Build the harness: {built} of {recommended} recommended components built.{" "}
-      <Link href={buildHref(view.config.id)}>Open Build</Link>
+      <Link href={buildHref(view.config.id)}>Open Build</Link> or{" "}
+      <Link href={`/targets/${encodeURIComponent(view.config.id)}/auto`}>build it with Claude</Link>
     </p>
   );
 }

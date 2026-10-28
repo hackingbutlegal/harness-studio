@@ -1,16 +1,14 @@
 import { describe, expect, test } from "vitest";
 
 import type { TargetConfig } from "@/lib/config/target-config";
+import { hasSavedSettings, settingsOf, withSettings } from "@/lib/config/component-settings";
 import {
   diffLineKind,
   editorText,
-  hasSavedSettings,
   parsePastedSettings,
   parseSettingsText,
-  settingsOf,
   shortTime,
   startsFromExample,
-  withSettings,
 } from "@/ui/settings";
 
 const CONFIG: TargetConfig = {

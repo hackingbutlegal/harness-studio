@@ -1,5 +1,6 @@
 /** Browser client for the Harness Studio JSON API. Types come from the server modules. */
 import type {
+  AutoBuildResult,
   BaselineResult,
   BuildPlanResult,
   CodeGraphResult,
@@ -110,6 +111,8 @@ export const api = {
     ),
   compareBaseline: (token: string, targetId: string) =>
     post<BaselineResult>("/api/baseline", { targetId, action: "compare" }, token),
+  autoBuild: (token: string, targetId: string, model: ModelAlias) =>
+    post<AutoBuildResult>("/api/auto-build", { targetId, model }, token),
   proposeSettings: (token: string, targetId: string, component: string) =>
     post<SettingsProposalResult>("/api/settings-proposal", { targetId, component }, token),
   proposalPrompt: (id: string, component: string) =>

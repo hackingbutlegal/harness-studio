@@ -1,6 +1,6 @@
 import type { BuildComponentView } from "@/lib/build/view";
 import type { TargetConfig } from "@/lib/config/target-config";
-import { hasSavedSettings, withSettings } from "@/ui/settings";
+import { hasSavedSettings, withSettings } from "@/lib/config/component-settings";
 
 /** True when the component has settings to edit and none are saved yet. */
 export function needsSettings(row: BuildComponentView): boolean {

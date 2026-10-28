@@ -235,4 +235,17 @@ describe("codeGraphContext", () => {
       text: "",
     });
   });
+
+  test("names the Error line of a failed query, not the banner", async () => {
+    const stderr =
+      "  GitNexus Query (1.6.12)\nfile:///x/local-backend.js:1435\n" +
+      'Error: Repository "/r" not found. Available: a, b\n    at LocalBackend.select';
+    await writeFakeIndex(repo);
+    const { io } = ioWith({ query: () => ({ code: 1, stdout: "", stderr }) });
+    const graph = await codeGraphContext(io, cfg, ["a"]);
+    expect(graph.available).toBe(false);
+    expect(graph.reason).toBe(
+      'gitnexus query "a" exited 1: Error: Repository "/r" not found. Available: a, b',
+    );
+  });
 });
