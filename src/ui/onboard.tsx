@@ -51,10 +51,10 @@ function DraftNotes({ draft, storedId }: { draft: DraftConfig; storedId: string 
 /** Example tasks shown under the Task field; choosing one fills the field. */
 const TASK_EXAMPLES = [
   "Vulnerability research against a locally run, isolated instance",
-  "Find input-handling bugs in the command-line tools",
+  "Find bugs in how the command line tools handle input",
   "Review authentication and session handling for logic flaws",
   "Trace how uploaded files are parsed and stored",
-  "Check whether known-vulnerable dependencies are reachable",
+  "Check whether dependencies with known vulnerabilities are reachable",
 ];
 
 function TaskField({ task, onChange }: { task: string; onChange: (task: string) => void }) {

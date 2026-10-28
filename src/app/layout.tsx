@@ -1,4 +1,4 @@
-import { Atkinson_Hyperlegible, Red_Hat_Mono } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -6,19 +6,22 @@ import { TokenControl, TokenProvider } from "@/ui/token-context";
 
 import "@/app/globals.css";
 
-const sans = Atkinson_Hyperlegible({
-  subsets: ["latin"],
-  weight: ["400", "700"],
-  variable: "--font-sans",
-});
-const mono = Red_Hat_Mono({ subsets: ["latin"], variable: "--font-mono" });
+const sans = Geist({ subsets: ["latin"], variable: "--font-sans" });
+const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
-export const metadata = { title: "Harness Studio" };
+export const metadata = {
+  title: "Harness Studio",
+  description:
+    "Generate Claude harness components into a repo and prove each one with a live check.",
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body>
+        <a href="#main" className="skip-link">
+          Skip to content
+        </a>
         <p className="desktop-only" role="note">
           Harness Studio is a desktop app. Open it in a wider window on your computer.
         </p>
@@ -29,7 +32,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </Link>
             <TokenControl />
           </header>
-          <main className="page">{children}</main>
+          <main className="page" id="main">
+            {children}
+          </main>
         </TokenProvider>
       </body>
     </html>

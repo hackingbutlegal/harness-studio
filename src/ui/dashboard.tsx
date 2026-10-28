@@ -10,6 +10,7 @@ import { api, errorText } from "@/ui/api";
 import { BaselineSheet } from "@/ui/baseline";
 import { LabControls } from "@/ui/lab";
 import { shortTime } from "@/ui/settings";
+import { Skeleton } from "@/ui/skeleton";
 import { StateMark, stateLabel } from "@/ui/state-mark";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
@@ -164,7 +165,7 @@ function EvaluateAll({ targetId, onDone }: { targetId: string; onDone: () => voi
 function TargetHeader({ view }: { view: TargetView }) {
   const { config } = view;
   return (
-    <section className="field">
+    <section className="field hero">
       <h1>{config.label}</h1>
       <dl className="meta">
         <div>
@@ -188,7 +189,7 @@ function TargetHeader({ view }: { view: TargetView }) {
 export function Dashboard({ targetId }: { targetId: string }) {
   const fetchView = useCallback(() => api.target(targetId), [targetId]);
   const [view, reload] = useLoad(fetchView);
-  if (view.status === "loading") return <p className="hint">Loading target</p>;
+  if (view.status === "loading") return <Skeleton label="Loading target" rows={4} />;
   if (view.status === "error") {
     return (
       <p className="notice notice--error">

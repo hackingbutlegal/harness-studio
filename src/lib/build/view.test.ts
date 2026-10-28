@@ -37,9 +37,9 @@ describe("factsSentence", () => {
     expect(sentence).not.toContain("compose file");
   });
 
-  test("says to re-detect when nothing is stored", () => {
+  test("says to detect again when nothing is stored", () => {
     expect(factsSentence(undefined, "no-runtime")).toBe(
-      "nothing detected yet; re-detect from the Targets page",
+      "nothing detected yet; detect again from the Targets page",
     );
   });
 });
