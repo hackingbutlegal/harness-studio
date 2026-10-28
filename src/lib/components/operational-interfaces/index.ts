@@ -7,6 +7,7 @@ import {
   viewCheck,
 } from "@/lib/components/operational-interfaces/checks";
 import { decisions, proposeSettings } from "@/lib/components/operational-interfaces/guide";
+import { propose } from "@/lib/components/operational-interfaces/propose";
 import type { OperationalInterfacesConfig } from "@/lib/components/operational-interfaces/config";
 import { instructionBody } from "@/lib/components/operational-interfaces/generate";
 import {
@@ -203,4 +204,5 @@ export const operationalInterfaces: Component = {
   evaluate,
   decisions,
   proposeSettings,
+  propose,
 };

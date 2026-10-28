@@ -63,6 +63,13 @@ would read a leading `NAME=value` as a variable, so a first word containing `=` 
 
 `POST /api/plan` without this entry answers 400 with an example entry.
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read the `package.json` scripts, the test runner config for
+reporters, the compose service names, the logging setup and the CI steps first, then propose
+this block. The answer is capped: at most 4 filters; a name at most 24 characters; question,
+command, jq program and grep pattern at most 80 each; predicate text and test at most 40.
+
 ## What gets generated
 
 | Path                       | Content                                                 |

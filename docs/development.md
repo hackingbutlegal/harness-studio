@@ -17,10 +17,26 @@ README's [Scripts](../README.md#scripts) table.
 ## Testing approach
 
 Tests check behavior through the public functions. Fakes sit at the process and filesystem
-boundary: a fake `Runner` stands in for `docker`, `podman` and `curl`, and real files are
+boundary: a fake `Runner` stands in for `docker`, `podman`, `curl` and `gitnexus`
+(`src/lib/settings-proposal/code-graph/fake-gitnexus.ts` plays `analyze` with the most
+intrusive side effects the tool has had, so the restore step is exercised), and real files are
 written into `mkdtemp` directories. No test needs Docker or a running target. A production
 wiring test drives confirm, plan, apply and evaluate against a temporary git repo and a
 temporary store root, faking only container and network calls.
+
+## Dependencies
+
+Everything is pinned to an exact version. `gitnexus` is the one runtime dependency that is
+spawned rather than imported: the settings proposal prompt needs the flows and symbols a
+code graph holds, which the detection facts (package scripts, languages, remote) do not.
+Nothing imports it, so `next build` never bundles it; its CLI entry is found on disk by
+walking up from the working directory to `node_modules/gitnexus/dist/cli/index.js`
+(`src/lib/settings-proposal/code-graph/bin.ts`), never on `PATH` and not through
+`require.resolve`, which the Turbopack build rewrites into a module id. The install honors the
+repo's `ignore-scripts=true`: its native modules (onnxruntime-node, `@ladybugdb/core`,
+tree-sitter grammars) ship prebuilt binaries for darwin arm64 and linux x64, so no build
+script needs approving; `pnpm audit --audit-level=moderate` was clean at pin time. Its
+license is PolyForm Noncommercial 1.0 (see the README).
 
 ## Adding a component
 
@@ -49,6 +65,7 @@ type Component = {
   evaluate(ctx: EvalCtx): Promise<ResultRecord>;
   decisions(): readonly Decision[]; // the questions the user answers before generating
   proposeSettings(cfg: TargetConfig): Proposal; // proposed settings and where each value came from
+  propose: ProposeSpec; // what a Claude run reads and how it decides; see src/lib/components/types.ts
 };
 ```
 
@@ -57,7 +74,12 @@ type Component = {
 2. Make `evaluate` return a `ResultRecord` with separate `observed`, `interpreted` and
    `openQuestions`, a `limit`, and `targetRevision`. If the check cannot observe the
    condition, return `not-established`.
-3. Write `decisions()` and `proposeSettings(cfg)` (see [Guiding the user](#guiding-the-user)).
+3. Write `decisions()` and `proposeSettings(cfg)` (see [Guiding the user](#guiding-the-user)),
+   and `propose.ts`: the expert paragraph, reading plan, field guide, caps (every free string
+   needs `maxLength`, every array `maxItems`, so the whole answer stays under the CLI's 4 KiB
+   structured-output cut; `schema.test.ts` checks the worst case), code graph concepts and
+   cross-checks. `src/lib/settings-proposal/run.ts` is the second example, after the
+   baseline, of starting a governed agent run from a handler as a job.
 4. Add the name to `COMPONENT_NAMES` and the object to `COMPONENTS` in
    `src/lib/components/registry.ts`. The API validates `component` against that list, and
    the dashboard and evaluate-all order components by `dependsOn`.
@@ -172,7 +194,7 @@ src/
   instrumentation.ts       prints the per-launch token and UI link when the server starts
   app/
     api/                   route files: onboard, plan, apply, lab, evaluate, evaluate-all,
-                           baseline, jobs/[id], targets
+                           baseline, code-graph, jobs/[id], targets
     page.tsx, layout.tsx   start page and shell; targets/[id] and targets/[id]/[component] pages
   lib/
     api/                   handlers, JSON/HTTP mapping, lab actions, SSE stream, repo-confined fs
@@ -189,9 +211,12 @@ src/
     fs/                    shared atomic file write
     generation/            marker blocks, hooks-file merging by identity, unified diffs,
                            content-addressed plan and apply
-    jobs/                  in-process job runner with persisted state and subscriptions
+    jobs/                  in-process job runner with persisted state and subscriptions, and the
+                           one-running-job-per-target tracker the baseline and code graph share
     onboarding/            repo walk and draft-config detection
     report/                evaluation summary (dependency order, tuple, top gap) and report
     safety/                session token and request authorization
+    settings-proposal/     proposing component settings with Claude Code: envelope, schema caps,
+                           validation, and code-graph/ (pinned gitnexus: status, index job, query)
   ui/                      client components and their pure helpers (API client, token, diff)
 ```

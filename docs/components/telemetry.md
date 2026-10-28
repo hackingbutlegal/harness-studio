@@ -50,6 +50,13 @@ and an example when the entry is absent. Unknown keys are rejected.
 }
 ```
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read `.env.example`, the auth or API client modules, the
+README configuration section and the secrets the CI workflows use first, then propose this
+block. The answer is capped: each retention answer at most 120 characters, at most 8 events, at
+most 4 redact patterns of 60.
+
 ## Generated files
 
 | Path                             | Content                                                                        |

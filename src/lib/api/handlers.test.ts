@@ -74,13 +74,20 @@ const fakeRunner: Runner = async (cmd) => ({ code: 1, stdout: "", stderr: `no ${
 
 const DRAFT: DraftConfig = { repoPath: "/somewhere", candidates: [] } as unknown as DraftConfig;
 
-function fakeRepoFs(): Pick<HandlerDeps, "readRepoFile" | "writeRepoFile" | "ensureRepoDir"> {
+function fakeRepoFs(): Pick<
+  HandlerDeps,
+  "readRepoFile" | "writeRepoFile" | "removeRepoFile" | "ensureRepoDir"
+> {
   const key = (repoPath: string, rel: string): string => `${repoPath}::${rel}`;
   return {
     readRepoFile: async (repoPath, rel) => files.get(key(repoPath, rel)) ?? null,
     writeRepoFile: async (repoPath, rel, content) => {
       calls.push({ method: "writeRepoFile", args: [rel] });
       files.set(key(repoPath, rel), content);
+    },
+    removeRepoFile: async (repoPath, rel) => {
+      calls.push({ method: "removeRepoFile", args: [rel] });
+      files.delete(key(repoPath, rel));
     },
     ensureRepoDir,
   };

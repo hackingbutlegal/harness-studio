@@ -18,6 +18,7 @@ import {
   assertNoSymlinkParts,
   ensureRepoDir,
   readRepoFile,
+  removeRepoFile,
   workRelPath,
   writeRepoFile,
 } from "@/lib/api/repo-fs";
@@ -60,6 +61,8 @@ import { buildDiff } from "@/lib/generation/diff";
 import { getJob, startJob } from "@/lib/jobs/job-runner";
 import { detectTarget, type DraftConfig } from "@/lib/onboarding/detect";
 import type { AuthResult } from "@/lib/safety/auth";
+import { runCodeGraphIndex, type CodeGraphResult } from "@/lib/settings-proposal/code-graph/run";
+import { runSettingsProposal, type SettingsProposalResult } from "@/lib/settings-proposal/run";
 
 /** Everything the handlers touch outside themselves; tests inject fakes. */
 export interface HandlerDeps {
@@ -75,6 +78,8 @@ export interface HandlerDeps {
   detect: (repoPath: string, run: Runner) => Promise<DraftConfig>;
   readRepoFile: (repoPath: string, rel: string) => Promise<string | null>;
   writeRepoFile: (repoPath: string, rel: string, content: string) => Promise<void>;
+  /** Removes a regular repo file, never a symlink; a missing file is fine. */
+  removeRepoFile: (repoPath: string, rel: string) => Promise<void>;
   /** Creates a repo directory without passing through a symlink; returns its path. */
   ensureRepoDir: (repoPath: string, rel: string) => Promise<string>;
   /** Refuses a repo path any existing part of which is a symlink. */
@@ -105,7 +110,7 @@ export type BuildPlanResult =
   | Refused;
 export type LabResult = (StatusResult & { jobId?: string }) | Refused;
 export type EvaluateResult = ResultRecord | Refused;
-export type { BaselineResult };
+export type { BaselineResult, CodeGraphResult, SettingsProposalResult };
 
 const MIRROR_FILE = ".work/harness-studio.json";
 const PLANS_KEY = Symbol.for("harness-studio.plans");
@@ -137,6 +142,7 @@ const baselineBody = z.object({
   model: z.enum(MODEL_ALIASES).optional(),
   maxBudgetUsd: z.number().positive().optional(),
 });
+const codeGraphBody = z.object({ targetId });
 
 function unauthorized(auth: AuthResult): Refused | undefined {
   return auth.ok ? undefined : { refused: "unauthorized", reason: auth.reason };
@@ -326,6 +332,10 @@ async function applyStored(
  *     see `evaluateAndRecord`.
  *   `handleBaseline` (run tier): `{ targetId, action, model?, maxBudgetUsd? }` starts a
  *     baseline capture or comparison job, see `runBaseline`.
+ *   `handleCodeGraph` (run tier): `{ targetId }` starts the GitNexus index job, see
+ *     `runCodeGraphIndex`.
+ *   `handleSettingsProposal` (run tier): `{ targetId, component }` starts a job that asks
+ *     Claude Code to propose that component's settings, see `runSettingsProposal`.
  *   Every handler throws a `BadRequestError` naming the route on an invalid body.
  */
 export function createHandlers(deps: HandlerDeps) {
@@ -403,6 +413,20 @@ export function createHandlers(deps: HandlerDeps) {
       if (refusal !== undefined) return refusal;
       const { targetId, ...req } = parseBody(baselineBody, body, "baseline");
       return runBaseline(deps, await configFor(deps, targetId), req);
+    },
+
+    async handleCodeGraph(body: unknown, auth: AuthResult): Promise<CodeGraphResult> {
+      const refusal = unauthorized(auth);
+      if (refusal !== undefined) return refusal;
+      const { targetId } = parseBody(codeGraphBody, body, "code-graph");
+      return runCodeGraphIndex(deps, await configFor(deps, targetId));
+    },
+
+    async handleSettingsProposal(body: unknown, auth: AuthResult): Promise<SettingsProposalResult> {
+      const refusal = unauthorized(auth);
+      if (refusal !== undefined) return refusal;
+      const { targetId, component } = parseBody(componentBody, body, "settings-proposal");
+      return runSettingsProposal(deps, await configFor(deps, targetId), component);
     },
   };
 }
@@ -485,6 +509,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     detect: detectTarget,
     readRepoFile,
     writeRepoFile,
+    removeRepoFile,
     ensureRepoDir,
     assertNoSymlinkParts,
     listDir: listRepoDir,

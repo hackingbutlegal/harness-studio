@@ -9,6 +9,7 @@ import type { BaselineRecord } from "@/lib/baseline/record";
 import { api, errorText } from "@/ui/api";
 import { shortTime } from "@/ui/settings";
 import { useToken } from "@/ui/token-context";
+import { JobLog } from "@/ui/job-log";
 import { useJobEvents } from "@/ui/use-job-events";
 
 function ClaudeLine({ claude }: { claude: TargetView["claude"] }) {
@@ -213,14 +214,7 @@ export function BaselineSheet({ view, onSettled }: { view: TargetView; onSettled
       {error !== undefined && <p className="notice notice--error">{error}</p>}
       <BaselineFiles targetId={view.config.id} files={files} />
       <CaptureControls view={view} busy={busy} start={start} />
-      {line !== null && <p className="mono">{line}</p>}
-      {events.length > 0 && (
-        <ol className="list-plain joblog mono">
-          {events.map((event, index) => (
-            <li key={`${event.at}-${index}`}>{event.message}</li>
-          ))}
-        </ol>
-      )}
+      <JobLog line={line} events={events} />
       <h3>Compared with the baseline</h3>
       <DeltaLines text={view.summary.baseline} />
     </section>

@@ -30,8 +30,9 @@ Stored in the app-owned target config under `components["model-routing"]`. Plan 
 | `tasks[].floor` / `ceiling`  | yes      |                                                                                  | One of `haiku`, `sonnet`, `opus`, `fable`, cheapest first. The floor must not exceed the ceiling. |
 | `probes.cheap` / `expensive` | no       | `harness-check` and `exploit-reasoning`, prompt "Reply with the single word ok." | The task type and one-turn prompt of each live-check run.                                         |
 
-The app adds its own task types, `harness-check` (haiku..haiku) and `baseline-survey`
-(haiku..opus), when the config omits them, so its own runs always have a band.
+The app adds its own task types, `harness-check` (haiku..haiku), `baseline-survey`
+(haiku..opus) and `settings-proposal` (sonnet..opus), when the config omits them, so its own
+runs always have a band.
 
 ```json
 {
@@ -58,6 +59,13 @@ The app adds its own task types, `harness-check` (haiku..haiku) and `baseline-su
   }
 }
 ```
+
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read CLAUDE.md or AGENTS.md, `docs/`, the README and the
+target task first, then propose this block. The answer is capped: at most 5 tasks, each with a
+type of 24 characters, a description of 60 and at most 4 patterns of 20; probe types at most 24
+and prompts at most 60.
 
 ## Generated files
 

@@ -188,10 +188,16 @@ function Control(props: ControlProps) {
   return <Leaf {...props} />;
 }
 
+const SOURCE_TEXT: Record<ProposalSource, string> = {
+  detected: "detected in the repo",
+  default: "default",
+  agent: "proposed by Claude",
+};
+
 function SourceTag({ ctx, pointer }: { ctx: FormContext; pointer: string }) {
   const source = sourceTag(ctx.sources, pointer);
   if (source === undefined) return null;
-  return <span className="tag">{source === "detected" ? "detected in the repo" : "default"}</span>;
+  return <span className="tag">{SOURCE_TEXT[source]}</span>;
 }
 
 function ObjectFields({ schema, pointer, ctx }: Omit<FieldProps, "required">) {

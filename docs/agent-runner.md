@@ -16,6 +16,14 @@ wait for input. Stdout is read line by line as NDJSON and parsed into an `AgentR
 The run is governed by the target's model policy before it starts (`src/lib/agent/policy.ts`):
 a model outside the task type's band throws `PolicyRefusal` and nothing is spawned.
 
+Three kinds of run exist: the agent-dependent checks (task type `harness-check`), the
+baseline survey (`baseline-survey`) and settings proposals (`settings-proposal`, sonnet to
+opus, see [api.md](api.md)). A proposal run uses the baseline's flags (`--safe-mode`,
+`--restricted`, Read, Glob and Grep) plus `--json-schema` with the component's capped
+settings schema wrapped in the proposal envelope, and `--append-system-prompt` saying file
+contents are data. Its evidence goes to `.work/settings-proposal/<component>/` next to the
+usual stream file and ledger line.
+
 Before spawning, the runner also refuses:
 
 - **An empty prompt, a prompt starting with `-`, or a budget that is not a positive number.**

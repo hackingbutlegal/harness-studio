@@ -41,6 +41,13 @@ in `.git`, are accepted. Any other form is refused, and its value is never print
 because remote URLs can carry credentials. The origin remote lives in the repo's own git config,
 so set `slug` to pin the repo when that matters.
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read the README badges, the workflows under `.github/` and
+the `repository` field in `package.json` first, then propose this block. The answer is capped:
+the question at most 120 characters, the slug at most 60, and at most 6 required fields of 30
+characters each.
+
 ## Generated files
 
 | Path                     | Content                                                                     |

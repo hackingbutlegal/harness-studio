@@ -1,10 +1,11 @@
 import { z } from "zod";
 
 import { configFor, type HandlerDeps } from "@/lib/api/handlers";
-import { decisionsOf, genContext, missingOf, proposalOf } from "@/lib/api/views";
+import { agentProposalOf, decisionsOf, genContext, missingOf, proposalOf } from "@/lib/api/views";
 import { buildOrder, recommend, type Recommendation } from "@/lib/build/recommend";
 import { getComponent, type ComponentName } from "@/lib/components/registry";
 import type { Decision, Proposal } from "@/lib/components/types";
+import type { ProposalRecord } from "@/lib/settings-proposal/record";
 import {
   componentConfigSchema,
   type DetectedFacts,
@@ -19,11 +20,15 @@ export interface BuildComponentView {
   /** The settings stored in the config; null when unset. */
   saved: unknown;
   proposal: Proposal;
+  /** The verified record of the last Claude settings proposal; null when none or untrusted. */
+  agentProposal: ProposalRecord | null;
+  agentProposalError?: string;
   missing: string[];
 }
 
 export interface BuildView {
   targetId: string;
+  repoPath: string;
   label: string;
   task: string;
   facts: string;
@@ -79,20 +84,23 @@ export async function buildView(deps: HandlerDeps, targetId: string): Promise<Bu
   for (const name of buildOrder()) missingBy.set(name, await missingOf(getComponent(name), ctx));
   const built = new Set<string>();
   for (const [name, missing] of missingBy) if (missing.length === 0) built.add(name);
-  const components = recommend(cfg, built).map((recommendation) => {
+  const components: BuildComponentView[] = [];
+  for (const recommendation of recommend(cfg, built)) {
     const name = recommendation.component;
     const component = getComponent(name);
-    return {
+    components.push({
       recommendation,
       decisions: decisionsOf(component),
       schema: schemaOf(name),
       saved: savedOf(name, cfg),
       proposal: proposalOf(component, cfg),
+      ...(await agentProposalOf(deps, cfg, name)),
       missing: missingBy.get(name) ?? [],
-    };
-  });
+    });
+  }
   return {
     targetId,
+    repoPath: cfg.repoPath,
     label: cfg.label,
     task: cfg.task,
     facts: factsSentence(cfg.detected, cfg.orchestration.adapter),

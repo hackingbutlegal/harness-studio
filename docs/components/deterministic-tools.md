@@ -51,6 +51,14 @@ template, the C# example below is proposed, all `default`.
 A scan root may not be absolute, contain `..`, start with `-`, end with `/`, or contain
 `./`, `//`, a backslash or a control character.
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read the directory detection found most code in, the
+`tsconfig.json` or `pyproject.toml` include list, and one real call site per pattern first, then
+propose this block. The answer is capped: the question at most 120 characters, the id at most
+40, at most 2 languages of 10, 5 patterns of 60, a message of 100, 3 paths of 40, 4 extensions
+of 8, `shouldMatch` at most 240 and `shouldNotMatch` at most 160.
+
 ## Generated files
 
 | Path                                        | Content                                                   |

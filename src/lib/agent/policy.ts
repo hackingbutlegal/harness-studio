@@ -37,6 +37,7 @@ export interface ModelPolicy {
 export const APP_TASK_TYPES = {
   harnessCheck: "harness-check",
   baselineSurvey: "baseline-survey",
+  settingsProposal: "settings-proposal",
 } as const;
 
 /** The policy in force when the target has no Model Routing settings. */
@@ -55,6 +56,13 @@ export const DEFAULT_POLICY: ModelPolicy = {
       description: "The preserved baseline survey captured at onboarding",
       patterns: ["baseline", "survey"],
       floor: "haiku",
+      ceiling: "opus",
+    },
+    {
+      type: APP_TASK_TYPES.settingsProposal,
+      description: "Proposing a component's settings from the repo for the user to review",
+      patterns: ["propose", "settings"],
+      floor: "sonnet",
       ceiling: "opus",
     },
     {

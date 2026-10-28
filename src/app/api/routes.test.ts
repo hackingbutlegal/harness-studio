@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { POST as applyPost } from "@/app/api/apply/route";
 import { POST as buildApplyPost } from "@/app/api/build/apply/route";
 import { POST as buildPlanPost } from "@/app/api/build/plan/route";
+import { POST as codeGraphPost } from "@/app/api/code-graph/route";
 import { POST as baselinePost } from "@/app/api/baseline/route";
 import { POST as evaluateAllPost } from "@/app/api/evaluate-all/route";
 import { POST as evaluatePost } from "@/app/api/evaluate/route";
@@ -14,6 +15,8 @@ import { GET as jobGet, POST as jobPost } from "@/app/api/jobs/[id]/route";
 import { POST as labPost } from "@/app/api/lab/route";
 import { POST as onboardPost } from "@/app/api/onboard/route";
 import { POST as planPost } from "@/app/api/plan/route";
+import { POST as settingsProposalPost } from "@/app/api/settings-proposal/route";
+import { GET as proposalPromptGet } from "@/app/api/targets/[id]/settings-proposal-prompt/route";
 import { GET as buildGet } from "@/app/api/targets/[id]/build/route";
 import { GET as fileGet } from "@/app/api/targets/[id]/file/route";
 import { GET as targetGet } from "@/app/api/targets/[id]/route";
@@ -55,6 +58,8 @@ describe("write and run routes without the token", () => {
     ["evaluate", () => evaluatePost(post({ targetId: "t", component: "local-validation" }))],
     ["evaluate-all", () => evaluateAllPost(post({ targetId: "t" }))],
     ["baseline", () => baselinePost(post({ targetId: "t", action: "capture" }))],
+    ["settings-proposal", () => settingsProposalPost(post({ targetId: "t", component: "hooks" }))],
+    ["code-graph", () => codeGraphPost(post({ targetId: "t" }))],
     ["jobs cancel", () => jobPost(post({ action: "cancel" }), ctx("j"))],
     ["onboard confirm", () => onboardPost(post({ confirm: {} }))],
   ];
@@ -112,6 +117,24 @@ describe("read routes without the token", () => {
     expect((await buildGet(req, ctx(id))).status).toBe(404);
   });
 
+  test("the proposal prompt GET is 400 for an unknown component, 404 for an unknown target", async () => {
+    const id = "no-such-target-for-route-test";
+    const bad = new Request(
+      "http://127.0.0.1:3000/api/targets/x/settings-proposal-prompt?component=nope",
+      {
+        headers: LOOPBACK,
+      },
+    );
+    expect((await proposalPromptGet(bad, ctx(id))).status).toBe(400);
+    const ok = new Request(
+      "http://127.0.0.1:3000/api/targets/x/settings-proposal-prompt?component=hooks",
+      {
+        headers: LOOPBACK,
+      },
+    );
+    expect((await proposalPromptGet(ok, ctx(id))).status).toBe(404);
+  });
+
   test.each([
     ["targets", () => targetsGet],
     ["target", () => (req: Request) => targetGet(req, ctx("t"))],
@@ -161,6 +184,16 @@ describe("jobs cancel with the token", () => {
     const res = await baselinePost(post({ targetId: "t", action: "erase" }, authed));
     expect(res.status).toBe(400);
     expect((await res.json()).error).toContain("baseline");
+  });
+
+  test("code-graph is 400 for a bad body and 404 for an unknown target", async () => {
+    const bad = await codeGraphPost(post({ targetId: 5 }, authed));
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("code-graph");
+    const unknown = await codeGraphPost(
+      post({ targetId: "no-such-target-for-route-test" }, authed),
+    );
+    expect(unknown.status).toBe(404);
   });
 
   test("is 404 for an unknown job and 400 for a bad body", async () => {

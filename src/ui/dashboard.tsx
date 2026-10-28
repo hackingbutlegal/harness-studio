@@ -8,6 +8,7 @@ import { COMPONENT_STATES } from "@/lib/evidence/states";
 import type { Summary, SummaryRow } from "@/lib/report/summary";
 import { api, errorText } from "@/ui/api";
 import { BaselineSheet } from "@/ui/baseline";
+import { CodeGraphControls, CodeGraphMeta } from "@/ui/code-graph";
 import { LabControls } from "@/ui/lab";
 import { shortTime } from "@/ui/settings";
 import { Skeleton } from "@/ui/skeleton";
@@ -162,7 +163,7 @@ function EvaluateAll({ targetId, onDone }: { targetId: string; onDone: () => voi
   );
 }
 
-function TargetHeader({ view }: { view: TargetView }) {
+function TargetHeader({ view, onSettled }: { view: TargetView; onSettled: () => void }) {
   const { config } = view;
   return (
     <section className="field hero">
@@ -180,7 +181,9 @@ function TargetHeader({ view }: { view: TargetView }) {
           <dt>Runtime</dt>
           <dd>{config.orchestration.adapter}</dd>
         </div>
+        <CodeGraphMeta view={view} />
       </dl>
+      <CodeGraphControls view={view} onSettled={onSettled} />
     </section>
   );
 }
@@ -200,7 +203,7 @@ export function Dashboard({ targetId }: { targetId: string }) {
   const { summary } = view.data;
   return (
     <>
-      <TargetHeader view={view.data} />
+      <TargetHeader view={view.data} onSettled={reload} />
       <FixFirst summary={summary} view={view.data} />
       <section className="sheet" aria-labelledby="components-heading">
         <h2 id="components-heading">Components</h2>

@@ -39,6 +39,13 @@ directory, assessment and next action are the example's, tagged `default`.
 }
 ```
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read the top level directories, `.gitignore`, the
+`tsconfig.json` include list and any `docs/` or `notes/` directory first, then propose this
+block. The answer is capped: `threadsDir` at most 40 characters; the seed question, assessment
+and next action at most 160 each.
+
 ## Generated files
 
 | Path                                     | Content                                                               |

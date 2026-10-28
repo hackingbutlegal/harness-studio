@@ -14,7 +14,13 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { ensureRepoDir, readRepoFile, workRelPath, writeRepoFile } from "@/lib/api/repo-fs";
+import {
+  ensureRepoDir,
+  readRepoFile,
+  removeRepoFile,
+  workRelPath,
+  writeRepoFile,
+} from "@/lib/api/repo-fs";
 
 let root: string;
 let repo: string;
@@ -102,6 +108,30 @@ describe("writeRepoFile modes", () => {
     await writeRepoFile(repo, "run.sh", "new");
     expect((await stat(path)).mode & 0o777).toBe(0o755);
     expect(await readFile(path, "utf8")).toBe("new");
+  });
+});
+
+describe("removeRepoFile", () => {
+  test("removes a regular file and ignores a missing one", async () => {
+    await writeFile(join(repo, "AGENTS.md"), "x", "utf8");
+    await removeRepoFile(repo, "AGENTS.md");
+    await expect(stat(join(repo, "AGENTS.md"))).rejects.toThrow();
+    await removeRepoFile(repo, "AGENTS.md");
+  });
+
+  test("refuses a symlink and leaves its target in place", async () => {
+    await symlink(join(outside, "secret.txt"), join(repo, "AGENTS.md"));
+    await expect(removeRepoFile(repo, "AGENTS.md")).rejects.toThrow("AGENTS.md");
+    expect(await readFile(join(outside, "secret.txt"), "utf8")).toBe("secret");
+    expect((await stat(join(repo, "AGENTS.md"))).isFile()).toBe(true);
+  });
+
+  test("refuses a directory, a .. escape and an absolute path", async () => {
+    await mkdir(join(repo, "dir"));
+    await expect(removeRepoFile(repo, "dir")).rejects.toThrow("not a regular file");
+    await expect(removeRepoFile(repo, "../outside/secret.txt")).rejects.toThrow("escapes");
+    await expect(removeRepoFile(repo, join(outside, "secret.txt"))).rejects.toThrow("absolute");
+    expect(await readFile(join(outside, "secret.txt"), "utf8")).toBe("secret");
   });
 });
 

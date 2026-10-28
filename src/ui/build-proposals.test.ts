@@ -32,6 +32,7 @@ function row(component: string, saved: unknown, settings: unknown): BuildCompone
     schema: settings === undefined ? null : {},
     saved,
     proposal: { settings, sources: {} },
+    agentProposal: null,
     missing: [],
   };
 }

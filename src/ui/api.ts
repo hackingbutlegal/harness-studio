@@ -2,10 +2,12 @@
 import type {
   BaselineResult,
   BuildPlanResult,
+  CodeGraphResult,
   ConfirmResult,
   EvaluateResult,
   LabResult,
   PlanResult,
+  SettingsProposalResult,
 } from "@/lib/api/handlers";
 import type { EvaluateAllResult, FileView, TargetListItem, TargetView } from "@/lib/api/views";
 import type { LabAction } from "@/lib/api/lab";
@@ -14,6 +16,7 @@ import type { ModelAlias } from "@/lib/agent/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { ApplyResult } from "@/lib/generation/apply";
 import type { DraftConfig } from "@/lib/onboarding/detect";
+import type { PromptView } from "@/lib/settings-proposal/view";
 
 /** A non-200 answer from the API, with the server's own message. */
 export class ApiError extends Error {
@@ -107,6 +110,14 @@ export const api = {
     ),
   compareBaseline: (token: string, targetId: string) =>
     post<BaselineResult>("/api/baseline", { targetId, action: "compare" }, token),
+  proposeSettings: (token: string, targetId: string, component: string) =>
+    post<SettingsProposalResult>("/api/settings-proposal", { targetId, component }, token),
+  proposalPrompt: (id: string, component: string) =>
+    get<PromptView>(
+      `${targetPath(id)}/settings-proposal-prompt?component=${encodeURIComponent(component)}`,
+    ),
+  indexCodeGraph: (token: string, targetId: string) =>
+    post<CodeGraphResult>("/api/code-graph", { targetId }, token),
 };
 
 /** Turns any thrown value into the message shown to the user. */

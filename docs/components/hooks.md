@@ -41,6 +41,13 @@ rejected. `job` is required; the other fields apply to one job each.
 }
 ```
 
+### Proposing settings with Claude
+
+The proposal prompt has Claude Code read the deploy, publish, release and database scripts in
+`package.json`, the Makefile, `scripts/` and CI, and the README first, then propose this block.
+The answer is capped: at most 6 deny patterns of 80 characters, a probe command of 40, a context
+or log file path of 80.
+
 ## Generated files
 
 | Path                     | Content                                                     |

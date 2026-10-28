@@ -6,6 +6,7 @@ import {
   missingParts,
 } from "@/lib/components/security-boundaries/generate";
 import { decisions, proposeSettings } from "@/lib/components/security-boundaries/guide";
+import { propose } from "@/lib/components/security-boundaries/propose";
 import { NAME, requireSettings } from "@/lib/components/security-boundaries/settings";
 import type { Component, GenCtx } from "@/lib/components/types";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
@@ -60,4 +61,5 @@ export const securityBoundaries: Component = {
   evaluate,
   decisions,
   proposeSettings,
+  propose,
 };

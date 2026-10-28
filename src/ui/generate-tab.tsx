@@ -1,19 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { ComponentView, TargetView } from "@/lib/api/views";
 import type { PlanResult } from "@/lib/api/handlers";
 import { api, errorText } from "@/ui/api";
+import type { EnvelopeNotes } from "@/lib/settings-proposal/envelope";
+import { proposalStatus, proposalText } from "@/ui/proposal-text";
 import {
   diffLineKind,
   editorText,
   hasSavedSettings,
-  parseSettingsText,
+  parsePastedSettings,
   settingsOf,
   startsFromExample,
   withSettings,
 } from "@/ui/settings";
+import { ProposalActions, ProposalRecordBlock } from "@/ui/settings-proposal";
 import { useToken } from "@/ui/token-context";
 
 type Plan = Exclude<PlanResult, { refused: string }>;
@@ -33,17 +36,14 @@ function DiffBlock({ path, diff }: { path: string; diff: string }) {
   );
 }
 
-function SettingsEditor({
-  view,
-  component,
-  onSaved,
-  onEdited,
-}: {
+type EditorProps = {
   view: TargetView;
   component: ComponentView;
   onSaved: () => void;
   onEdited: () => void;
-}) {
+};
+
+function useGenerateEditor({ view, component, onSaved, onEdited }: EditorProps) {
   const { token } = useToken();
   const saved = settingsOf(view.config, component.name);
   const example = component.proposal.settings;
@@ -51,11 +51,22 @@ function SettingsEditor({
   const [fromExample, setFromExample] = useState(() => startsFromExample(saved, example));
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<EnvelopeNotes | null>(null);
+  const record = component.agentProposal;
+  const [appliedJob, setAppliedJob] = useState(record?.job_id ?? null);
+  useEffect(() => {
+    if (record === null || record.job_id === appliedJob) return;
+    setAppliedJob(record.job_id);
+    setText(proposalText(record));
+    setFromExample(false);
+    setError(Object.keys(record.errors).length > 0 ? proposalStatus(record) : null);
+  }, [record, appliedJob]);
   const save = async () => {
     setNote(null);
     onEdited();
-    const parsed = parseSettingsText(text);
+    const parsed = parsePastedSettings(text);
     if (!parsed.ok) return setError(parsed.message);
+    setNotes(parsed.notes);
     try {
       const result = await api.confirm(
         token ?? "",
@@ -78,44 +89,62 @@ function SettingsEditor({
     setNote(null);
     onEdited();
   };
+  const edit = (next: string) => {
+    setText(next);
+    setFromExample(false);
+    onEdited();
+  };
+  return { token, text, edit, fromExample, note, error, notes, example, save, reset };
+}
+
+function SettingsEditor(props: EditorProps) {
+  const { view, component } = props;
+  const editor = useGenerateEditor(props);
   return (
     <div className="field">
       <label htmlFor="settings">
         {component.name === "local-validation" ? "Readiness probes" : "Settings"}
       </label>
-      {fromExample && (
+      {editor.fromExample && (
         <p className="hint">This is an example for this repo. Edit it, then Save settings.</p>
       )}
       <textarea
         id="settings"
         className="textarea"
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          setFromExample(false);
-          onEdited();
-        }}
+        value={editor.text}
+        onChange={(event) => editor.edit(event.target.value)}
         spellCheck={false}
-        placeholder="No settings saved yet and this component has no example."
-        aria-invalid={error !== null}
+        placeholder="No settings saved yet. You can paste Claude's whole reply here, fences included."
+        aria-invalid={editor.error !== null}
       />
-      {error !== null && <p className="notice notice--error">{error}</p>}
+      {editor.error !== null && <p className="notice notice--error">{editor.error}</p>}
       <div className="actions">
         <button
           type="button"
           className="button button--quiet"
-          onClick={save}
-          disabled={token === null}
+          onClick={editor.save}
+          disabled={editor.token === null}
         >
           Save settings
         </button>
-        {example !== undefined && (
-          <button type="button" className="button button--quiet" onClick={reset}>
+        {editor.example !== undefined && (
+          <button type="button" className="button button--quiet" onClick={editor.reset}>
             Reset to example
           </button>
         )}
-        {note !== null && <span className="hint">{note}</span>}
+        {editor.note !== null && <span className="hint">{editor.note}</span>}
       </div>
+      <ProposalActions
+        targetId={view.config.id}
+        component={component.name}
+        repoPath={view.config.repoPath}
+        onSettled={props.onSaved}
+      />
+      <ProposalRecordBlock
+        record={component.agentProposal}
+        error={component.agentProposalError}
+        notes={editor.notes}
+      />
     </div>
   );
 }
