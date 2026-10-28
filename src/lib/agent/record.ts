@@ -53,13 +53,14 @@ export function runSummaryLine(result: AgentRunResult): RunSummaryLine {
 
 /**
  * Writes `<workDir>/agent-runs/<runId>.jsonl` (the raw stream) and appends the run summary to
- * `<workDir>/telemetry/ledger.jsonl`, creating directories as needed and refusing symlinks.
+ * `<workDir>/telemetry/ledger.jsonl`, creating directories as needed. A symlink at either file
+ * or at its directory is refused, so a repo cannot redirect evidence outside `.work/`.
  *
  * Returns:
  *   The absolute stream and ledger paths.
  *
  * Throws:
- *   Error when `runId` is not a slug or a path to write is a symlink.
+ *   Error when `runId` is not a slug or a path to write (or its directory) is a symlink.
  */
 export async function writeRunRecords(
   workDir: string,
@@ -71,7 +72,8 @@ export async function writeRunRecords(
   }
   const streamPath = join(workDir, AGENT_RUNS_DIR, `${result.runId}.jsonl`);
   const ledgerPath = join(workDir, LEDGER_FILE);
-  await Promise.all([refuseSymlink(streamPath), refuseSymlink(ledgerPath)]);
+  const paths = [dirname(streamPath), streamPath, dirname(ledgerPath), ledgerPath];
+  await Promise.all(paths.map(refuseSymlink));
   await writeFileAtomic(streamPath, rawLines.map((line) => `${line}\n`).join(""));
   await mkdir(dirname(ledgerPath), { recursive: true });
   await appendFile(ledgerPath, `${JSON.stringify(runSummaryLine(result))}\n`, "utf8");
