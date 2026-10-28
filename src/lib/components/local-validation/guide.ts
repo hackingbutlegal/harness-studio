@@ -33,7 +33,7 @@ export function decisions(): readonly Decision[] {
 }
 
 /** Example probes for the target: URL probes against a local app and the engine as the tool. */
-export function exampleSettings(cfg: TargetConfig): ReadinessProbe[] {
+export function exampleSettings(cfg: Pick<TargetConfig, "containerEngine">): ReadinessProbe[] {
   const engine = cfg.containerEngine;
   return [
     {

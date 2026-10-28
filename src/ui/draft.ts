@@ -1,5 +1,4 @@
 import { exampleSettings } from "@/lib/components/local-validation/guide";
-import type { TargetConfig } from "@/lib/config/target-config";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 
 const CONFIG_KEYS = [
@@ -19,7 +18,7 @@ const CONFIG_KEYS = [
  */
 export function readinessExample(draft: DraftConfig): unknown {
   const containerEngine = draft.containerEngine ?? "docker";
-  return exampleSettings({ containerEngine } as TargetConfig);
+  return exampleSettings({ containerEngine });
 }
 
 /** Derives a target id slug from the repo folder name, for example `my-app`. */
