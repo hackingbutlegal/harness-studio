@@ -27,11 +27,24 @@ const repoRelativePath = z
     }
   });
 
+/**
+ * `rm` with a recursive flag and a force flag anywhere in the same command segment, in either
+ * order, as short flags (`-rf`, `-fr`, `-Rf`, `-r -f`) or long ones (`--recursive --force`).
+ */
+const RM_RECURSIVE_FORCE =
+  String.raw`\brm(?=\s)(?=[^;&|\n]*(?:\s-[a-zA-Z]*[rR]|\s--recursive\b))` +
+  String.raw`(?=[^;&|\n]*(?:\s-[a-zA-Z]*f|\s--force\b))`;
+
+/** `git push`, including options before the subcommand such as `git -C <dir> push`. */
+const GIT_PUSH =
+  String.raw`\bgit\s+(?:(?:-[cC]|--git-dir|--work-tree|--namespace)\s+\S+\s+|-\S+\s+)*` +
+  String.raw`push\b`;
+
 /** Patterns the control hook denies when no `denyPatterns` are configured. */
 export const DEFAULT_DENY_PATTERNS = [
   String.raw`\bsudo\b`,
-  String.raw`\brm\s+-[a-zA-Z]*r[a-zA-Z]*f`,
-  String.raw`\bgit\s+push\b`,
+  RM_RECURSIVE_FORCE,
+  GIT_PUSH,
   String.raw`\bcurl\b[^|]*\|\s*(ba|z)?sh\b`,
 ] as const;
 

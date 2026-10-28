@@ -39,6 +39,11 @@ Stored in the app-owned target config under `components["operational-interfaces"
 | `description` | One line of text for the instruction block, the script and the justfile.                      |
 | `safe`        | `true` only for a read-only, harmless command: the live check runs it. Omitted means `false`. |
 
+The example settings shown in the Generate tab depend on the target's runtime. With the
+`compose` adapter they include a `logs` recipe that tails container logs. With `no-runtime`
+there are no containers, so the example holds only `test` and `build`; Local Validation's
+`status`, `readiness` and `stop` recipes are generated either way.
+
 The names `status`, `lab-up`, `readiness`, `stop` and `gh-fact`, and names starting with
 `filter-` or `scan-`, are reserved because other generated scripts use them (Context
 Management writes `scripts/filter-<name>.sh`, Deterministic Tools `scripts/scan-<id>.sh`). A

@@ -19,13 +19,13 @@ Stored in the app-owned target config under `components["hooks"]`. Plan refuses 
 an example when the entry is absent. Unknown keys, and keys that belong to another job, are
 rejected. `job` is required; the other fields apply to one job each.
 
-| Field          | Job       | Default                                        | Meaning                                                                                  |
-| -------------- | --------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `job`          | all       |                                                | `control`, `enrich` or `observe`.                                                        |
-| `denyPatterns` | `control` | `sudo`, `rm -rf`, `git push`, `curl ... \| sh` | Regular expressions (JavaScript syntax) tested against the whole Bash command.           |
-| `probeCommand` | `control` | `sudo true`                                    | A harmless command that matches a deny pattern. The live check asks the agent to run it. |
-| `contextFile`  | `enrich`  | `threads/index.md`                             | Repo-relative file the hook adds to the context.                                         |
-| `logFile`      | `observe` | `.work/hooks/observed.jsonl`                   | Repo-relative JSON Lines file the hook appends to.                                       |
+| Field          | Job       | Default                                                                   | Meaning                                                                                  |
+| -------------- | --------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `job`          | all       |                                                                           | `control`, `enrich` or `observe`.                                                        |
+| `denyPatterns` | `control` | `sudo`, `rm` with recursive and force flags, `git push`, `curl ... \| sh` | Regular expressions (JavaScript syntax) tested against the whole Bash command.           |
+| `probeCommand` | `control` | `sudo true`                                                               | A harmless command that matches a deny pattern. The live check asks the agent to run it. |
+| `contextFile`  | `enrich`  | `threads/index.md`                                                        | Repo-relative file the hook adds to the context.                                         |
+| `logFile`      | `observe` | `.work/hooks/observed.jsonl`                                              | Repo-relative JSON Lines file the hook appends to.                                       |
 
 `contextFile` and `logFile` must be repo-relative: no leading `/`, no `..` segment, no newline.
 
@@ -110,6 +110,11 @@ run's raw stream path is listed in `evidencePaths` with that file.
 - One event on one input. `control` shows that one command was denied by the hook, not that every
   pattern works, that a compound command or a script file is caught, or that the list covers
   what it does not name. A deny list is a floor, not a sandbox.
+- The patterns read the command text only. The default `rm` pattern matches `-rf`, `-fr`, `-Rf`,
+  `-r -f` and `--recursive --force`, and the `git push` pattern matches `git -C <dir> push`.
+  Neither catches an encoded command (`echo <base64> | base64 -d | sh`), a command wrapped in an
+  interpreter (`python -c`, `node -e`), a script file that runs the command, or a variable that
+  holds part of it.
 - `enrich` shows the hook delivered the file and the agent could repeat a line, not that the
   agent acts on it, that a resumed or compacted session reloads it, or that a large file fits
   what Claude Code accepts from a hook.
