@@ -5,7 +5,7 @@
  */
 import type { z } from "zod";
 
-import { leafPointers, pointerSegment } from "@/lib/components/proposal";
+import { agentProposal, pointerSegment } from "@/lib/components/proposal";
 import type { CrossCheckId, Proposal } from "@/lib/components/types";
 import type { ComponentName } from "@/lib/components/registry";
 import { componentConfigSchema } from "@/lib/config/target-config";
@@ -34,14 +34,6 @@ export function issuesToPointers(issues: readonly z.core.$ZodIssue[]): ProposalI
     out.push({ pointer, message: issue.message });
   }
   return out;
-}
-
-/** Wraps settings as a proposal whose every leaf a Claude run proposed. */
-export function agentProposal(settings: unknown): Proposal {
-  if (settings === undefined) return { settings, sources: {} };
-  const sources: Proposal["sources"] = {};
-  for (const pointer of leafPointers(settings)) sources[pointer] = "agent";
-  return { settings, sources };
 }
 
 function byPointer(issues: readonly ProposalIssue[]): Record<string, string> {

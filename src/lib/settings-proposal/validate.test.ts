@@ -3,11 +3,8 @@ import { z } from "zod";
 
 import { EXAMPLE_CONFIG as HOOKS_EXAMPLE } from "@/lib/components/hooks/config";
 import type { TargetConfig } from "@/lib/config/target-config";
-import {
-  agentProposal,
-  issuesToPointers,
-  validateProposed,
-} from "@/lib/settings-proposal/validate";
+import { agentProposal } from "@/lib/components/proposal";
+import { issuesToPointers, validateProposed } from "@/lib/settings-proposal/validate";
 
 const CFG: TargetConfig = {
   id: "demo",

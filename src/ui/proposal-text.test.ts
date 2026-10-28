@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { ProposalRecord } from "@/lib/settings-proposal/record";
-import { proposalStatus, proposalSummary, proposalText } from "@/ui/settings-proposal";
+import { proposalStatus, proposalSummary, proposalText } from "@/ui/proposal-text";
 
 const RECORD: ProposalRecord = {
   component: "hooks",

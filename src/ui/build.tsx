@@ -5,13 +5,18 @@ import { useCallback, useEffect, useState } from "react";
 
 import type { BuildPlanResult } from "@/lib/api/handlers";
 import type { BuildComponentView, BuildView } from "@/lib/build/view";
+import { agentProposal } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
+import type { EnvelopeNotes } from "@/lib/settings-proposal/envelope";
 import { api, errorText } from "@/ui/api";
 import { needsSettings, withProposals } from "@/ui/build-proposals";
 import { DecisionList } from "@/ui/decisions";
 import { messageErrors, type JsonSchema } from "@/ui/schema-form";
 import { SchemaForm } from "@/ui/schema-form-fields";
 import { Skeleton } from "@/ui/skeleton";
-import { diffLineKind, hasSavedSettings, parseSettingsText, withSettings } from "@/ui/settings";
+import { diffLineKind, hasSavedSettings, parsePastedSettings, withSettings } from "@/ui/settings";
+import { proposalText } from "@/ui/proposal-text";
+import { ProposalActions, ProposalRecordBlock } from "@/ui/settings-proposal";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
 
@@ -46,44 +51,75 @@ type SaveState = { errors: Record<string, string>; message: string | null; note:
 
 const NO_SAVE_STATE: SaveState = { errors: {}, message: null, note: null };
 
-function SettingsEditor({
-  row,
-  targetId,
-  onSaved,
-}: {
+type EditorArgs = {
   row: BuildComponentView;
   targetId: string;
+  repoPath: string;
   onSaved: () => void;
-}) {
+};
+
+/** Initial form value: saved settings, else Claude's last proposal, else the app's example. */
+function initialValue(row: BuildComponentView): { value: unknown; sources: Proposal["sources"] } {
+  const saved = row.saved ?? undefined;
+  if (hasSavedSettings(saved)) return { value: saved, sources: {} };
+  const agent = row.agentProposal;
+  if (agent !== null && agent.settings !== null) {
+    return { value: agent.settings, sources: agent.sources };
+  }
+  return { value: row.proposal.settings, sources: row.proposal.sources };
+}
+
+function useSettingsEditor({ row, targetId, onSaved }: Omit<EditorArgs, "repoPath">) {
   const { token } = useToken();
   const name = row.recommendation.component;
-  const saved = row.saved ?? undefined;
-  const [value, setValue] = useState<unknown>(() =>
-    hasSavedSettings(saved) ? saved : row.proposal.settings,
-  );
+  const [initial] = useState(() => initialValue(row));
+  const [value, setValue] = useState<unknown>(initial.value);
+  const [sources, setSources] = useState(initial.sources);
   const [asJson, setAsJson] = useState(false);
   const [text, setText] = useState("");
+  const [notes, setNotes] = useState<EnvelopeNotes | null>(null);
   const [state, setState] = useState<SaveState>(NO_SAVE_STATE);
-  const sources = hasSavedSettings(saved) ? {} : row.proposal.sources;
+  const [appliedJob, setAppliedJob] = useState(row.agentProposal?.job_id ?? null);
+  const record = row.agentProposal;
+  useEffect(() => {
+    if (record === null || record.job_id === appliedJob) return;
+    setAppliedJob(record.job_id);
+    setValue(record.settings ?? undefined);
+    setSources(record.sources);
+    setText(proposalText(record));
+    const failed = Object.keys(record.errors).length > 0;
+    setState({
+      errors: record.errors,
+      message: failed ? "Fix the marked fields." : null,
+      note: null,
+    });
+  }, [record, appliedJob]);
+  const parsed = () => {
+    if (!asJson) return { ok: true as const, value: cleaned(value), notes: null };
+    const result = parsePastedSettings(text);
+    if (result.ok) setNotes(result.notes);
+    return result;
+  };
   const toggleJson = () => {
     if (!asJson) {
       setText(value === undefined ? "" : JSON.stringify(cleaned(value), null, 2));
       return setAsJson(true);
     }
-    const parsed = parseSettingsText(text);
-    if (!parsed.ok) return setState({ ...NO_SAVE_STATE, message: parsed.message });
-    setValue(parsed.value);
+    const result = parsed();
+    if (!result.ok) return setState({ ...NO_SAVE_STATE, message: result.message });
+    setValue(result.value);
+    if (result.notes !== null) setSources(agentProposal(result.value).sources);
     setState(NO_SAVE_STATE);
     setAsJson(false);
   };
   const save = async () => {
-    const parsed = asJson ? parseSettingsText(text) : { ok: true as const, value: cleaned(value) };
-    if (!parsed.ok) return setState({ ...NO_SAVE_STATE, message: parsed.message });
+    const result = parsed();
+    if (!result.ok) return setState({ ...NO_SAVE_STATE, message: result.message });
     try {
       const { config } = await api.target(targetId);
-      const result = await api.confirm(token ?? "", withSettings(config, name, parsed.value), true);
-      if ("refused" in result) return setState({ ...NO_SAVE_STATE, message: result.reason });
-      setState({ ...NO_SAVE_STATE, note: ["Settings saved.", ...result.notes].join(" ") });
+      const saved = await api.confirm(token ?? "", withSettings(config, name, result.value), true);
+      if ("refused" in saved) return setState({ ...NO_SAVE_STATE, message: saved.reason });
+      setState({ ...NO_SAVE_STATE, note: ["Settings saved.", ...saved.notes].join(" ") });
       onSaved();
     } catch (caught) {
       const message = errorText(caught);
@@ -92,36 +128,62 @@ function SettingsEditor({
       setState({ errors, message: shown, note: null });
     }
   };
+  return { token, value, setValue, sources, asJson, text, setText, notes, state, toggleJson, save };
+}
+
+function SettingsEditor(args: EditorArgs) {
+  const { row } = args;
+  const editor = useSettingsEditor(args);
+  const title = row.recommendation.title;
   return (
     <div className="field">
-      {asJson ? (
+      {editor.asJson ? (
         <textarea
           className="textarea"
-          aria-label={`${row.recommendation.title} settings as JSON`}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
+          aria-label={`${title} settings as JSON`}
+          value={editor.text}
+          onChange={(event) => editor.setText(event.target.value)}
           spellCheck={false}
+          placeholder="You can paste Claude's whole reply here, fences included."
         />
       ) : (
         <SchemaForm
           schema={row.schema as JsonSchema}
-          value={value}
-          sources={sources}
-          errors={state.errors}
-          onChange={setValue}
+          value={editor.value}
+          sources={editor.sources}
+          errors={editor.state.errors}
+          onChange={editor.setValue}
         />
       )}
-      {state.message !== null && <p className="notice notice--error">{state.message}</p>}
+      {editor.state.message !== null && (
+        <p className="notice notice--error">{editor.state.message}</p>
+      )}
       <div className="actions">
-        <button type="button" className="button" onClick={save} disabled={token === null}>
+        <button
+          type="button"
+          className="button"
+          onClick={editor.save}
+          disabled={editor.token === null}
+        >
           Save settings
         </button>
-        <button type="button" className="button button--quiet" onClick={toggleJson}>
-          {asJson ? "Back to the form" : "Edit as JSON"}
+        <button type="button" className="button button--quiet" onClick={editor.toggleJson}>
+          {editor.asJson ? "Back to the form" : "Edit as JSON"}
         </button>
-        {state.note !== null && <span className="hint">{state.note}</span>}
-        {token === null && <span className="hint">Paste the token at the top to save.</span>}
+        {editor.state.note !== null && <span className="hint">{editor.state.note}</span>}
+        {editor.token === null && <span className="hint">Paste the token at the top to save.</span>}
       </div>
+      <ProposalActions
+        targetId={args.targetId}
+        component={row.recommendation.component}
+        repoPath={args.repoPath}
+        onSettled={args.onSaved}
+      />
+      <ProposalRecordBlock
+        record={row.agentProposal}
+        error={row.agentProposalError}
+        notes={editor.notes}
+      />
     </div>
   );
 }
@@ -129,10 +191,12 @@ function SettingsEditor({
 function RowBody({
   row,
   targetId,
+  repoPath,
   onSaved,
 }: {
   row: BuildComponentView;
   targetId: string;
+  repoPath: string;
   onSaved: () => void;
 }) {
   return (
@@ -141,7 +205,7 @@ function RowBody({
       {row.schema === null ? (
         <p className="hint">This component has no settings to fill in.</p>
       ) : (
-        <SettingsEditor row={row} targetId={targetId} onSaved={onSaved} />
+        <SettingsEditor row={row} targetId={targetId} repoPath={repoPath} onSaved={onSaved} />
       )}
       {row.missing.length > 0 && (
         <p className="hint">Files not yet in the repo: {row.missing.join(", ")}</p>
@@ -154,6 +218,7 @@ function BuildRow({
   row,
   index,
   targetId,
+  repoPath,
   checked,
   onCheck,
   onSaved,
@@ -161,6 +226,7 @@ function BuildRow({
   row: BuildComponentView;
   index: number;
   targetId: string;
+  repoPath: string;
   checked: boolean;
   onCheck: (next: boolean) => void;
   onSaved: () => void;
@@ -194,7 +260,7 @@ function BuildRow({
           {open ? "Close" : "Open"}
         </button>
       </div>
-      {open && <RowBody row={row} targetId={targetId} onSaved={onSaved} />}
+      {open && <RowBody row={row} targetId={targetId} repoPath={repoPath} onSaved={onSaved} />}
     </li>
   );
 }
@@ -397,6 +463,7 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
               row={row}
               index={index}
               targetId={view.targetId}
+              repoPath={view.repoPath}
               checked={chosen.has(row.recommendation.component)}
               onCheck={(next) => toggle(row.recommendation.component, next)}
               onSaved={onSaved}

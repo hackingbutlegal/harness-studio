@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { TargetView } from "@/lib/api/views";
 import { api, errorText } from "@/ui/api";
 import { codeGraphLine } from "@/ui/code-graph-line";
+import { JobLog } from "@/ui/job-log";
 import { useToken } from "@/ui/token-context";
 import { useJobEvents } from "@/ui/use-job-events";
 
@@ -75,14 +76,7 @@ export function CodeGraphControls({
           cite flows and symbols. Runs again after a new commit.
         </span>
       </div>
-      {line !== null && <p className="mono">{line}</p>}
-      {events.length > 0 && (
-        <ol className="list-plain joblog mono">
-          {events.map((event, index) => (
-            <li key={`${event.at}-${index}`}>{event.message}</li>
-          ))}
-        </ol>
-      )}
+      <JobLog line={line} events={events} />
     </div>
   );
 }

@@ -28,6 +28,7 @@ export interface BuildComponentView {
 
 export interface BuildView {
   targetId: string;
+  repoPath: string;
   label: string;
   task: string;
   facts: string;
@@ -99,6 +100,7 @@ export async function buildView(deps: HandlerDeps, targetId: string): Promise<Bu
   }
   return {
     targetId,
+    repoPath: cfg.repoPath,
     label: cfg.label,
     task: cfg.task,
     facts: factsSentence(cfg.detected, cfg.orchestration.adapter),
