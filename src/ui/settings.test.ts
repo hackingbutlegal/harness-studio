@@ -5,6 +5,7 @@ import {
   diffLineKind,
   editorText,
   hasSavedSettings,
+  parsePastedSettings,
   parseSettingsText,
   settingsOf,
   shortTime,
@@ -120,5 +121,34 @@ describe("hasSavedSettings", () => {
     expect(hasSavedSettings({ a: 1 })).toBe(true);
     expect(hasSavedSettings([{ name: "x" }])).toBe(true);
     expect(hasSavedSettings({})).toBe(true);
+  });
+});
+
+describe("parsePastedSettings", () => {
+  test("accepts bare settings, an envelope, and a fenced reply", () => {
+    expect(parsePastedSettings('{"commands": []}')).toEqual({
+      ok: true,
+      value: { commands: [] },
+      notes: null,
+    });
+    const envelope =
+      '{"settings": {"a": 1}, "observed": ["x"], "assumptions": [], "open_questions": []}';
+    expect(parsePastedSettings(envelope)).toEqual({
+      ok: true,
+      value: { a: 1 },
+      notes: { observed: ["x"], assumptions: [], open_questions: [] },
+    });
+    expect(parsePastedSettings("```json\n" + envelope + "\n```\n")).toMatchObject({
+      ok: true,
+      value: { a: 1 },
+    });
+    expect(parsePastedSettings("```\n[1]\n```")).toEqual({ ok: true, value: [1], notes: null });
+  });
+
+  test("keeps the parser's error message and blank handling", () => {
+    expect(parsePastedSettings("   ")).toEqual({ ok: true, value: undefined, notes: null });
+    const bad = parsePastedSettings("```json\n{oops}\n```");
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.message).toMatch(/^Not valid JSON/);
   });
 });

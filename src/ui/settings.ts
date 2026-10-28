@@ -1,4 +1,5 @@
 import type { ComponentsConfig, TargetConfig } from "@/lib/config/target-config";
+import { unwrapEnvelope, type EnvelopeNotes } from "@/lib/settings-proposal/envelope";
 
 /** Local Validation's settings are the readiness probes; other components keep theirs here. */
 const READINESS_COMPONENT = "local-validation";
@@ -86,4 +87,23 @@ export function parseSettingsText(text: string): ParsedSettings {
     const { line, column } = lineAndColumn(text, Number(offset));
     return { ok: false, message: `Not valid JSON at line ${line}, column ${column}: ${reason}` };
   }
+}
+
+export type PastedSettings =
+  | { ok: true; value: unknown; notes: EnvelopeNotes | null }
+  | { ok: false; message: string };
+
+const FENCE = /^\s*```[a-z]*\s*\n([\s\S]*?)\n\s*```\s*$/;
+
+/**
+ * Parses text pasted into the settings editor: a whole Claude reply with its ```json fence,
+ * the envelope `{settings, observed, assumptions, open_questions}`, or bare settings. The
+ * envelope's lists come back as `notes` for display; `value` is always the bare settings.
+ */
+export function parsePastedSettings(text: string): PastedSettings {
+  const unfenced = FENCE.exec(text)?.[1] ?? text;
+  const parsed = parseSettingsText(unfenced);
+  if (!parsed.ok) return parsed;
+  const { settings, notes } = unwrapEnvelope(parsed.value);
+  return { ok: true, value: settings, notes };
 }
