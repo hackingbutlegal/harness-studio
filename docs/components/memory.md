@@ -14,6 +14,9 @@ Stored in the app-owned target config under `components["memory"]`. Plan refuses
 an example when the entry is absent; an empty object `{}` uses every default. Unknown keys are
 rejected.
 
+Proposed settings: the first thread's question is the target's task, tagged `detected`. The
+directory, assessment and next action are the example's, tagged `default`.
+
 | Field             | Required | Default                    | Meaning                                                     |
 | ----------------- | -------- | -------------------------- | ----------------------------------------------------------- |
 | `threadsDir`      | no       | `threads`                  | Repo-relative directory for `index.md` and `thr-NNN/`.      |

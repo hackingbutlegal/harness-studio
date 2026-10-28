@@ -14,12 +14,29 @@ import { StateMark, stateLabel } from "@/ui/state-mark";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
 
+function buildHref(targetId: string, component?: string): string {
+  const base = `/targets/${encodeURIComponent(targetId)}/build`;
+  return component === undefined ? base : `${base}#${component}`;
+}
+
+function BuildPrompt({ view }: { view: TargetView }) {
+  const { built, recommended } = view.summary.build;
+  if (built >= recommended) return null;
+  return (
+    <p className="fix-first__build">
+      Build the harness: {built} of {recommended} recommended components built.{" "}
+      <Link href={buildHref(view.config.id)}>Open Build</Link>
+    </p>
+  );
+}
+
 function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
   const top = summary.topGap;
   if (top === null) {
     return (
       <section className="fix-first" aria-label="Top gap">
         <p className="fix-first__lead">Nothing to fix first: every component is established.</p>
+        <BuildPrompt view={view} />
       </section>
     );
   }
@@ -37,6 +54,7 @@ function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
           {top.dependents.join(", ")}). Their checks are unproven until this is fixed.
         </p>
       )}
+      <BuildPrompt view={view} />
     </section>
   );
 }
@@ -53,6 +71,14 @@ function Tally({ summary }: { summary: Summary }) {
   );
 }
 
+function NotBuilt({ targetId, component }: { targetId: string; component: string }) {
+  return (
+    <>
+      Not built. <Link href={buildHref(targetId, component)}>Open Build.</Link>
+    </>
+  );
+}
+
 function RegisterRow({ row, targetId }: { row: SummaryRow; targetId: string }) {
   const href = `/targets/${encodeURIComponent(targetId)}/${row.component}`;
   return (
@@ -64,7 +90,7 @@ function RegisterRow({ row, targetId }: { row: SummaryRow; targetId: string }) {
         <StateMark state={row.state} />
       </td>
       <td className="register__gap">
-        {row.gap ?? "-"}
+        {row.built ? (row.gap ?? "-") : <NotBuilt targetId={targetId} component={row.component} />}
         {row.unprovenDependencies.length > 0 && (
           <p className="hint">Depends on {row.unprovenDependencies.join(", ")}, not established.</p>
         )}

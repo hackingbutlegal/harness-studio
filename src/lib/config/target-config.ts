@@ -11,6 +11,7 @@ import { hooksConfigSchema } from "@/lib/components/hooks/config";
 import { memoryConfigSchema } from "@/lib/components/memory/config";
 import { modelRoutingConfigSchema } from "@/lib/components/model-routing/config";
 import { operationalInterfacesConfigSchema } from "@/lib/components/operational-interfaces/config";
+import type { ComponentName } from "@/lib/components/registry";
 import { securityBoundariesConfigSchema } from "@/lib/components/security-boundaries/config";
 import { skillsConfigSchema } from "@/lib/components/skills/config";
 import { telemetryConfigSchema } from "@/lib/components/telemetry/config";
@@ -58,7 +59,47 @@ const componentsSchema = z
   })
   .strict();
 
+const SETTINGS_SCHEMAS: Record<ComponentName, z.ZodType | undefined> = {
+  "local-validation": z.array(readinessProbeSchema),
+  "external-integrations": externalIntegrationsConfigSchema,
+  "operational-interfaces": operationalInterfacesConfigSchema,
+  "context-management": contextManagementConfigSchema,
+  "deterministic-tools": deterministicToolsConfigSchema,
+  memory: memoryConfigSchema,
+  hooks: hooksConfigSchema,
+  telemetry: telemetryConfigSchema,
+  skills: skillsConfigSchema,
+  "model-routing": modelRoutingConfigSchema,
+  "security-boundaries": securityBoundariesConfigSchema,
+};
+
+/** The zod schema of one component's settings; Local Validation's are the readiness probes. */
+export function componentConfigSchema(name: ComponentName): z.ZodType | undefined {
+  return SETTINGS_SCHEMAS[name];
+}
+
 export const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export const detectedSchema = z.object({
+  packageScripts: z.record(z.string(), z.string()),
+  packageManager: z.enum(["pnpm", "npm", "yarn", "none"]),
+  languages: z.array(z.string()).max(5),
+  languageDirs: z.record(z.string(), z.string()),
+  runMethod: z.enum([
+    "compose",
+    "no-runtime",
+    "dev-script",
+    "package-task",
+    "makefile-task",
+    "dockerfile",
+  ]),
+  instructionFile: z.object({ path: z.string(), existed: z.boolean() }),
+  tools: z.object({ semgrep: z.boolean(), just: z.boolean() }),
+  originRemote: z.string().nullable(),
+  detectedAt: z.string(),
+});
+
+export type DetectedFacts = z.infer<typeof detectedSchema>;
 
 export const targetConfigSchema = z.object({
   id: z.string().regex(TARGET_ID_PATTERN, "id must be a slug: letters, digits, _ or -"),
@@ -75,6 +116,7 @@ export const targetConfigSchema = z.object({
   commandAllowlist: z.array(z.string()),
   containerEngine: z.enum(["docker", "podman"]),
   components: componentsSchema.optional(),
+  detected: detectedSchema.optional(),
 });
 
 export type TargetConfig = z.infer<typeof targetConfigSchema>;

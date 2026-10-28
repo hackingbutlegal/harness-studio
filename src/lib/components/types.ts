@@ -39,6 +39,12 @@ export type Decision = {
   default?: string;
 };
 
+/** Where a proposed value came from: a fact detected in the repo, or the app's default. */
+export type ProposalSource = "detected" | "default";
+
+/** Proposed settings plus the source of each leaf; keys are JSON pointers like `/commands/0/command`. */
+export type Proposal = { settings: unknown; sources: Record<string, ProposalSource> };
+
 /** A harness component: it plans artifacts for a target repo and evaluates them live. */
 export type Component = {
   name: string;
@@ -59,9 +65,9 @@ export type Component = {
   /** The decisions the user makes before generating, in the order to make them. */
   decisions(): readonly Decision[];
   /**
-   * A complete example of the component's settings for this target, shown in the Generate
-   * tab before any are saved. Local Validation returns its readiness list; a component with
-   * no settings returns `undefined`.
+   * Proposed settings for this target, shown before any are saved, with the source of each
+   * value. Local Validation proposes its readiness list; a component with no settings returns
+   * `{ settings: undefined, sources: {} }`.
    */
-  exampleSettings(cfg: TargetConfig): unknown;
+  proposeSettings(cfg: TargetConfig): Proposal;
 };

@@ -12,6 +12,10 @@ bounded way to ask GitHub, and a live check that the answer describes this repo.
 Stored in the app-owned target config under `components["external-integrations"]`. Plan
 refuses with a 400 and an example when the entry is absent. Unknown keys are rejected.
 
+Proposed settings: when the git origin remote is a GitHub URL, `slug` is set from it and tagged
+`detected`. With no origin remote, or a remote that is not on GitHub, no slug is proposed and
+every field is tagged `default`.
+
 | Field             | Required | Default                           | Meaning                                                                                                           |
 | ----------------- | -------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `question`        | yes      |                                   | The question the checkout cannot answer. Every record starts with it.                                             |

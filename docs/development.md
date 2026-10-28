@@ -48,7 +48,7 @@ type Component = {
   plan(ctx: GenCtx): Promise<GenerationPlan>;
   evaluate(ctx: EvalCtx): Promise<ResultRecord>;
   decisions(): readonly Decision[]; // the questions the user answers before generating
-  exampleSettings(cfg: TargetConfig): unknown; // a complete settings example, or undefined
+  proposeSettings(cfg: TargetConfig): Proposal; // proposed settings and where each value came from
 };
 ```
 
@@ -57,7 +57,7 @@ type Component = {
 2. Make `evaluate` return a `ResultRecord` with separate `observed`, `interpreted` and
    `openQuestions`, a `limit`, and `targetRevision`. If the check cannot observe the
    condition, return `not-established`.
-3. Write `decisions()` and `exampleSettings(cfg)` (see [Guiding the user](#guiding-the-user)).
+3. Write `decisions()` and `proposeSettings(cfg)` (see [Guiding the user](#guiding-the-user)).
 4. Add the name to `COMPONENT_NAMES` and the object to `COMPONENTS` in
    `src/lib/components/registry.ts`. The API validates `component` against that list, and
    the dashboard and evaluate-all order components by `dependsOn`.
@@ -75,12 +75,16 @@ The app walks the user through the decisions behind a component before it genera
   studio does when the setting is left out). The Learn tab lists them under "Decide before you
   generate"; onboarding shows Local Validation's list under the Task field. Keep one file,
   `guide.ts`, per component.
-- `exampleSettings(cfg)` returns a complete settings object for this target. The Generate tab
-  prefills the editor with it when nothing is saved, and "Reset to example" restores it. Local
-  Validation returns its readiness list; a component with no settings returns `undefined`.
-  Keep the example valid against the component's schema, so saving it unedited is accepted.
+- `proposeSettings(cfg)` returns a `Proposal`: `settings`, a complete settings object for this
+  target, and `sources`, which maps each leaf's JSON pointer (for example
+  `/commands/0/command`) to `detected` (read from the repo) or `default` (the app's own
+  choice). `allDefault(settings)` in `src/lib/components/proposal.ts` tags every leaf
+  `default`. The Generate tab prefills the editor with `proposal.settings` when nothing is
+  saved, and "Reset to example" restores it. Local Validation proposes its readiness list; a
+  component with no settings returns `{ settings: undefined, sources: {} }`. Keep the settings
+  valid against the component's schema, so saving them unedited is accepted.
 - Both are pure and read no files. The target view calls them on every load, and a call that
-  throws shows as no decisions and no example instead of failing the page.
+  throws shows as no decisions and no proposal instead of failing the page.
 
 ### Using the agent in `evaluate`
 

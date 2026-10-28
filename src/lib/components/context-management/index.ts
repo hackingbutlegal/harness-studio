@@ -1,4 +1,4 @@
-import { decisions, exampleSettings } from "@/lib/components/context-management/guide";
+import { decisions, proposeSettings } from "@/lib/components/context-management/guide";
 import { evaluateBuilt, notRunRecord } from "@/lib/components/context-management/evaluate";
 import {
   filterFiles,
@@ -101,5 +101,5 @@ export const contextManagement: Component = {
   plan,
   evaluate,
   decisions,
-  exampleSettings,
+  proposeSettings,
 };

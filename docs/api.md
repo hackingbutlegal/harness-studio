@@ -10,6 +10,8 @@ Part of the [Harness Studio](../README.md) documentation.
 | `POST /api/onboard`                        | write      | `{ confirm, replace? }`                       | `{ stored, notes }`, or a refusal when the id is stored     |
 | `POST /api/plan`                           | write      | `{ targetId, component }`                     | The plan with a unified diff per changed path               |
 | `POST /api/apply`                          | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal                                  |
+| `POST /api/build/plan`                     | write      | `{ targetId, components }`                    | One plan for those components, with a diff per changed path |
+| `POST /api/build/apply`                    | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal for the whole build              |
 | `POST /api/lab`                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`               |
 | `POST /api/evaluate`                       | run        | `{ targetId, component }`                     | The result record                                           |
 | `POST /api/evaluate-all`                   | run        | `{ targetId }`                                | The summary, `ranAt`, `targetRevision` and `reportPath`     |
@@ -18,10 +20,26 @@ Part of the [Harness Studio](../README.md) documentation.
 | `GET /api/targets`                         | read       |                                               | `[{ id, label, repoPath, task }]`, or `{ id, error }` items |
 | `GET /api/targets/:id`                     | read       |                                               | `{ config, components, summary, baseline, claude }`         |
 | `GET /api/targets/:id/file?path=.work/...` | read       | `path` must start with `.work/`               | `{ path, content, truncated }`, at most 256 KiB of text     |
+| `GET /api/targets/:id/build`               | read       |                                               | `{ targetId, label, task, facts, components }`              |
 
 `component` is one of `local-validation`, `external-integrations`, `operational-interfaces`,
 `context-management`, `deterministic-tools`, `memory`, `hooks`, `telemetry`, `skills`,
 `model-routing` or `security-boundaries`.
+
+**Build view.** `GET /api/targets/:id/build` returns `facts` (one sentence about what detection
+found) and `components`, one per component in build order. Each entry has `recommendation`,
+`decisions`, `schema` (JSON Schema of the settings, `null` for none), `saved` (stored settings,
+`null` when unset), `proposal` and `missing`.
+
+**Build.** `POST /api/build/plan` takes `components`, a non-empty list of component names, and
+returns the same shape as `/api/plan` plus `components`: for each requested component, in
+dependency order, the paths it changes. Every requested component except `local-validation`
+needs saved settings in the target config; the first one without them is a 400 that names it.
+Components are planned in dependency order and each reads the files as the earlier ones would
+leave them, so two components that edit `CLAUDE.md` or the hooks file add to one change whose
+`before` is the file on disk. `POST /api/build/apply` applies a stored build plan exactly as
+`/api/apply` does: every base hash is checked before the first write, and one changed file
+refuses the whole build.
 
 **Evaluate all** evaluates every built component in dependency order, lists a component that
 is not built without running it, records a component whose evaluation throws as
@@ -42,6 +60,24 @@ valid JSON or not a valid record is shown as `resultError`, never trusted. `base
 the verified baseline and comparison (or `error` when a file is untrusted), the models a
 capture may use and the files to open; `claude` is `{ available, version, reason }`. The only
 process the view runs is the Claude Code availability check.
+
+## Detected facts
+
+The onboard draft carries a `detected` object, and confirm stores it in the target config
+(`~/.harness-studio/targets/<id>.json`). Detection records it once; nothing reads the repo for
+these facts later, and re-detecting replaces it. It does not change which commands run.
+
+| Field             | Meaning                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| `packageScripts`  | The string `scripts` of the root `package.json`; empty when there is none             |
+| `packageManager`  | `pnpm`, `npm` or `yarn` from a root lock file, else `none`                            |
+| `languages`       | Up to five languages by tracked file count, from file extensions                      |
+| `languageDirs`    | Per language, the top-level directory with most of its tracked files; `.` is the root |
+| `runMethod`       | The chosen orchestration's adapter; if none was chosen, the first run method found    |
+| `instructionFile` | The instruction file path and whether it existed at detect time                       |
+| `tools`           | `semgrep` and `just`: whether `<tool> --version` exited 0                             |
+| `originRemote`    | The `origin` remote URL, or `null` when there is none                                 |
+| `detectedAt`      | ISO timestamp of the detection                                                        |
 
 ## Response mapping
 

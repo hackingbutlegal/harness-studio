@@ -10,6 +10,7 @@ const CONFIG_KEYS = [
   "containerEngine",
   "commandAllowlist",
   "readiness",
+  "detected",
 ] as const;
 
 /**

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { POST as applyPost } from "@/app/api/apply/route";
+import { POST as buildApplyPost } from "@/app/api/build/apply/route";
+import { POST as buildPlanPost } from "@/app/api/build/plan/route";
 import { POST as baselinePost } from "@/app/api/baseline/route";
 import { POST as evaluateAllPost } from "@/app/api/evaluate-all/route";
 import { POST as evaluatePost } from "@/app/api/evaluate/route";
@@ -12,6 +14,7 @@ import { GET as jobGet, POST as jobPost } from "@/app/api/jobs/[id]/route";
 import { POST as labPost } from "@/app/api/lab/route";
 import { POST as onboardPost } from "@/app/api/onboard/route";
 import { POST as planPost } from "@/app/api/plan/route";
+import { GET as buildGet } from "@/app/api/targets/[id]/build/route";
 import { GET as fileGet } from "@/app/api/targets/[id]/file/route";
 import { GET as targetGet } from "@/app/api/targets/[id]/route";
 import { GET as targetsGet } from "@/app/api/targets/route";
@@ -46,6 +49,8 @@ describe("write and run routes without the token", () => {
   const cases: [string, () => Promise<Response>][] = [
     ["plan", () => planPost(post({ targetId: "t", component: "local-validation" }))],
     ["apply", () => applyPost(post({ targetId: "t", planId: "p" }))],
+    ["build plan", () => buildPlanPost(post({ targetId: "t", components: ["hooks"] }))],
+    ["build apply", () => buildApplyPost(post({ targetId: "t", planId: "p" }))],
     ["lab", () => labPost(post({ targetId: "t", action: "status" }))],
     ["evaluate", () => evaluatePost(post({ targetId: "t", component: "local-validation" }))],
     ["evaluate-all", () => evaluateAllPost(post({ targetId: "t" }))],
@@ -104,6 +109,7 @@ describe("read routes without the token", () => {
     });
     expect((await targetGet(req, ctx(id))).status).toBe(404);
     expect((await fileGet(req, ctx(id))).status).toBe(404);
+    expect((await buildGet(req, ctx(id))).status).toBe(404);
   });
 
   test.each([

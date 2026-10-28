@@ -15,8 +15,9 @@ import { MODEL_ALIASES, type ClaudeAvailability, type ModelAlias } from "@/lib/a
 import { readStoredBaseline, type StoredBaseline } from "@/lib/baseline/read";
 import { BASELINE_DIR, BASELINE_FILE } from "@/lib/baseline/record";
 import { DEFAULT_BASELINE_BUDGET_USD, MAX_BASELINE_BUDGET_USD } from "@/lib/baseline/run";
+import { recommend } from "@/lib/build/recommend";
 import { listComponents } from "@/lib/components/registry";
-import type { Component, Decision, GenCtx } from "@/lib/components/types";
+import type { Component, Decision, GenCtx, Proposal } from "@/lib/components/types";
 import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
 import { parseResultRecord, type ResultRecord } from "@/lib/evidence/record";
@@ -54,8 +55,8 @@ export interface ComponentView {
   evidenceFiles: string[];
   /** The ordered questions the user answers before generating; empty if the component fails. */
   decisions: Decision[];
-  /** A complete example of the settings for this repo; undefined when there is none. */
-  exampleSettings: unknown;
+  /** Proposed settings for this repo with the source of each value; none when `settings` is undefined. */
+  proposal: Proposal;
 }
 
 /** The preserved baseline, its latest comparison, and what a new capture may use. */
@@ -68,10 +69,16 @@ export interface BaselineView extends StoredBaseline {
   files: string[];
 }
 
+/** How many of the recommended (`yes`) components are already built in the repo. */
+export interface BuildProgress {
+  built: number;
+  recommended: number;
+}
+
 export interface TargetView {
   config: TargetConfig;
   components: ComponentView[];
-  summary: Summary;
+  summary: Summary & { build: BuildProgress };
   baseline: BaselineView;
   /** Whether the local Claude Code answers, from `claude --version`. */
   claude: ClaudeAvailability;
@@ -97,11 +104,11 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function genContext(deps: HandlerDeps, cfg: TargetConfig): GenCtx {
+export function genContext(deps: HandlerDeps, cfg: TargetConfig): GenCtx {
   return { cfg, readFile: (p) => deps.readRepoFile(cfg.repoPath, p) };
 }
 
-async function missingOf(component: Component, ctx: GenCtx): Promise<string[]> {
+export async function missingOf(component: Component, ctx: GenCtx): Promise<string[]> {
   try {
     return await component.missing(ctx);
   } catch (error) {
@@ -118,12 +125,12 @@ export function decisionsOf(component: Component): Decision[] {
   }
 }
 
-/** The component's example settings for `cfg`, or undefined when it has none or throws. */
-export function exampleSettingsOf(component: Component, cfg: TargetConfig): unknown {
+/** The component's proposed settings for `cfg`; empty when it has none or throws. */
+export function proposalOf(component: Component, cfg: TargetConfig): Proposal {
   try {
-    return component.exampleSettings(cfg);
+    return component.proposeSettings(cfg);
   } catch {
-    return undefined;
+    return { settings: undefined, sources: {} };
   }
 }
 
@@ -193,6 +200,12 @@ function baselineView(cfg: TargetConfig, stored: StoredBaseline): BaselineView {
   };
 }
 
+function buildProgress(cfg: TargetConfig, components: readonly ComponentView[]): BuildProgress {
+  const built = new Set(components.filter((c) => c.missing.length === 0).map((c) => c.name));
+  const wanted = recommend(cfg, built).filter((r) => r.include === "yes");
+  return { built: wanted.filter((r) => r.built).length, recommended: wanted.length };
+}
+
 async function claudeStatus(deps: HandlerDeps): Promise<ClaudeAvailability> {
   try {
     return await deps.claudeAvailability();
@@ -243,7 +256,7 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
       ...stored,
       evidenceFiles: evidenceFiles(cfg.repoPath, stored.result),
       decisions: decisionsOf(component),
-      exampleSettings: exampleSettingsOf(component, cfg),
+      proposal: proposalOf(component, cfg),
     });
   }
   const entries: SummaryEntry[] = components.map((c) => ({
@@ -256,7 +269,7 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
   return {
     config: cfg,
     components,
-    summary,
+    summary: { ...summary, build: buildProgress(cfg, components) },
     baseline: baselineView(cfg, stored),
     claude: await claudeStatus(deps),
   };

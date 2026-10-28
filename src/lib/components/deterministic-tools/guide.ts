@@ -2,7 +2,11 @@ import {
   EXAMPLE_CONFIG,
   type DeterministicToolsConfig,
 } from "@/lib/components/deterministic-tools/config";
+import { templateFor } from "@/lib/components/deterministic-tools/rule-library";
 import type { Decision } from "@/lib/components/types";
+import type { TargetConfig } from "@/lib/config/target-config";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind a deterministic scan, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -33,6 +37,38 @@ export function decisions(): readonly Decision[] {
 }
 
 /** A complete example entry: a C# Process.Start and raw SQL inventory. */
-export function exampleSettings(): DeterministicToolsConfig {
+function defaultSettings(): DeterministicToolsConfig {
   return structuredClone(EXAMPLE_CONFIG);
+}
+
+/**
+ * Proposes the rule library's template for the first detected language that has one, scanning
+ * the top-level directory detection found most of that language in (else the whole repo).
+ * The language, the extensions and a directory from detection are tagged `detected`. Without a template the C# example
+ * is proposed, all `default`.
+ */
+export function proposeSettings(cfg: TargetConfig): Proposal {
+  const template = templateFor(cfg.detected?.languages ?? []);
+  if (template === undefined) return allDefault(defaultSettings());
+  const directory = cfg.detected?.languageDirs[template.language];
+  const path = directory ?? ".";
+  const proposal = allDefault({
+    question: template.question.replace("{path}", path === "." ? "the repo" : `${path}/`),
+    rule: {
+      id: template.id,
+      languages: [template.semgrepLanguage],
+      patterns: template.patterns,
+      message: template.message,
+    },
+    paths: [path],
+    extensions: template.extensions,
+    shouldMatch: template.shouldMatch,
+    shouldNotMatch: template.shouldNotMatch,
+  });
+  proposal.sources["/rule/languages/0"] = "detected";
+  template.extensions.forEach((_extension, index) => {
+    proposal.sources[`/extensions/${index}`] = "detected";
+  });
+  if (directory !== undefined) proposal.sources["/paths/0"] = "detected";
+  return proposal;
 }

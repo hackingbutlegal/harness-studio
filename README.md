@@ -34,8 +34,10 @@ How someone uses it:
    harmless everyday action succeeds all the way through.
 3. Capture a baseline: one read-only survey of the code by the assistant with no harness
    loaded, kept so later claims have something to be compared against.
-4. For each component, read the decisions it asks you to make, then review the proposed file
-   changes, shown before anything is written.
+4. Open Build: it recommends which components to build for this repo and why. Fill in the
+   settings of the ones you choose, then review the proposed file changes for all of them
+   together, shown before anything is written. A single component can still be done on its own
+   from its panel.
 5. Approve them; it writes the files into the project.
 6. Run the live test. For the six components that need an assistant, the studio runs your own
    Claude Code with a spend cap and keeps the full transcript.
@@ -179,14 +181,20 @@ is read only; paste the token into the field at the top to generate or run check
    run it yourself or there is nothing to run), review the other settings, and choose **Save
    target**. The form lists the decisions Local Validation will ask for. Readiness probes are
    optional to save; Local Validation stays `not-established` until it has all three.
-2. **Dashboard.** A target's page opens with the single gap to fix first, then every
+2. **Build.** Open Build from the dashboard's "Build the harness" line, a component's "Not
+   built. Open Build." link, or a component's Generate tab. It lists every component in build
+   order with a recommendation (`yes`, `optional` or `no`) and the reason, a form for each
+   component's settings, a one-click "Use the proposed settings" for every checked
+   component, and one preview and one write for the chosen components. Saving a target lands
+   here. See [Guided build](docs/build.md).
+3. **Dashboard.** A target's page opens with the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of
    every built component in dependency order and writes `.work/evaluation-YYYY-MM-DD.md`.
    **Baseline** shows whether Claude Code answers, captures the baseline survey (pick a model
    from the allowed band and a budget), and compares a harnessed re-run against it; the
    comparison lines appear under it and in the report. **Lab** checks, starts or stops the
    runtime; a target with no managed runtime only supports **Check status**.
-3. **Component panel.** Each component has four tabs. **Learn** says what it solves, lists
+4. **Component panel.** Each component has four tabs. **Learn** says what it solves, lists
    the decisions to make before generating, and what is missing. **Generate** starts from an
    example of the settings for this repo, edits them, previews every file change as a diff,
    and writes the files only when you choose **Write**. **Evaluate** runs the live check and

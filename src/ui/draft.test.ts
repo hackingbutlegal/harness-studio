@@ -21,6 +21,7 @@ describe("draftToConfig", () => {
       label: "app",
       agentInstructionFile: "CLAUDE.md",
       orchestration: { adapter: "no-runtime", handle: {} },
+      detected: { packageScripts: { test: "vitest" }, languages: ["TypeScript"] },
       candidates: [{ kind: "no-runtime" }],
       ambiguities: ["no instruction file"],
     } as unknown as DraftConfig;
@@ -31,6 +32,7 @@ describe("draftToConfig", () => {
       agentInstructionFile: "CLAUDE.md",
       commandAllowlist: [],
       readiness: [],
+      detected: { packageScripts: { test: "vitest" }, languages: ["TypeScript"] },
     });
   });
 

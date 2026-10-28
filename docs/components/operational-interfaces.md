@@ -39,10 +39,16 @@ Stored in the app-owned target config under `components["operational-interfaces"
 | `description` | One line of text for the instruction block, the script and the justfile.                      |
 | `safe`        | `true` only for a read-only, harmless command: the live check runs it. Omitted means `false`. |
 
-The example settings shown in the Generate tab depend on the target's runtime. With the
-`compose` adapter they include a `logs` recipe that tails container logs. With `no-runtime`
-there are no containers, so the example holds only `test` and `build`; Local Validation's
-`status`, `readiness` and `stop` recipes are generated either way.
+Proposed settings: when detection found `test`, `lint`, `typecheck` or `build` scripts in
+`package.json`, each becomes a recipe run with the detected package manager (`pnpm`, `npm` or
+`yarn`, from a root lock file). Only `test`, `lint` and `typecheck` are marked safe.
+The recipe's name and command are tagged `detected`; its description and `safe` flag are
+`default`. Other scripts, such as `dev`, are not proposed. With the `compose` adapter a `logs`
+recipe that tails container logs is added before `build`; with `no-runtime` there are no
+containers, so it is not. Without detected scripts, or when no package manager was detected (no root lock file, or the
+file listing failed), the proposal is `test` and `build` (plus
+`logs` on `compose`), all `default`. Local Validation's `status`, `readiness` and `stop` recipes
+are generated either way.
 
 The names `status`, `lab-up`, `readiness`, `stop` and `gh-fact`, and names starting with
 `filter-` or `scan-`, are reserved because other generated scripts use them (Context

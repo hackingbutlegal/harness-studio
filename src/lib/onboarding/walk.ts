@@ -119,21 +119,48 @@ async function isStudioFile(root: string, path: string): Promise<boolean> {
   return hasGeneratedMarker(await readFile(join(root, path), "utf8"));
 }
 
-async function packageTasks(root: string, path: string): Promise<RawCandidate[] | string> {
+/**
+ * Reads the string-valued `scripts` of a package.json.
+ *
+ * Args:
+ *   root: Absolute repo directory.
+ *   path: Repo-relative path of the package.json.
+ *
+ * Returns:
+ *   Script name to command; empty when the file has no `scripts` object.
+ *
+ * Throws:
+ *   SyntaxError when the file is not valid JSON; the file system error when it cannot be read.
+ */
+export async function readPackageScripts(
+  root: string,
+  path: string,
+): Promise<Record<string, string>> {
   const raw = await readFile(join(root, path), "utf8");
-  let scripts: unknown;
+  const scripts = (JSON.parse(raw) as { scripts?: unknown }).scripts;
+  const found: Record<string, string> = {};
+  if (scripts === null || typeof scripts !== "object") {
+    return found;
+  }
+  for (const [name, command] of Object.entries(scripts)) {
+    if (typeof command === "string") {
+      found[name] = command;
+    }
+  }
+  return found;
+}
+
+async function packageTasks(root: string, path: string): Promise<RawCandidate[] | string> {
+  let scripts: Record<string, string>;
   try {
-    scripts = (JSON.parse(raw) as { scripts?: unknown }).scripts;
+    scripts = await readPackageScripts(root, path);
   } catch (error) {
     return `unreadable package.json: ${path} (${String(error)})`;
   }
-  if (scripts === null || typeof scripts !== "object") {
-    return [];
-  }
   const tasks: RawCandidate[] = [];
   for (const name of PACKAGE_SCRIPTS) {
-    const command: unknown = (scripts as Record<string, unknown>)[name];
-    if (typeof command === "string") {
+    const command = scripts[name];
+    if (command !== undefined) {
       const what = `package.json script ${name}: ${command}`;
       tasks.push({ kind: "package-task", path, what, ref: `${path} (${name})` });
     }

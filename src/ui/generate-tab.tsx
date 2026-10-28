@@ -46,7 +46,7 @@ function SettingsEditor({
 }) {
   const { token } = useToken();
   const saved = settingsOf(view.config, component.name);
-  const example = component.exampleSettings;
+  const example = component.proposal.settings;
   const [text, setText] = useState(() => editorText(saved, example));
   const [fromExample, setFromExample] = useState(() => startsFromExample(saved, example));
   const [note, setNote] = useState<string | null>(null);

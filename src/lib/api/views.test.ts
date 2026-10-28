@@ -14,13 +14,14 @@ import {
 import {
   decisionsOf,
   evaluateAll,
-  exampleSettingsOf,
+  proposalOf,
   listTargets,
   targetView,
   workFile,
   MAX_FILE_CHARS,
 } from "@/lib/api/views";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
+import { recommend } from "@/lib/build/recommend";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
 import type { Component } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
@@ -145,6 +146,18 @@ describe("targetView", () => {
     expect(lv?.missing).toEqual([]);
     expect(lv?.result).toBeNull();
     expect(view.summary.rows[0]?.gap).toBe("built but not evaluated yet");
+  });
+
+  test("counts built components among the recommended ones in summary.build", async () => {
+    const handlers = createHandlers(deps);
+    await handlers.handleConfirm({ confirm: config() }, OK);
+    const fresh = (await targetView(deps, "demo")).summary.build;
+    const recommended = recommend(config(), new Set()).filter((r) => r.include === "yes");
+    expect(fresh).toEqual({ built: 0, recommended: recommended.length });
+    const plan = await handlers.handlePlan({ targetId: "demo", component: "local-validation" }, OK);
+    if ("refused" in plan) throw new Error(plan.reason);
+    await handlers.handleApply({ targetId: "demo", planId: plan.id }, OK);
+    expect((await targetView(deps, "demo")).summary.build.built).toBe(1);
   });
 
   test("does not trust a result file the app did not write", async () => {
@@ -285,7 +298,7 @@ describe("decisions and example settings", () => {
         expect(decision.why).not.toBe("");
       }
     }
-    const example = view.components[0]?.exampleSettings;
+    const example = view.components[0]?.proposal.settings;
     expect(Array.isArray(example)).toBe(true);
     expect((example as { kind: string }[]).map((p) => p.kind)).toEqual([
       "reach",
@@ -300,12 +313,12 @@ describe("decisions and example settings", () => {
       decisions: () => {
         throw new Error("decisions broke");
       },
-      exampleSettings: () => {
-        throw new Error("example broke");
+      proposeSettings: () => {
+        throw new Error("proposal broke");
       },
     };
     expect(decisionsOf(broken)).toEqual([]);
-    expect(exampleSettingsOf(broken, config())).toBeUndefined();
+    expect(proposalOf(broken, config())).toEqual({ settings: undefined, sources: {} });
   });
 });
 

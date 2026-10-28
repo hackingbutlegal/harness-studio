@@ -1,5 +1,8 @@
 import type { Decision } from "@/lib/components/types";
 import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
+import { managerOf, scriptCommand } from "@/lib/components/package-commands";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind a readiness check, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -53,4 +56,28 @@ export function exampleSettings(cfg: Pick<TargetConfig, "containerEngine">): Rea
       },
     },
   ];
+}
+
+/**
+ * Proposes probes for a repo with no managed runtime and a `test` script, so the check can
+ * reach `established`: the package manager answers `--version` (`reach`), `node --version`
+ * runs (`tool`) and the test script passes (`normal-operation`). All three commands are
+ * tagged `detected`. Any other target gets the example probes, all `default`.
+ */
+export function proposeSettings(
+  cfg: Pick<TargetConfig, "containerEngine" | "orchestration" | "detected">,
+): Proposal {
+  const test =
+    cfg.orchestration.adapter === "compose" || cfg.detected === undefined
+      ? undefined
+      : scriptCommand(cfg.detected, "test");
+  if (cfg.detected === undefined || test === undefined) return allDefault(exampleSettings(cfg));
+  const probes: ReadinessProbe[] = [
+    { kind: "reach", run: { command: `${managerOf(cfg.detected)} --version` } },
+    { kind: "tool", run: { command: "node --version" } },
+    { kind: "normal-operation", run: { command: test } },
+  ];
+  const proposal = allDefault(probes);
+  for (const index of probes.keys()) proposal.sources[`/${index}/run/command`] = "detected";
+  return proposal;
 }

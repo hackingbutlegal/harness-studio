@@ -1,10 +1,11 @@
 import type { Stats } from "node:fs";
-import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { BadRequestError } from "@/lib/api/errors";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
+import { detectFacts, probeRemote, probeTools } from "@/lib/onboarding/facts";
 import {
   type CandidateKind,
   type RawCandidate,
@@ -242,14 +243,14 @@ async function presentInstructionFiles(repo: RepoRoot): Promise<string[]> {
 
 async function detectInstructions(
   repo: RepoRoot,
-): Promise<Partial<DraftConfig> & { notes: string[] }> {
+): Promise<Partial<DraftConfig> & { notes: string[]; existed: boolean }> {
   const [file, ...others] = await presentInstructionFiles(repo);
   if (file === undefined) {
     const tried = INSTRUCTION_FILES.join(", ");
     const note =
       `no agent instruction file found (looked for ${tried}); ` +
       `${NEW_INSTRUCTION_FILE} will be created`;
-    return { agentInstructionFile: NEW_INSTRUCTION_FILE, notes: [note] };
+    return { agentInstructionFile: NEW_INSTRUCTION_FILE, notes: [note], existed: false };
   }
   const notes: string[] = [];
   if (others.length > 0) {
@@ -258,17 +259,17 @@ async function detectInstructions(
   const check = await checkRepoFile(repo, join(repo.path, file));
   if (!check.ok) {
     notes.push(`instruction file ${file} is ${check.reason}; refusing to read it`);
-    return { notes };
+    return { notes, existed: true };
   }
   const { imports, unresolved } = await instructionImports(repo, file, check.real);
   notes.push(...unresolved);
-  return { agentInstructionFile: file, instructionImports: imports, notes };
+  return { agentInstructionFile: file, instructionImports: imports, notes, existed: true };
 }
 
 async function detectCandidates(
   repo: string,
   run: Runner,
-): Promise<{ candidates: Candidate[]; notes: string[] }> {
+): Promise<{ candidates: Candidate[]; notes: string[]; tracked: Set<string> }> {
   const [walked, tracked] = await Promise.all([walkRepo(repo), trackedFiles(repo, run)]);
   const { candidates: raws, problems } = await classifyFiles(repo, walked.files);
   const notes = [...walked.problems, ...problems, ...runMethodAmbiguities(raws)];
@@ -285,7 +286,7 @@ async function detectCandidates(
     const note = "no run method detected; evaluation runs without a stack";
     candidates.push({ kind: "no-runtime", path: "", tracked: false, note });
   }
-  return { candidates, notes };
+  return { candidates, notes, tracked: typeof tracked === "string" ? new Set() : tracked };
 }
 
 /**
@@ -303,32 +304,55 @@ async function detectCandidates(
  *
  * Args:
  *   repoPath: Path to the target repo; the draft's `repoPath` is its resolved absolute form.
- *   run: Process runner used for `git ls-files` and container-engine probes.
+ *   run: Process runner used for `git ls-files`, container-engine, tool and remote probes.
+ *   now: Clock for the `detectedAt` timestamp.
  *
  * Returns:
- *   The draft: candidates, ambiguities, and every field detection could fill.
+ *   The draft: candidates, ambiguities, the detected facts, and every field detection could fill.
  *   `id` and `task` are always left for the user.
  *
  * Throws:
  *   BadRequestError (a 400) naming `repoPath` when it does not exist or is not a directory.
  */
-export async function detectTarget(repoPath: string, run: Runner): Promise<DraftConfig> {
+export async function detectTarget(
+  repoPath: string,
+  run: Runner,
+  now: () => Date = () => new Date(),
+): Promise<DraftConfig> {
   const path = resolve(repoPath);
   if (!(await isDirectory(path, true))) {
     throw new BadRequestError(`repoPath ${repoPath} does not exist or is not a directory`);
   }
   const repo: RepoRoot = { path, real: await realpath(path) };
-  const [found, instructions, containerEngine] = await Promise.all([
-    detectCandidates(path, run),
-    detectInstructions(repo),
-    detectEngine(run),
-  ]);
-  const { notes: instructionNotes, ...instructionFields } = instructions;
+  const [found, instructions, containerEngine, tools, originRemote, rootEntries] =
+    await Promise.all([
+      detectCandidates(path, run),
+      detectInstructions(repo),
+      detectEngine(run),
+      probeTools(run),
+      probeRemote(path, run),
+      readdir(path).catch(() => []),
+    ]);
+  const { notes: instructionNotes, existed, ...instructionFields } = instructions;
   const { orchestration, notes: orchestrationNotes } = chooseOrchestration(path, found.candidates);
   const ambiguities = [...found.notes, ...orchestrationNotes, ...instructionNotes];
   if (containerEngine === undefined) {
     ambiguities.push("no container engine found");
   }
+  const detected = await detectFacts({
+    repoPath: path,
+    rootEntries,
+    tracked: found.tracked,
+    candidates: found.candidates,
+    orchestration,
+    instructionFile: {
+      path: instructionFields.agentInstructionFile ?? NEW_INSTRUCTION_FILE,
+      existed,
+    },
+    tools,
+    originRemote,
+    now,
+  });
   return {
     repoPath: path,
     label: basename(path),
@@ -340,5 +364,6 @@ export async function detectTarget(repoPath: string, run: Runner): Promise<Draft
     ...(containerEngine === undefined ? {} : { containerEngine }),
     candidates: found.candidates,
     ambiguities,
+    detected,
   };
 }
