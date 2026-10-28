@@ -44,13 +44,17 @@ export function shortTime(iso: string): string {
   return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
+/** True when a component has settings saved; an empty readiness list counts as none. */
+export function hasSavedSettings(saved: unknown): boolean {
+  return !(saved === undefined || (Array.isArray(saved) && saved.length === 0));
+}
+
 /**
  * Text for the settings editor: the saved settings, or the example when none are saved. Local
  * Validation counts an empty readiness list as nothing saved.
  */
 export function editorText(saved: unknown, example: unknown): string {
-  const nothingSaved = saved === undefined || (Array.isArray(saved) && saved.length === 0);
-  const shown = nothingSaved ? example : saved;
+  const shown = hasSavedSettings(saved) ? saved : example;
   return shown === undefined ? "" : JSON.stringify(shown, null, 2);
 }
 

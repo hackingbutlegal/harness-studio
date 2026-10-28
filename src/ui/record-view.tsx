@@ -1,4 +1,5 @@
 import type { ResultRecord } from "@/lib/evidence/record";
+import { shortTime } from "@/ui/settings";
 import { StateMark } from "@/ui/state-mark";
 
 function Items({ title, items, className }: { title: string; items: string[]; className: string }) {
@@ -30,7 +31,9 @@ export function RecordView({ record }: { record: ResultRecord }) {
       <dl className="meta">
         <div>
           <dt>Checked at</dt>
-          <dd className="mono">{record.ranAt}</dd>
+          <dd className="mono">
+            <time dateTime={record.ranAt}>{shortTime(record.ranAt)}</time>
+          </dd>
         </div>
         <div>
           <dt>Target revision</dt>

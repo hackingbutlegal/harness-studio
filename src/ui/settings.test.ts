@@ -4,6 +4,7 @@ import type { TargetConfig } from "@/lib/config/target-config";
 import {
   diffLineKind,
   editorText,
+  hasSavedSettings,
   parseSettingsText,
   settingsOf,
   shortTime,
@@ -106,5 +107,18 @@ describe("parseSettingsText", () => {
     const truncated = parseSettingsText("{");
     expect(truncated.ok).toBe(false);
     if (!truncated.ok) expect(truncated.message).toMatch(/^Not valid JSON/);
+  });
+});
+
+describe("hasSavedSettings", () => {
+  test("is false for nothing and for an empty list", () => {
+    expect(hasSavedSettings(undefined)).toBe(false);
+    expect(hasSavedSettings([])).toBe(false);
+  });
+
+  test("is true for an object, a non-empty list and an empty object", () => {
+    expect(hasSavedSettings({ a: 1 })).toBe(true);
+    expect(hasSavedSettings([{ name: "x" }])).toBe(true);
+    expect(hasSavedSettings({})).toBe(true);
   });
 });

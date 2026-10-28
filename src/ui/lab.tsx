@@ -17,16 +17,19 @@ const ACTIONS: { action: LabAction; label: string }[] = [
 export function LabControls({ targetId }: { targetId: string }) {
   const { token } = useToken();
   const [line, setLine] = useState<string | null>(null);
+  const [probe, setProbe] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const act = async (action: LabAction) => {
     if (token === null) return;
     setBusy(true);
+    setProbe(null);
     try {
       const result = await api.lab(token, targetId, action);
       if ("refused" in result) setLine(`Refused: ${result.reason}`);
       else {
-        setLine(`${result.running ? "Running" : "Not running"}: ${result.detail}`);
+        setLine(result.running ? "Running" : "Not running");
+        setProbe(result.detail === "" ? null : result.detail);
         setJobId(result.jobId ?? null);
       }
     } catch (error) {
@@ -60,6 +63,14 @@ export function LabControls({ targetId }: { targetId: string }) {
         ))}
       </div>
       {line !== null && <p className="mono">{line}</p>}
+      {probe !== null && (
+        <>
+          <h3>Probe output</h3>
+          <pre className="file">
+            <code>{probe}</code>
+          </pre>
+        </>
+      )}
       {events.length > 0 && (
         <ol className="list-plain joblog mono">
           {events.map((event, index) => (
