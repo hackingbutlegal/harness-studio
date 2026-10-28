@@ -5,6 +5,15 @@ Part of the [Harness Studio](../README.md) documentation.
 The target repo is treated as untrusted. These controls are enforced on the server, not in a
 UI:
 
+- **The target repo is read only.** The app reads the repo (detection, facts, `git rev-parse`,
+  the baseline survey, settings proposals, the code graph's shared clone) and writes nothing
+  under it: no generated file, no `.work/`, no `.git/info/exclude` entry. Everything it writes
+  goes to the sibling studio folder `<repo-dir>_studio`, whose path confirm derives from
+  `repoPath` and refuses in any other form. Live checks start in the studio folder with the
+  repo passed as `--add-dir`, which is the setup the `run-from-studio` mode asks the user to
+  run; in `copy-into-repo` mode the user copies approved files into the repo by hand, and every
+  result's `limit` says that copy is unverified.
+
 - **Loopback bind.** `pnpm dev` and `pnpm start` bind `127.0.0.1`.
 - **Token tiers.** `read` routes need no token. `write` (confirm, plan, apply) and `run`
   (lab, evaluate, job cancel) need the per-launch token in `x-harness-token`, compared in
@@ -23,21 +32,22 @@ UI:
   cross-site page cannot send a body as a simple request without a preflight.
 - **App-owned execution config.** Everything that decides what runs (adapter, handle,
   readiness probes, engine) is read only from `~/.harness-studio/targets/<id>.json`. The
-  in-repo `.work/harness-studio.json` is a mirror for people to read.
+  mirror `<studio>/.work/harness-studio.json` is for people to read.
 - **Content-addressed two-phase apply.** A plan's id is a hash of its changes, and it records
   a SHA-256 of every base file. Apply recomputes the id, rechecks every base hash before the
-  first write, and refuses if anything changed. Plans are scoped to the target and its repo
-  path.
+  first write, and refuses if anything changed. Plans are scoped to the target and its studio
+  folder.
 - **Combined plan is refused whole.** A build plan covers several components in one
   content-addressed plan with one base hash per file. If any file changed between preview and
   write, apply refuses the whole build and writes nothing; it never applies the components
   whose files did not change.
-- **Repo path containment and symlink refusal.** Repo file access (the instruction file,
-  scripts, setup record and mirror) takes repo-relative paths only, refuses absolute paths and
-  `..` escapes, refuses paths that resolve outside the repo through a symlink, and never writes
-  through a symlink. These writes go to a fresh temp file (`<path>.<pid>.<uuid>.tmp`, opened
-  exclusively) and are renamed into place. `.work/` is created component by component with
-  `lstat`, refusing any symlinked part.
+- **Path containment and symlink refusal.** File access in the studio folder (the
+  instruction file, scripts, setup record and mirror) and read access in the repo take
+  relative paths only, refuse absolute paths and `..` escapes, refuse paths that resolve
+  outside that root through a symlink, and never write through a symlink. Writes go to a fresh
+  temp file (`<path>.<pid>.<uuid>.tmp`, opened exclusively) under the studio folder and are
+  renamed into place. `.work/` is created component by component with `lstat`, refusing any
+  symlinked part.
 - **Results the app wrote.** When the app writes `.work/results/<component>.json` it stores
   the file's SHA-256 in `~/.harness-studio/targets/<id>.results.json`. The dashboard and the
   panel show a result only when the file still has that hash and names its own component; a
@@ -45,9 +55,8 @@ UI:
   throws is recorded as `not-established` with the error, so an older result never stays
   current.
 - **`.work/` paths refuse symlinks.** Evidence writes, the report, result reads and the
-  file view walk every part of the path under the repo with `lstat` and refuse a symlink at
-  any level, so a committed `.work/x -> ../.git` link is not followed even though it stays
-  inside the repo.
+  file view walk every part of the path under the studio folder with `lstat` and refuse a
+  symlink at any level, so a planted `.work/x -> ../../somewhere` link is not followed.
 - **Commands you configure run with the repo's tools.** Probe, recipe and filter commands
   run in the target repo with `core.fsmonitor` forced off, but `git` still honors the rest
   of the repo's config (for example `diff.external`), and a command naming a repo file (such
@@ -57,11 +66,6 @@ UI:
   directory has been checked. The compose override `.work/compose-override.<runId>.yml` is a
   plain write with no temp file or symlink check; its random run id in the file name is the
   only protection.
-- **`.git/info/exclude`.** The path comes from `git rev-parse --git-path info/exclude` with
-  fsmonitor off. A symlinked exclude file or `info/` directory is refused. An exclude path
-  outside the repo is refused, except when the repo's `.git` is a regular file (a worktree or
-  submodule pointer), in which case the path git reports is used. The file is replaced
-  atomically and keeps its permission bits.
 - **Label-scoped teardown (adopt vs own).** The compose adapter labels every service it
   starts with `io.harness-studio.run=<runId>` and refuses, inside the start job, to start a
   project that already has containers. `stop` lists containers by that label and runs `stop`
@@ -72,7 +76,7 @@ UI:
   commands are tokenized without a shell. URL probes accept only `http://` and `https://` and
   pass `--proto =http,https --max-time 15`.
 - **Timeouts.** Command and URL probes 30 s (curl itself `--max-time 15`), compose `up -d`
-  600 s, compose `stop` 120 s, `rm` and queries 60 s, the git exclude lookup 30 s.
+  600 s, compose `stop` 120 s, `rm` and queries 60 s.
 - **Untrusted output is text.** Probe output and target responses are truncated, have line
   terminators neutralized, and are written as bullet text. Config values containing a
   harness-studio marker are rejected so the marker block stays well-formed.
@@ -106,8 +110,8 @@ UI:
 - **Run evidence is sensitive.** The raw stream under `.work/agent-runs/` and the ledger under
   `.work/telemetry/` hold tool inputs and outputs. The ledger writer masks known secret shapes
   (authorization and cookie headers, bearer tokens, `password=`, configured patterns); the
-  stream is not redacted. Both stay under `.work/`, excluded from git, and are never sent off
-  the machine. Planted or edited baseline, result and settings proposal files are rejected
+  stream is not redacted. Both stay under `<studio>/.work/`, outside the repo, and are never
+  sent off the machine. Planted or edited baseline, result and settings proposal files are rejected
   by hash: a `record.json` the app did not write, or that changed after it did, is never used
   to prefill a form.
 

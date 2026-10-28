@@ -1,7 +1,7 @@
 # Harness Studio
 
-Local Next.js app that generates Claude harness components into a target repo and proves each
-with a live check. Read `README.md` for what it does and `docs/development.md` for how it is
+Local Next.js app that generates Claude harness components for a target repo, into the
+sibling studio folder `<repo-dir>_studio`, and proves each with a live check. Read `README.md` for what it does and `docs/development.md` for how it is
 built. This file is the short version for an agent editing the code.
 
 ## What the app must never do
@@ -11,10 +11,13 @@ built. This file is the short version for an agent editing the code.
   questions stay in separate lists; `limit` says what the check cannot prove.
 - Run anything the target repo controls. Execution is driven only by the app-owned config in
   `~/.harness-studio/targets/<id>.json`. A generated script on disk is compared with what
-  `plan` generates now and refused (`failed`) if it differs. The in-repo mirror
-  `.work/harness-studio.json` is never read back.
-- Write outside the repo, through a symlink, or without a plan id. Repo writes go through
-  `src/lib/api/repo-fs.ts`; evidence goes through `ctx.writeWorkFile` under `.work/`.
+  `plan` generates now and refused (`failed`) if it differs. The mirror
+  `<studio>/.work/harness-studio.json` is never read back.
+- Write into the target repo. `cfg.repoPath` is read only (`ctx.readTarget`); every write goes
+  to `cfg.studioPath` through `src/lib/api/repo-fs.ts`, and evidence through
+  `ctx.writeWorkFile` under `<studio>/.work/`. Never write outside the studio folder, through
+  a symlink, or without a plan id. Live checks run with `cwd: studioPath` and
+  `addDirs: [repoPath]`; `usage` only changes the instructions and the `limit` text.
 - Start an agent run without bounds. Every run goes through `ctx.agent.run` with a task type,
   a model from the band, a budget, a tool list and inline settings. Never add
   `bypassPermissions`. Never spawn `claude` outside `src/lib/agent/claude-runner.ts`.

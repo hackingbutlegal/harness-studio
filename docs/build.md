@@ -15,7 +15,13 @@ component. These places link to it:
 
 On the page you read the facts detection found, see each component with its recommendation
 and reason, answer its decisions in a form, then preview the chosen components together and
-write them. It uses the routes under [The combined plan](#the-combined-plan).
+write them. It uses the routes under [The combined plan](#the-combined-plan). A line under the
+title names where the files go: the studio folder `<repo-dir>_studio` next to the repo; the
+repo is never changed. The dashboard's **How to use this harness** sheet says how to run what
+was written (see the README's [What gets generated](../README.md#what-gets-generated)). A line under the
+title names where the files go: the studio folder `<repo-dir>_studio` next to the repo; the
+repo is never changed. The dashboard's **How to use this harness** sheet says how to run what
+was written (see the README's [What gets generated](../README.md#what-gets-generated)).
 
 Every checked component needs saved settings before Preview is enabled. "Use the proposed
 settings for N components" saves each checked component's proposal as its settings in one
@@ -27,14 +33,15 @@ Each row also has **Propose with Claude** and **Copy prompt**. The first runs a 
 read-only Claude Code job (sonnet, $0.50, five minutes) that reads the repo and fills the form
 with every field tagged "proposed by Claude", plus what Claude read, assumed and left open in
 three separate lists; fields that fail validation are marked. The second puts the same prompt
-on the clipboard (or shows it) for your own Claude Code session in the repo; paste its whole
-reply, fences included, into "Edit as JSON". Neither saves anything: Save settings does.
+on the clipboard (or shows it) for your own Claude Code session in the repo (the proposal only
+reads the repo, so it runs there, not in the studio folder); paste its whole reply, fences
+included, into "Edit as JSON". Neither saves anything: Save settings does.
 "Use the proposed settings" applies only the app's own proposals, never Claude's.
 
 `/targets/<id>/auto` is the one-button version: **Build the harness with Claude** runs every
 recommended component's proposal in build order (each prompt sees the settings saved so far),
-saves what validates, keeps what you already saved, then plans and writes the files, with a
-live log of every step. Pick the model first (opus by default; sonnet is cheaper). Components
+saves what validates, keeps what you already saved, then plans and writes the files into the
+studio folder, with a live log of every step; the page says so under its title. Pick the model first (opus by default; sonnet is cheaper). Components
 left as proposals show their marked fields here afterwards; the dashboard and this page link
 to it.
 
@@ -71,7 +78,8 @@ How the plan is made:
    `dependsOn`; ties keep the registry order).
 2. Each component plans against the files as the earlier components in the same build would
    leave them. Two components that edit one file, for example `CLAUDE.md`, therefore add their
-   marker blocks to one planned change. The `before` of that change is the file on disk.
+   marker blocks to one planned change. The `before` of that change is the file on disk in the
+   studio folder; a file of the same name in the repo is not read for this.
 3. The changes are merged into one content-addressed plan, with a list of the paths each
    component changes.
 
@@ -79,4 +87,6 @@ A component with no saved settings stops the plan before anything is planned, an
 names it. Local Validation needs no saved settings.
 
 If any file changed on disk between preview and write, the whole build is refused and nothing
-is written. Preview again to see the new diff.
+is written. Preview again to see the new diff. The write result lists the paths relative to
+the studio folder. The write result lists the paths relative to
+the studio folder.

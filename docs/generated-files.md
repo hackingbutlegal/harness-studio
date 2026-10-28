@@ -2,7 +2,13 @@
 
 Part of the [Harness Studio](../README.md) documentation.
 
-## In the target repo (through plan and apply)
+## In the studio folder (through plan and apply)
+
+Every path below is relative to the studio folder `<repo-dir>_studio` next to the target repo.
+The repo itself is only read; see the README's
+[What gets generated](../README.md#what-gets-generated) for the two ways to use the folder.
+Scripts start with `REPO_ROOT="<repoPath>"` and `cd "$REPO_ROOT"`, so they act on the repo
+when run from the studio folder.
 
 | Path                     | Content                                                                           |
 | ------------------------ | --------------------------------------------------------------------------------- |
@@ -59,7 +65,7 @@ The other components document their own files:
 and Hooks, Telemetry and Security Boundaries merge entries into the hooks file by identity
 `(event, matcher, command)`.
 
-## Under `<repo>/.work/` (evidence and state, excluded from git)
+## Under `<studio>/.work/` (evidence and state)
 
 | Path                                   | Written by                                                                                                                                 |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |

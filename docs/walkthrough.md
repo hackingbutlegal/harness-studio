@@ -173,6 +173,9 @@ Config rules enforced by the schema:
 - `id` starts with a letter or digit, followed by up to 63 letters, digits, `_` or `-`
   (`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`). `-x` and `_x` are rejected.
 - `repoPath` must be an absolute path to an existing directory (a missing one is a 400).
+- `studioPath` must be the absolute path of the sibling `<repo-dir>_studio`; anything else, a
+  path inside the repo, or an existing file at that path is a 400.
+- `usage` is `run-from-studio` or `copy-into-repo`.
 - `orchestration.adapter` is `compose` or `no-runtime`. For `compose`, `handle.file` and
   `handle.project` are required, and a missing one is a 400 at confirm.
 - `containerEngine` is `docker` or `podman` (required even for `no-runtime`).
@@ -195,11 +198,10 @@ Response:
 { "stored": { "id": "example-app", "...": "..." }, "notes": [] }
 ```
 
-Confirm creates `<repo>/.work/`, writes the authoritative config to
-`~/.harness-studio/targets/<id>.json`, writes the mirror to `<repo>/.work/harness-studio.json`,
-and appends a `.work/` line to the repo's `.git/info/exclude` unless an equivalent line is
-already there. If the repo is not a git repository, confirm still succeeds and `notes`
-contains `"not a git repository: add .work/ to your ignore rules by hand"`.
+Confirm creates the studio folder `<repo>_studio` and `.work/` inside it, writes the
+authoritative config to `~/.harness-studio/targets/<id>.json`, and writes the mirror to
+`<studio>/.work/harness-studio.json`. Nothing under the repo is written, and the repo need not
+be a git repository.
 
 ## Build all (write tier)
 
@@ -275,12 +277,12 @@ current content is not written. Running plan and apply again with no changes app
 
 Refusals (status 200):
 
-| Reason                                                                          | When                                            |
-| ------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `unknown plan id`                                                               | No pending plan with that id for this target.   |
-| `"<path>" changed since plan <id> was made; regenerate and review again`        | A base file changed after planning.             |
-| `plan was made for repo <old>, but target <id> now points at <new>; plan again` | The target's `repoPath` changed after planning. |
-| `plan id mismatch: changes were altered`                                        | The plan's id no longer matches its changes.    |
+| Reason                                                                     | When                                               |
+| -------------------------------------------------------------------------- | -------------------------------------------------- |
+| `unknown plan id`                                                          | No pending plan with that id for this target.      |
+| `"<path>" changed since plan <id> was made; regenerate and review again`   | A base file changed after planning.                |
+| `plan was made for <old>, but target <id> now writes to <new>; plan again` | The target's studio folder changed after planning. |
+| `plan id mismatch: changes were altered`                                   | The plan's id no longer matches its changes.       |
 
 A refused apply writes nothing and keeps the plan; a successful apply forgets it.
 
@@ -359,8 +361,8 @@ The call runs the check inline and returns the result record. An example `blocke
   ],
   "openQuestions": ["which dependency is down? inspect the container logs"],
   "limit": "...",
-  "evidencePaths": ["/absolute/path/to/example-app/.work/results/local-validation.json",
-                    "/absolute/path/to/example-app/.work/setup-record.md"],
+  "evidencePaths": ["/absolute/path/to/example-app_studio/.work/results/local-validation.json",
+                    "/absolute/path/to/example-app_studio/.work/setup-record.md"],
   "gap": "...",
   "ranAt": "2026-10-27T14:00:00.000Z",
   "targetRevision": "<git HEAD sha or \"unknown\">"
@@ -385,7 +387,7 @@ The response is `text/event-stream`. The first event is the job snapshot
 (`{ id, kind, state, events, startedAt, ... }`), each later event is `{ at, message }`, and
 the stream closes after the final `job <state>` event (immediately if the job has already
 settled). Job states are `running`, `done`, `error` and `cancelled`. The GET is read tier. The
-same state is persisted in `<repo>/.work/jobs/<id>.json`.
+same state is persisted in `<studio>/.work/jobs/<id>.json`.
 
 ```bash
 curl -s "$HS/api/jobs/$JOB" -H 'content-type: application/json' \
