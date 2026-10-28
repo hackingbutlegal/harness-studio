@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { POST as applyPost } from "@/app/api/apply/route";
 import { POST as buildApplyPost } from "@/app/api/build/apply/route";
 import { POST as buildPlanPost } from "@/app/api/build/plan/route";
+import { POST as codeGraphPost } from "@/app/api/code-graph/route";
 import { POST as baselinePost } from "@/app/api/baseline/route";
 import { POST as evaluateAllPost } from "@/app/api/evaluate-all/route";
 import { POST as evaluatePost } from "@/app/api/evaluate/route";
@@ -55,6 +56,7 @@ describe("write and run routes without the token", () => {
     ["evaluate", () => evaluatePost(post({ targetId: "t", component: "local-validation" }))],
     ["evaluate-all", () => evaluateAllPost(post({ targetId: "t" }))],
     ["baseline", () => baselinePost(post({ targetId: "t", action: "capture" }))],
+    ["code-graph", () => codeGraphPost(post({ targetId: "t" }))],
     ["jobs cancel", () => jobPost(post({ action: "cancel" }), ctx("j"))],
     ["onboard confirm", () => onboardPost(post({ confirm: {} }))],
   ];
@@ -161,6 +163,16 @@ describe("jobs cancel with the token", () => {
     const res = await baselinePost(post({ targetId: "t", action: "erase" }, authed));
     expect(res.status).toBe(400);
     expect((await res.json()).error).toContain("baseline");
+  });
+
+  test("code-graph is 400 for a bad body and 404 for an unknown target", async () => {
+    const bad = await codeGraphPost(post({ targetId: 5 }, authed));
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("code-graph");
+    const unknown = await codeGraphPost(
+      post({ targetId: "no-such-target-for-route-test" }, authed),
+    );
+    expect(unknown.status).toBe(404);
   });
 
   test("is 404 for an unknown job and 400 for a bad body", async () => {

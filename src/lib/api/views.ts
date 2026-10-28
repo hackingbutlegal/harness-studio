@@ -29,6 +29,7 @@ import {
   type Summary,
   type SummaryEntry,
 } from "@/lib/report/summary";
+import { codeGraphView, type CodeGraphView } from "@/lib/settings-proposal/code-graph/status";
 
 /** Largest `.work/` file the file view returns, in characters. */
 export const MAX_FILE_CHARS = 256 * 1024;
@@ -82,6 +83,8 @@ export interface TargetView {
   baseline: BaselineView;
   /** Whether the local Claude Code answers, from `claude --version`. */
   claude: ClaudeAvailability;
+  /** The GitNexus index under `.gitnexus/`: missing, stale or current against HEAD. */
+  codeGraph: CodeGraphView;
 }
 
 export interface EvaluateAllResult extends Summary {
@@ -235,7 +238,8 @@ export async function listTargets(deps: HandlerDeps): Promise<TargetListItem[]> 
 
 /**
  * Builds the dashboard view for one target from its config and `.work/` files. The only
- * process it runs is the Claude Code availability check (`claude --version`).
+ * processes it runs are the Claude Code availability check (`claude --version`) and
+ * `git rev-parse HEAD` for the code graph status.
  *
  * Throws:
  *   NotFoundError when no config is stored for `targetId`.
@@ -272,6 +276,7 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
     summary: { ...summary, build: buildProgress(cfg, components) },
     baseline: baselineView(cfg, stored),
     claude: await claudeStatus(deps),
+    codeGraph: await codeGraphView(deps, cfg),
   };
 }
 

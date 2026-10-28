@@ -6,7 +6,7 @@
  * write never goes through a symlink.
  */
 import type { Stats } from "node:fs";
-import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 import { writeFileAtomic } from "@/lib/fs/atomic";
@@ -107,6 +107,27 @@ export async function writeRepoFile(repoPath: string, rel: string, content: stri
   }
   const options = existing === undefined ? {} : { mode: existing.mode & 0o7777 };
   await writeFileAtomic(path, content, options);
+}
+
+/**
+ * Removes a regular repo file. A missing file is not an error.
+ *
+ * Throws:
+ *   Error naming `rel` when it is absolute, escapes the repo, resolves outside it through a
+ *   symlink, or is itself a symlink or a directory.
+ */
+export async function removeRepoFile(repoPath: string, rel: string): Promise<void> {
+  const { root, path } = await confined(repoPath, rel);
+  await assertRealInside(root, dirname(path), rel);
+  const existing = await lstatOrMissing(path);
+  if (existing === undefined) return;
+  if (existing.isSymbolicLink()) {
+    throw refusal(repoPath, rel, "it is a symlink; refusing to remove it");
+  }
+  if (!existing.isFile()) {
+    throw refusal(repoPath, rel, "it is not a regular file");
+  }
+  await rm(path);
 }
 
 /**

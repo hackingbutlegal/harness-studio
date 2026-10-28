@@ -16,7 +16,7 @@ const CFG: TargetConfig = {
   task: "find flaws",
   agentInstructionFile: "CLAUDE.md",
   hooksFile: ".claude/settings.local.json",
-  orchestration: { adapter: "no-runtime" },
+  orchestration: { adapter: "no-runtime", handle: {} },
   readiness: [],
   commandAllowlist: [],
   containerEngine: "docker",

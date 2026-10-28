@@ -2,6 +2,7 @@
 import type {
   BaselineResult,
   BuildPlanResult,
+  CodeGraphResult,
   ConfirmResult,
   EvaluateResult,
   LabResult,
@@ -107,6 +108,8 @@ export const api = {
     ),
   compareBaseline: (token: string, targetId: string) =>
     post<BaselineResult>("/api/baseline", { targetId, action: "compare" }, token),
+  indexCodeGraph: (token: string, targetId: string) =>
+    post<CodeGraphResult>("/api/code-graph", { targetId }, token),
 };
 
 /** Turns any thrown value into the message shown to the user. */
