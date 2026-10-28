@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -59,8 +68,17 @@ describe("ruleYaml", () => {
 
 const RAW = ".work/scans/process-and-raw-sql.raw.json";
 
-/** A scan script run: `repo` holds the script, `outside` sits next to it, `stub` logs semgrep. */
-type ScriptRun = { status: number | null; stderr: string; repo: string; outside: string };
+/**
+ * A scan script run: `studio` holds the script and receives `.work/`, `repo` is where Semgrep
+ * runs, `outside` sits next to them, `stub` logs semgrep.
+ */
+type ScriptRun = {
+  status: number | null;
+  stderr: string;
+  studio: string;
+  repo: string;
+  outside: string;
+};
 
 const roots: string[] = [];
 
@@ -69,35 +87,39 @@ afterEach(async () => {
 });
 
 /**
- * Runs a generated scan script in a fresh repo with a stub `semgrep` that records its argv
- * and env in `<root>/stub-*`; `prepare` lays out the repo first.
+ * Runs the scan script planned for `settings` from a fresh studio folder, with a stub
+ * `semgrep` that records its argv, cwd and env in `<root>/stub-*`; `prepare` lays out the
+ * folders first.
  */
 async function runScript(
-  script: string,
+  settings: typeof EXAMPLE_CONFIG,
   prepare: (run: ScriptRun) => Promise<void> = async () => undefined,
 ): Promise<ScriptRun & { root: string }> {
-  const root = await mkdtemp(join(tmpdir(), "scan-sh-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "scan-sh-")));
   roots.push(root);
   const run: ScriptRun = {
     status: null,
     stderr: "",
+    studio: join(root, "repo_studio"),
     repo: join(root, "repo"),
     outside: join(root, "outside"),
   };
-  for (const dir of [join(run.repo, "scripts"), join(root, "bin"), run.outside]) {
+  for (const dir of [join(run.studio, "scripts"), run.repo, join(root, "bin"), run.outside]) {
     await mkdir(dir, { recursive: true });
   }
-  await writeFile(join(run.repo, "scripts", "scan.sh"), script, "utf8");
+  await writeFile(join(run.studio, "scripts", "scan.sh"), scanScript(run.repo, settings), "utf8");
   const stub = [
     "#!/bin/sh",
     `printf '%s\\n' "$@" > "${root}/stub-args"`,
+    `printf '%s' "$PWD" > "${root}/stub-cwd"`,
     `printf '%s' "$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" > "${root}/stub-env"`,
     `printf '{"results": []}'`,
   ].join("\n");
   await writeFile(join(root, "bin", "semgrep"), `${stub}\n`, { mode: 0o755 });
   await prepare(run);
   const path = [join(root, "bin"), "/usr/bin", "/bin"].join(":");
-  const res = spawnSync("bash", [join(run.repo, "scripts", "scan.sh")], {
+  const res = spawnSync("bash", [join(run.studio, "scripts", "scan.sh")], {
+    cwd: "/",
     env: { ...process.env, PATH: path },
     encoding: "utf8",
   });
@@ -117,32 +139,34 @@ async function filesUnder(dir: string): Promise<Record<string, string>> {
 const shellcheck = spawnSync("shellcheck", ["--version"]).status === 0;
 
 describe("scanScript", () => {
-  test("is strict bash that cds to the repo and quotes every argument", () => {
-    const script = scanScript({ ...EXAMPLE_CONFIG, paths: ["src", "it's"] });
+  test("is strict bash that cds to the repo by path and quotes every argument", () => {
+    const script = scanScript("/code/it's", { ...EXAMPLE_CONFIG, paths: ["src", "it's"] });
     expect(script).toMatch(STRICT_BASH_START);
-    expect(script).toContain(`cd "$(dirname "$0")/.."`);
-    expect(script).toContain(`raw='${RAW}'`);
     expect(script).toContain(
-      "'semgrep' 'scan' '--config' '.semgrep/process-and-raw-sql.yml' '--json' " +
+      `STUDIO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"\nREPO_ROOT='/code/it'\\''s'\ncd "$REPO_ROOT"\n`,
+    );
+    expect(script).toContain(`raw="$STUDIO_ROOT"/'${RAW}'`);
+    expect(script).toContain(
+      `'semgrep' 'scan' '--config' "$STUDIO_ROOT"/'.semgrep/process-and-raw-sql.yml' '--json' ` +
         "'--metrics=off' '--disable-version-check' '--no-rewrite-rule-ids' '--disable-nosem' " +
         `'src' 'it'\\''s' >"$tmp"`,
     );
   });
 
   test.skipIf(!shellcheck)("passes shellcheck", () => {
-    const res = spawnSync("shellcheck", ["-"], { input: scanScript(EXAMPLE_CONFIG) });
+    const res = spawnSync("shellcheck", ["-"], { input: scanScript("/repo", EXAMPLE_CONFIG) });
     expect(res.stdout.toString()).toBe("");
     expect(res.status).toBe(0);
   });
 
-  test("runs the same scan the live check runs and saves the raw JSON", async () => {
-    const run = await runScript(scanScript(EXAMPLE_CONFIG));
+  test("scans in the repo with the studio's rule and saves the raw JSON in the studio", async () => {
+    const run = await runScript(EXAMPLE_CONFIG);
     expect(run.status).toBe(0);
     const args = (await readFile(join(run.root, "stub-args"), "utf8")).trim().split("\n");
     expect(args).toEqual([
       "scan",
       "--config",
-      ".semgrep/process-and-raw-sql.yml",
+      join(run.studio, ".semgrep/process-and-raw-sql.yml"),
       "--json",
       "--metrics=off",
       "--disable-version-check",
@@ -150,46 +174,48 @@ describe("scanScript", () => {
       "--disable-nosem",
       "src",
     ]);
+    expect(await readFile(join(run.root, "stub-cwd"), "utf8")).toBe(run.repo);
     expect(await readFile(join(run.root, "stub-env"), "utf8")).toBe("core.fsmonitor=false");
-    expect(await filesUnder(join(run.repo, ".work"))).toEqual({
+    expect(await filesUnder(join(run.studio, ".work"))).toEqual({
       "scans/process-and-raw-sql.raw.json": '{"results": []}',
     });
+    expect(await filesUnder(run.repo)).toEqual({});
   });
 
   test("a failed scan keeps the previous raw JSON and leaves no temp file", async () => {
-    const run = await runScript(scanScript(EXAMPLE_CONFIG), async ({ repo }) => {
-      await mkdir(join(repo, ".work", "scans"), { recursive: true });
-      await writeFile(join(repo, RAW), "previous\n");
+    const run = await runScript(EXAMPLE_CONFIG, async ({ studio }) => {
+      await mkdir(join(studio, ".work", "scans"), { recursive: true });
+      await writeFile(join(studio, RAW), "previous\n");
       const failing = "#!/bin/sh\nprintf 'partial'\nexit 2\n";
-      await writeFile(join(repo, "..", "bin", "semgrep"), failing, { mode: 0o755 });
+      await writeFile(join(studio, "..", "bin", "semgrep"), failing, { mode: 0o755 });
     });
     expect(run.status).toBe(2);
-    expect(await filesUnder(join(run.repo, ".work"))).toEqual({
+    expect(await filesUnder(join(run.studio, ".work"))).toEqual({
       "scans/process-and-raw-sql.raw.json": "previous\n",
     });
   });
 
   test.each([
-    [".work", (run: ScriptRun) => symlink(run.outside, join(run.repo, ".work")), {}],
+    [".work", (run: ScriptRun) => symlink(run.outside, join(run.studio, ".work")), {}],
     [
       ".work/scans",
       async (run: ScriptRun) => {
-        await mkdir(join(run.repo, ".work"));
-        await symlink(run.outside, join(run.repo, ".work", "scans"));
+        await mkdir(join(run.studio, ".work"));
+        await symlink(run.outside, join(run.studio, ".work", "scans"));
       },
       {},
     ],
     [
       RAW,
       async (run: ScriptRun) => {
-        await mkdir(join(run.repo, ".work", "scans"), { recursive: true });
+        await mkdir(join(run.studio, ".work", "scans"), { recursive: true });
         await writeFile(join(run.outside, "target"), "keep\n");
-        await symlink(join(run.outside, "target"), join(run.repo, RAW));
+        await symlink(join(run.outside, "target"), join(run.studio, RAW));
       },
       { target: "keep\n" },
     ],
   ])("refuses to write through a symlink at %s", async (path, prepare, outsideAfter) => {
-    const run = await runScript(scanScript(EXAMPLE_CONFIG), prepare);
+    const run = await runScript(EXAMPLE_CONFIG, prepare);
     expect(run.status).toBe(1);
     expect(run.stderr).toContain(`refusing to write through the symlink ${path}`);
     expect(await filesUnder(run.outside)).toEqual(outsideAfter);

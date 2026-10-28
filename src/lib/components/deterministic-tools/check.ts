@@ -131,7 +131,7 @@ async function markerDrift(run: CheckRun): Promise<string | null> {
 
 /** Lists generated files whose content differs from what `plan()` would write now. */
 async function driftedFiles(run: CheckRun): Promise<string[]> {
-  const drifted = await differing(run.ctx, generatedFiles(run.settings));
+  const drifted = await differing(run.ctx, generatedFiles(run.ctx.cfg.repoPath, run.settings));
   const marker = await markerDrift(run);
   return marker === null ? drifted : [...drifted, marker];
 }
@@ -190,7 +190,8 @@ function blockedNoInventory(gap: string, next: string, question: string): Outcom
 function semgrepInputs(run: CheckRun): [string, string][] {
   const { rule, shouldMatch, shouldNotMatch } = run.paths;
   const inputs = new Set([rule, shouldMatch, shouldNotMatch]);
-  return generatedFiles(run.settings).filter(([path]) => inputs.has(path));
+  const files = generatedFiles(run.ctx.cfg.repoPath, run.settings);
+  return files.filter(([path]) => inputs.has(path));
 }
 
 /**

@@ -152,21 +152,39 @@ function boundarySections(cfg: TargetConfig): string[] {
 }
 
 /**
+ * The import line that loads the repo's own instruction file into a session started from the
+ * studio folder, with the sentence that explains it; empty when the repo has none.
+ */
+function repoInstructionsSection(cfg: TargetConfig, repoHasInstructions: boolean): string[] {
+  if (!repoHasInstructions) return [];
+  return [
+    `@${cfg.repoPath}/${cfg.agentInstructionFile}`,
+    "",
+    "The line above imports the repo's own instruction file, so its rules load in a session",
+    "started from this studio folder.",
+    "",
+  ];
+}
+
+/**
  * Builds the Local Validation section for the target's agent instruction file.
  *
  * Args:
  *   cfg: The target configuration. Its values are inserted as plain text.
+ *   repoHasInstructions: Whether the repo has its own `agentInstructionFile`; when it does,
+ *     the section starts by importing it.
  *
  * Returns:
- *   Markdown, deterministic for a given `cfg`, without the surrounding markers.
+ *   Markdown, deterministic for its inputs, without the surrounding markers.
  *
  * Throws:
  *   Error if any configuration value contains a harness-studio marker.
  */
-export function instructionBody(cfg: TargetConfig): string {
+export function instructionBody(cfg: TargetConfig, repoHasInstructions: boolean): string {
   const body = [
     "## Local validation",
     "",
+    ...repoInstructionsSection(cfg, repoHasInstructions),
     ...runtimeSection(cfg),
     "",
     ...toolsSection(cfg),

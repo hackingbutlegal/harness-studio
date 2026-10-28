@@ -32,14 +32,16 @@ const SCRIPTS: [string, (cfg: TargetConfig) => string][] = [
 ];
 
 async function plan(ctx: GenCtx): Promise<GenerationPlan> {
-  const { cfg, readFile } = ctx;
+  const { cfg, readFile, readTarget } = ctx;
   const instructionPath = cfg.agentInstructionFile;
   const instructionBefore = await readFile(instructionPath);
+  const repoHasInstructions = (await readTarget(instructionPath)) !== null;
+  const body = instructionBody(cfg, repoHasInstructions);
   const changes: FileChange[] = [
     {
       path: instructionPath,
       before: instructionBefore,
-      after: upsertMarkerBlock(instructionBefore ?? "", NAME, instructionBody(cfg)),
+      after: upsertMarkerBlock(instructionBefore ?? "", NAME, body),
     },
   ];
   for (const [path, build] of SCRIPTS) {

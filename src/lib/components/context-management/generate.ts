@@ -8,10 +8,10 @@ import { shellQuote } from "@/lib/components/local-validation/scripts";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { GIT_GUARD_ENV } from "@/lib/evidence/git";
 import { generatedMarker } from "@/lib/generation/header";
+import { repoRootLines, STUDIO_ROOT_LINE } from "@/lib/generation/repo-root";
 
 export const NAME = "context-management";
 
-const CD_REPO = `cd "$(dirname "$0")/.."`;
 const MARKER_PATTERN = /<!-- \/?harness-studio/;
 const LINE_TERMINATORS = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
 
@@ -83,16 +83,24 @@ export function filterFileContent(filter: ContextFilter): string {
   return `${body}\n`;
 }
 
+/** The filter stage; the filter file is read from the studio folder, beside the script. */
 function filterStage(filter: ContextFilter): string {
-  const file = shellQuote(filterFilePath(filter));
+  const file = `"$STUDIO_ROOT"/${shellQuote(filterFilePath(filter))}`;
   if (filter.filter.kind === "jq") {
     return `jq -c -f ${file}`;
   }
   return `{ grep -E -f ${file} || [ "$?" -eq 1 ]; }`;
 }
 
-/** Builds `scripts/filter-<name>.sh`: the command's argv, shell-quoted, piped into the filter. */
-export function filterScript(filter: ContextFilter): string {
+/**
+ * Builds `scripts/filter-<name>.sh`: the command's argv, shell-quoted, run in the repo and
+ * piped into the filter file that sits beside the script.
+ *
+ * Args:
+ *   repoPath: The absolute path of the target repo, where the command runs.
+ *   filter: The configured filter; its values are inserted as data.
+ */
+export function filterScript(repoPath: string, filter: ContextFilter): string {
   const lines = [
     "#!/usr/bin/env bash",
     generatedMarker(NAME),
@@ -102,7 +110,10 @@ export function filterScript(filter: ContextFilter): string {
     ...(filter.filter.kind === "grep"
       ? ["# grep exits 1 when no line matched: that is an empty answer, not an error."]
       : []),
-    CD_REPO,
+    "# The filter file sits beside this script's folder (the studio folder); the command runs",
+    "# in the repo.",
+    STUDIO_ROOT_LINE,
+    ...repoRootLines(repoPath),
     "# core.fsmonitor is forced off for any git the command or the filter runs in this repo.",
     `export ${GIT_GUARD_ENV.join(" ")}`,
     "# Each word is single-quoted on purpose: it is literal argv, never expanded.",
@@ -113,10 +124,10 @@ export function filterScript(filter: ContextFilter): string {
 }
 
 /** The filter file and the script `plan` writes for one filter. */
-export function filterFiles(filter: ContextFilter): GeneratedFile[] {
+export function filterFiles(repoPath: string, filter: ContextFilter): GeneratedFile[] {
   return [
     { path: filterFilePath(filter), content: filterFileContent(filter) },
-    { path: scriptPath(filter), content: filterScript(filter) },
+    { path: scriptPath(filter), content: filterScript(repoPath, filter) },
   ];
 }
 

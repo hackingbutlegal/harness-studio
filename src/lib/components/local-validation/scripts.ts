@@ -2,9 +2,9 @@ import { tokenizeCommand } from "@/lib/adapters/probes";
 import { RUN_LABEL } from "@/lib/adapters/types";
 import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
 import { generatedMarker } from "@/lib/generation/header";
+import { repoRootLines } from "@/lib/generation/repo-root";
 
 const HEADER = ["#!/usr/bin/env bash", generatedMarker("local-validation"), "set -euo pipefail"];
-const CD_REPO = `cd "$(dirname "$0")/.."`;
 const OWN_STACK_COMMENT = [
   "# Operates on YOUR stack: started by you, adopted by the studio (status and readiness only).",
   `# Runs the studio starts itself carry ${RUN_LABEL}=<runId> and are`,
@@ -64,7 +64,7 @@ function runtimeScript(cfg: TargetConfig, compose: () => string[], noRuntime: st
   if (cfg.orchestration.adapter === "no-runtime") {
     return script([`echo ${shellQuote(noRuntime)}`, "exit 0"]);
   }
-  return script([...OWN_STACK_COMMENT, CD_REPO, ...compose()]);
+  return script([...OWN_STACK_COMMENT, ...repoRootLines(cfg.repoPath), ...compose()]);
 }
 
 /** Builds `scripts/lab-up.sh`, which starts the human's own stack. */
@@ -165,7 +165,7 @@ function probeBlock(probe: ReadinessProbe, label: string): string[] {
 /** Builds `scripts/readiness.sh`, which runs every readiness probe in order. */
 export function readinessScript(cfg: TargetConfig): string {
   const total = cfg.readiness.length;
-  const lines = [CD_REPO, "failed=0"];
+  const lines = [...repoRootLines(cfg.repoPath), "failed=0"];
   for (const [index, probe] of cfg.readiness.entries()) {
     lines.push(...probeBlock(probe, probeLabel(index, probe)));
   }

@@ -345,6 +345,17 @@ function checkProtected(rule, tool, input, env) {
   }
 }
 
+function scopeRoots(rule, env) {
+  const repoRoot = requireString(rule.repoRoot, "repoRoot of rule " + rule.id);
+  if (!Array.isArray(rule.studioWritable)) fail("studioWritable of rule " + rule.id + " is not a list");
+  const roots = [];
+  for (const entry of rule.inScopePaths) {
+    roots.push(canon(path.resolve(env.root, entry)), canon(path.resolve(repoRoot, entry)));
+  }
+  for (const entry of rule.studioWritable) roots.push(canon(path.resolve(env.root, entry)));
+  return roots;
+}
+
 function checkScope(rule, tool, input, env) {
   if (!WRITE_TOOLS.has(tool)) return;
   const shown = requireString(input.file_path, "tool_input.file_path");
@@ -352,8 +363,7 @@ function checkScope(rule, tool, input, env) {
   if (target.split(path.sep).includes(".git")) {
     throw new Denial(rule.id, "write to " + shown + " is refused: nothing under .git may be written");
   }
-  const roots = rule.inScopePaths.map((entry) => canon(path.resolve(env.root, entry)));
-  if (roots.some((root) => under(target, root))) return;
+  if (scopeRoots(rule, env).some((root) => under(target, root))) return;
   throw new Denial(rule.id, "write to " + shown + " is outside scope.inScopePaths (" + rule.inScopePaths.join(", ") + ")");
 }
 

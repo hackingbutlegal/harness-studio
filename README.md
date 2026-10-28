@@ -440,7 +440,7 @@ In the target repo, through plan and apply. Every component adds one marker bloc
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
 | Local Validation       | `scripts/lab-up.sh`, `scripts/readiness.sh`, `scripts/stop.sh`, `.work/setup-record.md`            |
 | External Integrations  | `scripts/gh-fact.sh`                                                                               |
-| Operational Interfaces | `scripts/<name>.sh` per command, `scripts/status.sh`, a `justfile` when none exists                |
+| Operational Interfaces | `scripts/<name>.sh` per command, `scripts/status.sh`, `justfile`                                   |
 | Context Management     | `filters/<name>.<jq\|grep>`, `scripts/filter-<name>.sh`                                            |
 | Deterministic Tools    | `.semgrep/<id>.yml`, `.semgrep/tests/<id>/`, `scripts/scan-<id>.sh`                                |
 | Memory                 | `threads/index.md`, `threads/thr-001/index.md`, `threads/thr-001/evidence/E-001.md`                |

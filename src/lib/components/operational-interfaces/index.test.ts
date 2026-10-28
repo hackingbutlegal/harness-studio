@@ -209,18 +209,21 @@ describe("operationalInterfaces.plan", () => {
     expect(body).toContain("It does not prove that commands not marked safe work");
   });
 
-  test("leaves a repo-owned justfile alone and says so in the instructions", async () => {
-    for (const path of ["justfile", "Justfile", ".justfile"]) {
-      const files = { [path]: "build:\n    make\n" };
-      const plan = await operationalInterfaces.plan(genCtx(files));
-      expect(plan.changes.map((c) => c.path)).not.toContain("justfile");
-      const body = changeFor(plan.changes, "CLAUDE.md");
-      expect(body).toContain(`The repo has its own \`${path}\`, so Harness Studio did not`);
-      expect(body).not.toContain("just changes");
-      expect(
-        await operationalInterfaces.missing(genCtx({ ...(await applied(baseCfg, files)) })),
-      ).toEqual([]);
-    }
+  test("the justfile is generated even over a justfile without the generated header", async () => {
+    const files = { justfile: "build:\n    make\n" };
+    const plan = await operationalInterfaces.plan(genCtx(files));
+    const change = plan.changes.find((c) => c.path === "justfile");
+    expect(change?.before).toBe("build:\n    make\n");
+    expect(change?.after.startsWith(`${JUSTFILE_HEADER}\n`)).toBe(true);
+    expect(changeFor(plan.changes, "CLAUDE.md")).toContain("`just changes`");
+  });
+
+  test("command scripts cd to the repo by its absolute path", async () => {
+    const plan = await operationalInterfaces.plan(genCtx({}));
+    expect(changeFor(plan.changes, "scripts/changes.sh")).toContain(
+      `REPO_ROOT='/repo'\ncd "$REPO_ROOT"\n`,
+    );
+    expect(changeFor(plan.changes, "scripts/status.sh")).not.toContain("REPO_ROOT");
   });
 
   test("updates a justfile it generated earlier", async () => {

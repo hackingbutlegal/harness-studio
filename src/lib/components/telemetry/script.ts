@@ -7,13 +7,14 @@ export const LEDGER_SCRIPT = "scripts/hooks/ledger-append.sh";
 export const DECISION_SCRIPT = "scripts/decision.sh";
 export const LEDGER_PATH = ".work/telemetry/ledger.jsonl";
 export const SCHEMA_PATH = ".work/telemetry/schema.md";
-/** The command every generated hook runs; Claude Code runs hooks with the repo as cwd. */
+/** The command every generated hook runs; Claude Code runs hooks with the studio folder as cwd. */
 export const HOOK_COMMAND = `bash ${LEDGER_SCRIPT}`;
 
 /**
  * Renders the ledger writer. `ledger-append.sh [ledger]` reads one hook payload on stdin and
  * appends one redacted line to the ledger (default: `.work/telemetry/ledger.jsonl` under the
- * repo that holds the script). It prints nothing to stdout and always exits 0.
+ * folder that holds `scripts/`, the studio folder). It prints nothing to stdout and always
+ * exits 0.
  *
  * Args:
  *   settings: Supplies the extra redaction patterns, embedded as a JSON array of data.
@@ -35,6 +36,7 @@ export function ledgerAppendScript(settings: Settings): string {
     "",
     "append_line() {",
     "  local root ledger",
+    "  # The ledger lives under .work/ beside scripts/ (the studio folder), never in the repo.",
     '  root="$(cd "$(dirname "$0")/../.." && pwd)" || return 1',
     '  if [ "$#" -ge 1 ] && [ -n "$1" ]; then',
     '    ledger="$1"',

@@ -19,7 +19,11 @@ async function plan(ctx: GenCtx): Promise<GenerationPlan> {
       before: instructionBefore,
       after: upsertMarkerBlock(instructionBefore ?? "", NAME, instructionBody(cfg, settings)),
     },
-    { path: SCRIPT_PATH, before: await readFile(SCRIPT_PATH), after: ghFactScript(settings) },
+    {
+      path: SCRIPT_PATH,
+      before: await readFile(SCRIPT_PATH),
+      after: ghFactScript(cfg.repoPath, settings),
+    },
   ]);
 }
 

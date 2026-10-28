@@ -58,7 +58,8 @@ async function respond(body: string, status: number, code = 0): Promise<void> {
 }
 
 async function runScript(settings: Settings): Promise<Run> {
-  await writeFile(join(dir, "scripts", "gh-fact.sh"), ghFactScript(settings), "utf8");
+  const script = ghFactScript(join(dir, "repo"), settings);
+  await writeFile(join(dir, "scripts", "gh-fact.sh"), script, "utf8");
   const path = [join(dir, "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(":");
   const res = spawnSync("bash", [join(dir, "scripts", "gh-fact.sh")], {
     cwd: tmpdir(),
@@ -186,7 +187,7 @@ describe("gh-fact.sh deriving the slug from origin", () => {
     expect(run.status).toBe(0);
     expect(await curlArgs()).toEqual(fetchArgs(slug));
     expect(await readOrNull("git-args")).toBe(
-      "-c\ncore.fsmonitor=false\nremote\nget-url\norigin\n",
+      `-C\n${join(dir, "repo")}\n-c\ncore.fsmonitor=false\nremote\nget-url\norigin\n`,
     );
   });
 
@@ -320,10 +321,11 @@ describe("gh-fact.sh and the studio's check agree", () => {
 });
 
 describe("ghFactScript text", () => {
-  test("is strict bash, cds to the repo and carries no credential flags", () => {
-    const script = ghFactScript(PINNED);
+  test("is strict bash, works beside its own folder, names the repo, no credential flags", () => {
+    const script = ghFactScript("/code/it's", PINNED);
     expect(script).toMatch(STRICT_BASH_START);
-    expect(script).toContain(`cd "$(dirname "$0")/.."`);
+    expect(script).toContain(`cd "$(dirname "$0")/.."\nREPO_ROOT='/code/it'\\''s'\n`);
+    expect(script).not.toContain('cd "$REPO_ROOT"');
     const curlLines = script
       .split("\n")
       .filter((line) => /\bcurl\b/.test(line) && !line.trimStart().startsWith("#"));
@@ -338,9 +340,10 @@ describe("ghFactScript text", () => {
 
   test("is deterministic and quotes every config value", () => {
     const settings: Settings = { ...PINNED, slug: "o/r", requiredFields: ["owner.login"] };
-    expect(ghFactScript(settings)).toBe(ghFactScript(settings));
-    expect(ghFactScript(settings)).toContain("slug='o/r'");
-    expect(ghFactScript(settings)).toContain(`-- "$slug" 'owner.login' >>`);
-    expect(ghFactScript({ ...settings, requiredFields: [] })).toContain(`-- "$slug" >>`);
+    const script = ghFactScript("/repo", settings);
+    expect(script).toBe(ghFactScript("/repo", settings));
+    expect(script).toContain("slug='o/r'");
+    expect(script).toContain(`-- "$slug" 'owner.login' >>`);
+    expect(ghFactScript("/repo", { ...settings, requiredFields: [] })).toContain(`-- "$slug" >>`);
   });
 });
