@@ -164,8 +164,12 @@ token for that browser tab only and removes it from the address bar. Without the
 is read only; paste the token into the field at the top to generate or run checks.
 
 1. **Targets.** The start page lists stored targets. Under **Onboard a repo**, enter the repo's
-   absolute path and choose **Detect settings**. Detection only reads the repo. Edit the
-   draft (fill in `task` and the readiness probes) and choose **Save target**.
+   absolute path and choose **Detect settings**. Detection only reads the repo. Fill in
+   **Task** (one sentence on what an AI agent should do in the repo; pick one of the examples
+   or write your own; for now it is only a label), choose **How the studio runs this repo**
+   (a detected compose file, or **No managed runtime** when you run it yourself or there is
+   nothing to run), review the other settings, and choose **Save target**. Readiness probes
+   are optional to save; Local Validation stays `not-established` until it has all three.
 2. **Dashboard.** A target's page opens with the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of
    every built component in dependency order and writes `.work/evaluation-YYYY-MM-DD.md`.
@@ -425,6 +429,10 @@ adding a component or an adapter, and the project layout.
 - **Connection refused on `localhost`.** `localhost` resolved to `::1`. Use `127.0.0.1`.
 - **Port 3000 in use.** Stop the other process, or read the port `pnpm dev` reports and
   update `HS` to match.
+- **Save target stays disabled.** The line under it says what is still needed: a task, a run
+  method, or a compose project name. A repo with no compose file needs **No managed runtime**.
+- **"repoPath ... is relative".** Detection needs an absolute path, such as
+  `/Users/you/code/app`.
 - **The UI says "Read only".** The tab has no token. Open the `harness-studio UI:` link from
   the terminal, or paste the token. After a server restart, the old token is refused: use the
   new link.

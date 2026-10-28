@@ -39,6 +39,48 @@ function DraftNotes({ draft }: { draft: DraftConfig }) {
   );
 }
 
+/** Example tasks shown under the Task field; choosing one fills the field. */
+const TASK_EXAMPLES = [
+  "Vulnerability research against a locally run, isolated instance",
+  "Find input-handling bugs in the command-line tools",
+  "Review authentication and session handling for logic flaws",
+  "Trace how uploaded files are parsed and stored",
+  "Check whether known-vulnerable dependencies are reachable",
+];
+
+function TaskField({ task, onChange }: { task: string; onChange: (task: string) => void }) {
+  return (
+    <div className="field">
+      <label htmlFor="draft-task">Task</label>
+      <input
+        id="draft-task"
+        className="input"
+        value={task}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={TASK_EXAMPLES[0]}
+        required
+      />
+      <p className="hint">
+        One sentence on what you want an AI agent to do in this repo. For now it is a label on the
+        start page and dashboard; nothing runs from it. Examples, choose one to use it:
+      </p>
+      <ul className="examples" aria-label="Example tasks">
+        {TASK_EXAMPLES.map((example) => (
+          <li key={example}>
+            <button
+              type="button"
+              className="button button--quiet"
+              onClick={() => onChange(example)}
+            >
+              {example}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Refuses to replace a stored target: confirm overwrites by id, and ids come from folders. */
 async function takenIdMessage(config: Record<string, unknown>): Promise<string | null> {
   const existing = (await api.targets()).find((t) => t.id === config["id"]);
@@ -61,17 +103,7 @@ function RunMethodFields({
   const unsupported = unsupportedLines(draft);
   return (
     <>
-      <div className="field">
-        <label htmlFor="draft-task">Task</label>
-        <input
-          id="draft-task"
-          className="input"
-          value={form.task}
-          onChange={(event) => onChange({ ...form, task: event.target.value })}
-          required
-        />
-        <p className="hint">The job the agent does in this repo, in one line.</p>
-      </div>
+      <TaskField task={form.task} onChange={(task) => onChange({ ...form, task })} />
       <fieldset className="choices">
         <legend>How the studio runs this repo</legend>
         {runMethodOptions(draft).map((option) => (
