@@ -72,8 +72,9 @@ export function CodeGraphControls({
           {busy ? "Indexing the code graph" : "Index code graph"}
         </button>
         <span className="hint">
-          Builds the GitNexus index under .gitnexus/ (excluded from git) so settings proposals can
-          cite flows and symbols. Runs again after a new commit.
+          Builds the GitNexus index in a shared clone under the studio folder (.code-graph/src),
+          never in the repo, so settings proposals can cite flows and symbols. Runs again after a
+          new commit.
         </span>
       </div>
       <JobLog line={line} events={events} />

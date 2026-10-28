@@ -1,18 +1,15 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import {
-  assertNoSymlinkParts,
-  readRepoFile,
-  removeRepoFile,
-  writeRepoFile,
-} from "@/lib/api/repo-fs";
+import { assertNoSymlinkParts, readRepoFile } from "@/lib/api/repo-fs";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner } from "@/lib/evidence/git";
 import { startJob, waitForJob } from "@/lib/jobs/job-runner";
+import { cloneDir } from "@/lib/settings-proposal/code-graph/clone";
 import {
   fakeGitnexus,
   writeFakeIndex,
@@ -27,8 +24,11 @@ import {
 
 const CLAUDE = "# Rules\n\nRead before editing.\n";
 const IGNORE = "node_modules\n.env\n";
+const EXCLUDE = "*.log\n";
+const IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"];
 
 let repo: string;
+let studio: string;
 let cfg: TargetConfig;
 let events: string[];
 
@@ -38,13 +38,7 @@ const emit = (message: string) => {
 
 function ioWith(opts: FakeGitnexusOptions = {}) {
   const fake = fakeGitnexus(opts);
-  const io: GraphIo = {
-    run: fake.run,
-    readRepoFile,
-    writeRepoFile,
-    removeRepoFile,
-    assertNoSymlinkParts,
-  };
+  const io: GraphIo = { run: fake.run, readRepoFile, assertNoSymlinkParts };
   return { io, spawns: fake.spawns };
 }
 
@@ -62,17 +56,25 @@ async function read(rel: string): Promise<string | null> {
   }
 }
 
-async function exclude(): Promise<string> {
-  return (await read(".git/info/exclude")) ?? "";
+/** The repo exactly as it was: no change, no untracked file, no exclude edit, no index. */
+async function expectRepoUntouched(): Promise<void> {
+  expect(await git("status", "--porcelain", "--untracked-files=all")).toBe("");
+  expect(await read("CLAUDE.md")).toBe(CLAUDE);
+  expect(await read(".gitignore")).toBe(IGNORE);
+  expect(await read("AGENTS.md")).toBeNull();
+  expect(await read(".git/info/exclude")).toBe(EXCLUDE);
+  expect(existsSync(join(repo, ".gitnexus"))).toBe(false);
 }
 
 beforeEach(async () => {
   repo = await realpath(await mkdtemp(join(tmpdir(), "code-graph-index-")));
+  studio = `${repo}_studio`;
+  await mkdir(studio);
   events = [];
   cfg = {
     id: "demo",
     repoPath: repo,
-    studioPath: `${repo}_studio`,
+    studioPath: studio,
     usage: "run-from-studio",
     label: "Demo",
     task: "find flaws",
@@ -86,20 +88,22 @@ beforeEach(async () => {
   await git("init", "-q");
   await writeFile(join(repo, "CLAUDE.md"), CLAUDE, "utf8");
   await writeFile(join(repo, ".gitignore"), IGNORE, "utf8");
+  await writeFile(join(repo, ".git", "info", "exclude"), EXCLUDE, "utf8");
   await mkdir(join(repo, "src"));
   await writeFile(join(repo, "src", "a.ts"), "export const a = 1;\n", "utf8");
   await git("add", "-A");
-  const identity = ["-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"];
-  await git(...identity, "commit", "-qm", "init");
+  await git(...IDENTITY, "commit", "-qm", "init");
 });
 
 afterEach(async () => {
   await rm(repo, { recursive: true, force: true });
+  await rm(studio, { recursive: true, force: true });
 });
 
 describe("ensureCodeGraph first run", () => {
-  test("spawns the pinned CLI with analyze --index-only in the repo", async () => {
+  test("clones with shared objects, then runs analyze --index-only in the clone", async () => {
     const { io, spawns } = ioWith();
+    const clone = cloneDir(cfg);
     const result = await ensureCodeGraph(io, cfg, emit);
     expect(result).toMatchObject({ ok: true, indexed: true });
     expect(spawns).toHaveLength(1);
@@ -107,67 +111,66 @@ describe("ensureCodeGraph first run", () => {
     expect(spawn?.cmd).toBe(process.execPath);
     expect(spawn?.args[0]).toMatch(/\/dist\/cli\/index\.js$/);
     expect(spawn?.args.slice(1)).toEqual(["analyze", "--index-only"]);
-    expect(spawn?.opts).toEqual({ cwd: repo, timeoutMs: ANALYZE_TIMEOUT_MS });
+    expect(spawn?.opts).toEqual({ cwd: clone, timeoutMs: ANALYZE_TIMEOUT_MS });
     expect(ANALYZE_TIMEOUT_MS).toBe(600_000);
+    const alternates = await readFile(join(clone, ".git", "objects", "info", "alternates"), "utf8");
+    expect(alternates.trim()).toBe(join(repo, ".git", "objects"));
+    expect(existsSync(join(clone, ".gitnexus", "meta.json"))).toBe(true);
   });
 
-  test("restores CLAUDE.md and .gitignore byte for byte and removes the AGENTS.md it created", async () => {
+  test("leaves the repo untouched and records the repo's HEAD", async () => {
     const { io } = ioWith();
-    const before = await stat(join(repo, "CLAUDE.md"));
     const result = await ensureCodeGraph(io, cfg, emit);
     if (!result.ok) throw new Error(result.reason);
-    expect(await read("CLAUDE.md")).toBe(CLAUDE);
-    expect(await read(".gitignore")).toBe(IGNORE);
-    expect(await read("AGENTS.md")).toBeNull();
-    expect((await stat(join(repo, "CLAUDE.md"))).mode).toBe(before.mode);
-    expect(await git("status", "--porcelain")).toBe("");
+    await expectRepoUntouched();
     expect(result.meta.lastCommit).toBe(await git("rev-parse", "HEAD"));
     expect(events).toEqual([
       "indexing the code graph (first time)",
-      "restored AGENTS.md",
-      "restored CLAUDE.md",
-      "restored .gitignore",
+      `cloning the repo into ${cloneDir(cfg)} (shared objects, no copy)`,
       expect.stringMatching(/^indexed: 10 symbols, 2 flows in \d+(\.\d)?s$/),
     ]);
   });
 
-  test("adds .gitnexus/ to .git/info/exclude once", async () => {
-    const { io } = ioWith();
-    await writeFile(join(repo, ".git", "info", "exclude"), "*.log", "utf8");
-    await ensureCodeGraph(io, cfg, emit);
-    expect(await exclude()).toBe("*.log\n.gitnexus/\n");
-    await writeFakeIndex(repo, undefined, "c".repeat(40));
-    await ensureCodeGraph(io, cfg, emit);
-    expect(await exclude()).toBe("*.log\n.gitnexus/\n");
-  });
-
-  test("keeps a missing CLAUDE.md missing", async () => {
-    await rm(join(repo, "CLAUDE.md"));
-    const { io } = ioWith();
-    const result = await ensureCodeGraph(io, cfg, emit);
-    expect(result.ok).toBe(true);
-    expect(await read("CLAUDE.md")).toBeNull();
-    expect(events).toContain("restored CLAUDE.md");
-  });
-
-  test("refuses a symlinked guarded file before spawning anything", async () => {
+  test("refuses a symlinked .code-graph before spawning anything", async () => {
     const outside = await mkdtemp(join(tmpdir(), "code-graph-outside-"));
     try {
-      await writeFile(join(outside, "AGENTS.md"), "precious\n", "utf8");
-      await symlink(join(outside, "AGENTS.md"), join(repo, "AGENTS.md"));
+      await symlink(outside, join(studio, ".code-graph"));
       const { io, spawns } = ioWith();
-      await expect(ensureCodeGraph(io, cfg, emit)).rejects.toThrow("AGENTS.md is a symlink");
+      const result = await ensureCodeGraph(io, cfg, emit);
+      expect(result).toEqual({
+        ok: false,
+        reason: expect.stringContaining(".code-graph is a symlink"),
+      });
       expect(spawns).toEqual([]);
-      expect(await readFile(join(outside, "AGENTS.md"), "utf8")).toBe("precious\n");
+      expect(existsSync(join(outside, ".git"))).toBe(false);
+      expect(existsSync(join(outside, "src"))).toBe(false);
+      await expectRepoUntouched();
     } finally {
       await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses a repo with no commits without spawning", async () => {
+    const empty = await realpath(await mkdtemp(join(tmpdir(), "code-graph-empty-")));
+    try {
+      await defaultRunner("git", ["-C", empty, "init", "-q"]);
+      const { io, spawns } = ioWith();
+      const result = await ensureCodeGraph(io, { ...cfg, repoPath: empty }, emit);
+      expect(result).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining("no HEAD commit"),
+      });
+      expect(spawns).toEqual([]);
+      expect(existsSync(join(studio, ".code-graph"))).toBe(false);
+    } finally {
+      await rm(empty, { recursive: true, force: true });
     }
   });
 });
 
 describe("ensureCodeGraph with an existing index", () => {
   test("does not spawn when the record names HEAD", async () => {
-    await writeFakeIndex(repo, { nodes: 7, processes: 1 });
+    await writeFakeIndex(cfg, { nodes: 7, processes: 1 });
     const { io, spawns } = ioWith();
     const result = await ensureCodeGraph(io, cfg, emit);
     expect(result).toMatchObject({ ok: true, indexed: false, meta: { stats: { nodes: 7 } } });
@@ -175,34 +178,62 @@ describe("ensureCodeGraph with an existing index", () => {
     expect(events).toEqual([]);
   });
 
-  test("spawns when the record names another commit and says so", async () => {
-    const stale = "0123456789".repeat(4);
-    await writeFakeIndex(repo, { nodes: 7, processes: 1 }, stale);
-    const head = await git("rev-parse", "HEAD");
+  test("updates the clone and reindexes after a new commit in the repo", async () => {
     const { io, spawns } = ioWith();
+    const first = await ensureCodeGraph(io, cfg, emit);
+    if (!first.ok) throw new Error(first.reason);
+    await writeFile(join(repo, "src", "b.ts"), "export const b = 2;\n", "utf8");
+    await git("add", "-A");
+    await git(...IDENTITY, "commit", "-qm", "b");
+    const head = await git("rev-parse", "HEAD");
+    events = [];
+    const second = await ensureCodeGraph(io, cfg, emit);
+    expect(second).toMatchObject({ ok: true, indexed: true, meta: { lastCommit: head } });
+    expect(spawns).toHaveLength(2);
+    expect(events).toEqual([
+      `indexing the code graph (stale: indexed ${first.meta.lastCommit.slice(0, 7)}, ` +
+        `HEAD ${head.slice(0, 7)})`,
+      `updating the clone to ${head.slice(0, 7)}`,
+      expect.stringMatching(/^indexed: /),
+    ]);
+    expect(await readFile(join(cloneDir(cfg), "src", "b.ts"), "utf8")).toBe(
+      "export const b = 2;\n",
+    );
+    await expectRepoUntouched();
+  });
+
+  test("spawns when the record names another commit and says so", async () => {
+    const { io, spawns } = ioWith();
+    expect((await ensureCodeGraph(io, cfg, emit)).ok).toBe(true);
+    const stale = "0123456789".repeat(4);
+    await writeFakeIndex(cfg, { nodes: 7, processes: 1 }, stale);
+    const head = await git("rev-parse", "HEAD");
+    events = [];
     const result = await ensureCodeGraph(io, cfg, emit);
     expect(result).toMatchObject({ ok: true, indexed: true, meta: { lastCommit: head } });
-    expect(spawns).toHaveLength(1);
+    expect(spawns).toHaveLength(2);
     expect(events[0]).toBe(
       `indexing the code graph (stale: indexed 0123456, HEAD ${head.slice(0, 7)})`,
     );
   });
 
   test("spawns when the record is unusable and names why", async () => {
-    await mkdir(join(repo, ".gitnexus"));
-    await writeFile(join(repo, ".gitnexus", "meta.json"), "not json", "utf8");
     const { io, spawns } = ioWith();
     expect((await ensureCodeGraph(io, cfg, emit)).ok).toBe(true);
-    expect(spawns).toHaveLength(1);
+    await writeFile(join(cloneDir(cfg), ".gitnexus", "meta.json"), "not json", "utf8");
+    events = [];
+    const result = await ensureCodeGraph(io, cfg, emit);
+    expect(result).toMatchObject({ ok: true, indexed: true });
+    expect(spawns).toHaveLength(2);
     expect(events[0]).toBe(
       "indexing the code graph (the existing index record is unusable: " +
-        ".gitnexus/meta.json is not valid JSON)",
+        ".code-graph/src/.gitnexus/meta.json is not valid JSON)",
     );
   });
 });
 
 describe("ensureCodeGraph failures", () => {
-  test("reports the first stderr line and still restores the files", async () => {
+  test("reports the first stderr line and leaves the repo untouched", async () => {
     const analyze = { code: 1, stdout: "", stderr: "\nError: grammar failed to load\nat x\n" };
     const { io } = ioWith({ analyze, writeMeta: false });
     const result = await ensureCodeGraph(io, cfg, emit);
@@ -210,10 +241,7 @@ describe("ensureCodeGraph failures", () => {
       ok: false,
       reason: "gitnexus analyze exited 1: Error: grammar failed to load",
     });
-    expect(await read("CLAUDE.md")).toBe(CLAUDE);
-    expect(await read(".gitignore")).toBe(IGNORE);
-    expect(await read("AGENTS.md")).toBeNull();
-    expect(await exclude()).toContain(".gitnexus/\n");
+    await expectRepoUntouched();
     expect(events.at(-1)).toBe("gitnexus analyze exited 1: Error: grammar failed to load");
   });
 
@@ -237,7 +265,6 @@ describe("ensureCodeGraph failures", () => {
       ok: false,
       reason: "gitnexus analyze timed out after 600000ms",
     });
-    expect(await read("CLAUDE.md")).toBe(CLAUDE);
   });
 
   test("reports a run that exited 0 without writing a record", async () => {
@@ -247,12 +274,25 @@ describe("ensureCodeGraph failures", () => {
       reason: "gitnexus analyze exited 0 but left no usable index record",
     });
   });
+
+  test("reports a failed clone without spawning analyze", async () => {
+    await mkdir(cloneDir(cfg), { recursive: true });
+    await writeFile(join(cloneDir(cfg), "stray.txt"), "not a clone", "utf8");
+    const { io, spawns } = ioWith();
+    const result = await ensureCodeGraph(io, cfg, emit);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/^git clone exited \d+: fatal: destination path /),
+    });
+    expect(spawns).toEqual([]);
+    expect(events.at(-1)).toMatch(/^git clone exited/);
+  });
 });
 
 describe("indexJob", () => {
   test("ends done after indexing and reports a current index without spawning", async () => {
     const { io, spawns } = ioWith();
-    const workDir = join(repo, ".work");
+    const workDir = join(studio, ".work");
     await mkdir(workDir);
     const first = await waitForJob(startJob(workDir, "code-graph-index", indexJob(io, cfg)).id);
     expect(first.state).toBe("done");
@@ -268,7 +308,7 @@ describe("indexJob", () => {
   test("ends in error with the reason when analyze fails", async () => {
     const analyze = { code: 2, stdout: "", stderr: "boom\n" };
     const { io } = ioWith({ analyze, writeMeta: false });
-    const workDir = join(repo, ".work");
+    const workDir = join(studio, ".work");
     await mkdir(workDir);
     const job = await waitForJob(startJob(workDir, "code-graph-index", indexJob(io, cfg)).id);
     expect(job.state).toBe("error");
