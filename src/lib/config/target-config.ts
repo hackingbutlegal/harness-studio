@@ -7,7 +7,13 @@ import { ADAPTER_NAMES } from "@/lib/adapters/types";
 import { contextManagementConfigSchema } from "@/lib/components/context-management/config";
 import { deterministicToolsConfigSchema } from "@/lib/components/deterministic-tools/config";
 import { externalIntegrationsConfigSchema } from "@/lib/components/external-integrations/config";
+import { hooksConfigSchema } from "@/lib/components/hooks/config";
+import { memoryConfigSchema } from "@/lib/components/memory/config";
+import { modelRoutingConfigSchema } from "@/lib/components/model-routing/config";
 import { operationalInterfacesConfigSchema } from "@/lib/components/operational-interfaces/config";
+import { securityBoundariesConfigSchema } from "@/lib/components/security-boundaries/config";
+import { skillsConfigSchema } from "@/lib/components/skills/config";
+import { telemetryConfigSchema } from "@/lib/components/telemetry/config";
 
 const commandRun = z.object({ command: z.string().min(1) });
 const urlRun = z
@@ -43,6 +49,12 @@ const componentsSchema = z
     "operational-interfaces": operationalInterfacesConfigSchema.optional(),
     "context-management": contextManagementConfigSchema.optional(),
     "deterministic-tools": deterministicToolsConfigSchema.optional(),
+    hooks: hooksConfigSchema.optional(),
+    telemetry: telemetryConfigSchema.optional(),
+    memory: memoryConfigSchema.optional(),
+    skills: skillsConfigSchema.optional(),
+    "model-routing": modelRoutingConfigSchema.optional(),
+    "security-boundaries": securityBoundariesConfigSchema.optional(),
   })
   .strict();
 

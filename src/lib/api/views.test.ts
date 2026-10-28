@@ -11,11 +11,22 @@ import {
   evalContext,
   type HandlerDeps,
 } from "@/lib/api/handlers";
-import { evaluateAll, listTargets, targetView, workFile, MAX_FILE_CHARS } from "@/lib/api/views";
+import {
+  decisionsOf,
+  evaluateAll,
+  exampleSettingsOf,
+  listTargets,
+  targetView,
+  workFile,
+  MAX_FILE_CHARS,
+} from "@/lib/api/views";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
-import { COMPONENT_NAMES } from "@/lib/components/registry";
+import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
+import type { Component } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner, type Runner } from "@/lib/evidence/git";
+import { fakeRunner } from "@/lib/agent/fake-runner";
+import { waitForJob } from "@/lib/jobs/job-runner";
 
 const OK = { ok: true } as const;
 
@@ -171,7 +182,12 @@ describe("evaluateAll", () => {
     expect(lv?.component).toBe("local-validation");
     expect(lv?.state).toBe("blocked");
     expect(report.rows.slice(1).every((r) => !r.built && r.state === "not-established")).toBe(true);
-    expect(report.topGap?.component).toBe("local-validation");
+    expect(report.topGap).toMatchObject({
+      component: "hooks",
+      state: "not-established",
+      dependents: ["telemetry", "model-routing", "security-boundaries"],
+    });
+    expect(report.topGap?.gap).toMatch(/^not built/);
     expect(report.reportPath).toBe(join(repo, ".work", "evaluation-2026-10-27.md"));
     const md = await readFile(report.reportPath, "utf8");
     expect(md).toContain("| Local Validation | blocked |");
@@ -255,5 +271,89 @@ describe("workFile", () => {
   test("answers a missing file with NotFoundError", async () => {
     await onboardAndBuildValidation();
     await expect(workFile(deps, "demo", ".work/none.md")).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("decisions and example settings", () => {
+  test("every component in the view lists decisions and Local Validation shows its probes", async () => {
+    await onboardAndBuildValidation();
+    const view = await targetView(deps, "demo");
+    for (const component of view.components) {
+      expect(component.decisions.length).toBeGreaterThan(0);
+      for (const decision of component.decisions) {
+        expect(decision.question).not.toBe("");
+        expect(decision.why).not.toBe("");
+      }
+    }
+    const example = view.components[0]?.exampleSettings;
+    expect(Array.isArray(example)).toBe(true);
+    expect((example as { kind: string }[]).map((p) => p.kind)).toEqual([
+      "reach",
+      "tool",
+      "normal-operation",
+    ]);
+  });
+
+  test("a component whose guide throws gives no decisions and no example", () => {
+    const broken: Component = {
+      ...getComponent("local-validation"),
+      decisions: () => {
+        throw new Error("decisions broke");
+      },
+      exampleSettings: () => {
+        throw new Error("example broke");
+      },
+    };
+    expect(decisionsOf(broken)).toEqual([]);
+    expect(exampleSettingsOf(broken, config())).toBeUndefined();
+  });
+});
+
+describe("baseline in the views", () => {
+  test("a target with no baseline shows none, the band and Claude's availability", async () => {
+    await onboardAndBuildValidation();
+    const unavailable = { available: false, version: null, reason: "not on PATH" };
+    const view = await targetView({ ...deps, claudeAvailability: async () => unavailable }, "demo");
+    expect(view.claude).toEqual(unavailable);
+    expect(view.baseline).toEqual({
+      baseline: null,
+      comparison: null,
+      comparisonPath: null,
+      models: ["haiku", "sonnet", "opus"],
+      defaultBudgetUsd: 0.5,
+      maxBudgetUsd: 5,
+      files: [],
+    });
+    expect(view.summary.baseline).toMatch(/^not measured/);
+  });
+
+  test("an availability check that throws is shown as unavailable", async () => {
+    await onboardAndBuildValidation();
+    const failing = async () => {
+      throw new Error("spawn EACCES");
+    };
+    const view = await targetView({ ...deps, claudeAvailability: failing }, "demo");
+    expect(view.claude).toEqual({ available: false, version: null, reason: "spawn EACCES" });
+  });
+
+  test("evaluate all compares against the captured baseline at the current revision", async () => {
+    await onboardAndBuildValidation();
+    const withClaude: HandlerDeps = {
+      ...deps,
+      agentRunner: fakeRunner({ structuredOutput: {} }),
+      claudeAvailability: async () => ({ available: true, version: "fake", reason: null }),
+    };
+    const res = await createHandlers(withClaude).handleBaseline(
+      { targetId: "demo", action: "capture" },
+      OK,
+    );
+    if ("refused" in res) throw new Error(res.reason);
+    expect((await waitForJob(res.jobId)).state).toBe("done");
+    const result = await evaluateAll(withClaude, { targetId: "demo" });
+    expect(result.baseline).toContain("Local Validation: at baseline built; now");
+    const report = await readFile(join(repo, ".work", "evaluation-2026-10-27.md"), "utf8");
+    expect(report).toMatch(
+      /- baseline captured 2026-10-27 at revision \S+ \(revision comparison unknown\)/,
+    );
   });
 });

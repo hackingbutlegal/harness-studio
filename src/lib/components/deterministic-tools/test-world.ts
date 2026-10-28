@@ -3,6 +3,7 @@
  * and semgrep calls, and builders for Semgrep's JSON output. Only the process and
  * filesystem boundary is faked; every check runs through the real component.
  */
+import { unavailableHost } from "@/lib/agent/fake-runner";
 import { deterministicTools } from "@/lib/components/deterministic-tools";
 import {
   EXAMPLE_CONFIG,
@@ -199,6 +200,7 @@ export function evalCtx(world: World, cfg = cfgWith(SETTINGS)): EvalCtx {
       return `/repo/.work/${rel}`;
     },
     now: () => new Date("2026-10-27T12:00:00.000Z"),
+    agent: unavailableHost(),
   };
 }
 

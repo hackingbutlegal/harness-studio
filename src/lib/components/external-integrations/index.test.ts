@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { unavailableHost } from "@/lib/agent/fake-runner";
 import type { Adapter } from "@/lib/adapters/types";
 import { BadRequestError } from "@/lib/api/errors";
 import { externalIntegrations } from "@/lib/components/external-integrations";
@@ -122,6 +123,7 @@ function harness(
       return `/repo/.work/${rel}`;
     },
     now: () => NOW,
+    agent: unavailableHost(),
   };
   return { ctx, calls, written };
 }

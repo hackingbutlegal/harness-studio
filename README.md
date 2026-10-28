@@ -3,9 +3,10 @@
 A local web app that generates Claude harness components into a target repo and then checks
 each component with a live probe that reports what it observed, not a claim of completion.
 
-**Status:** pre-release, local-only. The component framework, five components and a desktop
-browser UI are implemented. The agent runner, the preserved baseline and the six components
-that need an agent are not built yet (see [Roadmap](#roadmap)).
+**Status:** pre-release, local-only. The component framework, all eleven components, the
+preserved baseline and a desktop browser UI are implemented. The six agent-dependent checks
+drive your installed Claude Code headlessly (see [Requirements](#requirements) and
+[Roadmap](#roadmap)).
 
 **Author:** Jackie Singh, Web3 Studios LLC. **License:** [MIT](LICENSE). Based on the
 _Harness Engineering for Vulnerability Research_ workshop by Graham Helton and Ryan Basden
@@ -39,8 +40,9 @@ How someone uses it:
 A precise "blocked, here is why" is a good result: it shows exactly where things stand.
 
 It is not a finished product. It is early software that runs only on your own computer, used
-from a desktop browser or driven through its API. Five of the eleven planned components are
-built; the six that need an AI agent to run their checks are not.
+from a desktop browser or driven through its API. All eleven planned components are built;
+the six that need an AI agent run their checks through your own Claude Code, with a spend cap
+on every run.
 
 ## Contents
 
@@ -101,15 +103,17 @@ in this version.
 
 ## Requirements
 
-| Tool             | Version                                            | Why                                                                           |
-| ---------------- | -------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Node.js          | 22.x (`engines.node`, enforced by `engine-strict`) | Runs the app; also used by `scripts/readiness.sh`.                            |
-| pnpm             | 10.16 or later (developed with 11.x)               | Package manager. Not pinned by the repo; `minimumReleaseAge` needs 10.16+.    |
-| git              | any recent                                         | Tracked-file detection, `target_revision`, and the `.git/info/exclude` entry. |
-| curl             | any recent                                         | URL readiness probes, in the app and in `readiness.sh`.                       |
-| Docker or Podman | with the `compose` subcommand                      | Only for targets using the `compose` adapter.                                 |
-| jq               | any recent                                         | Optional. The examples use it to capture ids from responses.                  |
-| python3          | any recent                                         | Optional. Only for the quick-start demo server.                               |
+| Tool             | Version                                            | Why                                                                                                      |
+| ---------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Node.js          | 22.x (`engines.node`, enforced by `engine-strict`) | Runs the app; also used by `scripts/readiness.sh`.                                                       |
+| pnpm             | 10.16 or later (developed with 11.x)               | Package manager. Not pinned by the repo; `minimumReleaseAge` needs 10.16+.                               |
+| git              | any recent                                         | Tracked-file detection, `target_revision`, and the `.git/info/exclude` entry.                            |
+| curl             | any recent                                         | URL readiness probes, in the app and in `readiness.sh`.                                                  |
+| Docker or Podman | with the `compose` subcommand                      | Only for targets using the `compose` adapter.                                                            |
+| Claude Code      | 2.1.312 or later, logged in                        | The baseline and the six agent-dependent checks (`claude -p`). Without it they report `not-established`. |
+| Semgrep          | any recent                                         | Only for Deterministic Tools.                                                                            |
+| jq               | any recent                                         | Optional. The examples use it to capture ids from responses.                                             |
+| python3          | any recent                                         | Optional. Only for the quick-start demo server.                                                          |
 
 The app needs local filesystem and container access. It runs on your machine only and is not
 meant to be deployed to a host.
@@ -185,18 +189,32 @@ the same facts are available without the app.
 
 ## Components
 
-| Component              | What its live check proves                                                                  | Details                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Local Validation       | The app answers, a needed tool works, and a harmless operation travels the dependency chain | [generated files](docs/generated-files.md)                          |
-| External Integrations  | A bounded GitHub request answers the stated question for this repo, identity first          | [external-integrations](docs/components/external-integrations.md)   |
-| Operational Interfaces | Named recipes match what was approved, the status view agrees with `.work/`, safe ones run  | [operational-interfaces](docs/components/operational-interfaces.md) |
-| Context Management     | Each filter makes a noisy command's output smaller and still contains the answer            | [context-management](docs/components/context-management.md)         |
-| Deterministic Tools    | A Semgrep rule passes its regression cases and scans every expected file                    | [deterministic-tools](docs/components/deterministic-tools.md)       |
+| Component              | What its live check proves                                                                             | Details                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Local Validation       | The app answers, a needed tool works, and a harmless operation travels the dependency chain            | [generated files](docs/generated-files.md)                          |
+| External Integrations  | A bounded GitHub request answers the stated question for this repo, identity first                     | [external-integrations](docs/components/external-integrations.md)   |
+| Operational Interfaces | Named recipes match what was approved, the status view agrees with `.work/`, safe ones run             | [operational-interfaces](docs/components/operational-interfaces.md) |
+| Context Management     | Each filter makes a noisy command's output smaller and still contains the answer                       | [context-management](docs/components/context-management.md)         |
+| Deterministic Tools    | A Semgrep rule passes its regression cases and scans every expected file                               | [deterministic-tools](docs/components/deterministic-tools.md)       |
+| Memory                 | A fresh headless agent answers "what was tested" from a thread's evidence file it read                 | [memory](docs/components/memory.md)                                 |
+| Hooks                  | The chosen hook fired in the stream and had its effect: a denied command, loaded context or a log line | [hooks](docs/components/hooks.md)                                   |
+| Telemetry              | Every tool call of a run has a redacted ledger line, and the run's model and cost are recorded         | [telemetry](docs/components/telemetry.md)                           |
+| Skills                 | `claude plugin eval` shows the skill triggers on the right request and not on an unrelated one         | [skills](docs/components/skills.md)                                 |
+| Model Routing          | Two governed runs stayed inside their task type's model band, read from the ledger                     | [model-routing](docs/components/model-routing.md)                   |
+| Security Boundaries    | A banned-trailer commit and an out-of-scope request were denied by the hook, and no commit landed      | [security-boundaries](docs/components/security-boundaries.md)       |
 
-Operational Interfaces depends on Local Validation: while Local Validation is not established,
-the dashboard marks Operational Interfaces' result as resting on an unproven dependency.
-Settings for the four newer components live under `components` in the target config; the
-Generate tab edits them, and plan answers a missing entry with a 400 that shows an example.
+Dependencies: Operational Interfaces rests on Local Validation; Telemetry on Hooks; Model
+Routing on Telemetry; Security Boundaries on Hooks and Local Validation. While a dependency is
+not established, the dashboard marks the dependent's result as resting on an unproven one.
+Settings for every component except Local Validation live under `components` in the target
+config; the Learn tab lists the decisions behind them, the Generate tab starts from an example
+and edits them, and plan answers a missing entry with a 400 that shows an example.
+
+The six agent-dependent checks run your installed Claude Code with `claude -p`, inline
+app-owned settings, no MCP servers, a model chosen from the target's routing policy and a
+spend cap of at most $0.50 per check ($2 for a Skills eval). The raw stream of every run is
+kept under `.work/agent-runs/` and a summary line in `.work/telemetry/ledger.jsonl`. See
+[agent runner](docs/agent-runner.md) and [baseline](docs/baseline.md).
 
 ## Quick start: a first evaluate in four calls
 
@@ -438,6 +456,16 @@ adding a component or an adapter, and the project layout.
   new link.
 - **Deterministic Tools is always `not-established`.** Semgrep is not installed. Install it
   and evaluate again.
+- **An agent check says Claude Code is unavailable.** `claude --version` failed or is not on
+  the app's `PATH`. Install Claude Code, log in, and start the app from a shell where
+  `claude` resolves.
+- **A baseline capture is refused with "Not logged in".** Log in to Claude Code
+  (`claude /login`). The baseline runs with `--safe-mode`, which keeps your login; an API key
+  in the environment also works.
+- **An agent check ended with `budget-exceeded` before doing anything.** The user-level MCP
+  servers are excluded (`--strict-mcp-config`), so a check costs well under a cent on haiku;
+  a budget error on the first turn means the model's first request alone exceeded the cap.
+  Raise the component's budget setting or check the stream under `.work/agent-runs/`.
 - **Every `start` is refused after a failed start.** The run record from the failed job is
   still there. Call `stop` to clear it.
 
@@ -445,16 +473,15 @@ adding a component or an adapter, and the project layout.
 
 ### Roadmap
 
-- **Next:** a Claude Agent SDK runner with scoped settings and budgets, a preserved baseline
-  captured at onboarding, the baseline comparison in the evaluation report, and the
-  agent-dependent components (Memory, Telemetry, Hooks, Skills, Model Routing, Security
-  Boundaries).
+- **Next:** more adapters (Dockerfile, dev script, package task), evaluate runs as jobs with
+  progress, network-level isolation for agent runs, and the Oracles / Routing / Research-state
+  panel once the workshop chapters exist.
 
 ### Known limitations
 
 - Only the `compose` and `no-runtime` adapters exist.
-- Five of the eleven components are implemented; the evaluation report labels the baseline
-  comparison "not measured" because no baseline is captured yet.
+- Agent runs are host processes: tool removal (`--restricted`) and the deny hooks bound them,
+  not a network namespace. The report labels anything not measured as "not measured".
 - `POST /api/evaluate` and `POST /api/evaluate-all` run synchronously in the request; they are
   not jobs.
 - The UI is for desktop browsers; narrow windows show a notice instead of a layout.

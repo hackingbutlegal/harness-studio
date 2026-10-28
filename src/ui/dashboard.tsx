@@ -7,6 +7,7 @@ import type { EvaluateAllResult, TargetView } from "@/lib/api/views";
 import { COMPONENT_STATES } from "@/lib/evidence/states";
 import type { Summary, SummaryRow } from "@/lib/report/summary";
 import { api, errorText } from "@/ui/api";
+import { BaselineSheet } from "@/ui/baseline";
 import { LabControls } from "@/ui/lab";
 import { shortTime } from "@/ui/settings";
 import { StateMark, stateLabel } from "@/ui/state-mark";
@@ -178,9 +179,9 @@ export function Dashboard({ targetId }: { targetId: string }) {
         <h2 id="components-heading">Components</h2>
         <Tally summary={summary} />
         <Register summary={summary} targetId={targetId} />
-        <p className="hint">Baseline comparison: {summary.baseline}.</p>
         <EvaluateAll targetId={targetId} onDone={reload} />
       </section>
+      <BaselineSheet view={view.data} onSettled={reload} />
       <LabControls targetId={targetId} />
     </>
   );

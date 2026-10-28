@@ -34,6 +34,7 @@ type EvalCtx = {
   run: Runner;
   readFile: (p: string) => Promise<string | null>;
   writeWorkFile: (rel: string, content: string) => Promise<string>; // confined to .work/
+  agent: AgentHost; // the user's local Claude Code, governed by the target's model policy
   now: () => Date;
 };
 
@@ -46,6 +47,8 @@ type Component = {
   missing(ctx: GenCtx): Promise<string[]>; // reads files only; empty means built
   plan(ctx: GenCtx): Promise<GenerationPlan>;
   evaluate(ctx: EvalCtx): Promise<ResultRecord>;
+  decisions(): readonly Decision[]; // the questions the user answers before generating
+  exampleSettings(cfg: TargetConfig): unknown; // a complete settings example, or undefined
 };
 ```
 
@@ -54,13 +57,70 @@ type Component = {
 2. Make `evaluate` return a `ResultRecord` with separate `observed`, `interpreted` and
    `openQuestions`, a `limit`, and `targetRevision`. If the check cannot observe the
    condition, return `not-established`.
-3. Add the name to `COMPONENT_NAMES` and the object to `COMPONENTS` in
+3. Write `decisions()` and `exampleSettings(cfg)` (see [Guiding the user](#guiding-the-user)).
+4. Add the name to `COMPONENT_NAMES` and the object to `COMPONENTS` in
    `src/lib/components/registry.ts`. The API validates `component` against that list, and
    the dashboard and evaluate-all order components by `dependsOn`.
-4. Put the component's settings schema in `src/lib/components/<name>/config.ts` and add it
+5. Put the component's settings schema in `src/lib/components/<name>/config.ts` and add it
    under `components` in `src/lib/config/target-config.ts`. Execution is driven only by
    these app-owned settings: never run a repo file unless its content equals what `plan`
    generates now.
+
+### Guiding the user
+
+The app walks the user through the decisions behind a component before it generates anything.
+
+- `decisions()` returns the ordered questions. Each `Decision` has a `question`, a `why` of one
+  or two sentences, optional `options` (shown as chips) and an optional `default` (what the
+  studio does when the setting is left out). The Learn tab lists them under "Decide before you
+  generate"; onboarding shows Local Validation's list under the Task field. Keep one file,
+  `guide.ts`, per component.
+- `exampleSettings(cfg)` returns a complete settings object for this target. The Generate tab
+  prefills the editor with it when nothing is saved, and "Reset to example" restores it. Local
+  Validation returns its readiness list; a component with no settings returns `undefined`.
+  Keep the example valid against the component's schema, so saving it unedited is accepted.
+- Both are pure and read no files. The target view calls them on every load, and a call that
+  throws shows as no decisions and no example instead of failing the page.
+
+### Using the agent in `evaluate`
+
+`ctx.agent` is an `AgentHost` (`src/lib/agent/policy.ts`). Call it in this order:
+
+```ts
+const available = await ctx.agent.availability(); // { available, version, reason }
+if (!available.available) {
+  // return a not-established record that names available.reason and the next action
+}
+const model = ctx.agent.modelFor("harness-check"); // the policy's floor for that task type
+const result = await ctx.agent.run({
+  purpose: "my-component-check",
+  taskType: "harness-check",
+  cwd: ctx.cfg.repoPath,
+  workDir: join(ctx.cfg.repoPath, ".work"),
+  prompt,
+  model,
+  maxBudgetUsd: 0.25,
+  tools: ["Bash"],
+  permissionMode: "dontAsk",
+  settings: { permissions: { allow: ["Bash(echo:*)"] }, hooks },
+});
+```
+
+- `availability()` runs no model call. Report an unavailable Claude Code as `not-established`.
+- `modelFor(taskType)` picks within the task type's band. `run` throws `PolicyRefusal` when the
+  model is outside the band, so take the model from `modelFor` instead of naming one.
+- `run` returns the outcome, the models used, cost, tool calls and results, hook events,
+  permission denials, and the paths of the raw stream and the telemetry ledger. Check both that
+  the stream reported the effect and that it landed on disk, then write both as evidence.
+- Pass `settings` inline; they come from app-owned config, never from a file in the target.
+
+In tests, never start the real `claude`. Use the doubles in `src/lib/agent/fake-runner.ts`:
+
+- `fakeHost(script)` reports Claude Code as available and plays a scripted run: tool calls,
+  results and a final text. It really executes the hook commands in `settings.hooks`, so a
+  generated hook script is exercised. A PreToolUse hook that exits 2 denies the tool.
+- `unavailableHost(reason?)` reports Claude Code as absent and throws if `run` is called, which
+  proves an unavailable check never reaches the agent.
 
 ## Adding an adapter
 

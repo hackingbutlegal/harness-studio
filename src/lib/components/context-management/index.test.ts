@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { unavailableHost } from "@/lib/agent/fake-runner";
 import { BadRequestError } from "@/lib/api/errors";
 import { contextManagement } from "@/lib/components/context-management";
 import type { ContextFilter } from "@/lib/components/context-management/config";
@@ -65,6 +66,7 @@ function evalCtx(files: Record<string, string>, target: TargetConfig, calls: str
   };
   return {
     cfg: target,
+    agent: unavailableHost(),
     adapter: {
       start: async () => ({ runId: "r1", label: "l" }),
       stop: async () => undefined,

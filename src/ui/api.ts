@@ -1,7 +1,14 @@
 /** Browser client for the Harness Studio JSON API. Types come from the server modules. */
-import type { EvaluateResult, LabResult, PlanResult, ConfirmResult } from "@/lib/api/handlers";
+import type {
+  BaselineResult,
+  ConfirmResult,
+  EvaluateResult,
+  LabResult,
+  PlanResult,
+} from "@/lib/api/handlers";
 import type { EvaluateAllResult, FileView, TargetListItem, TargetView } from "@/lib/api/views";
 import type { LabAction } from "@/lib/api/lab";
+import type { ModelAlias } from "@/lib/agent/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { ApplyResult } from "@/lib/generation/apply";
 import type { DraftConfig } from "@/lib/onboarding/detect";
@@ -77,6 +84,14 @@ export const api = {
     post<EvaluateAllResult>("/api/evaluate-all", { targetId }, token),
   lab: (token: string, targetId: string, action: LabAction) =>
     post<LabResult>("/api/lab", { targetId, action }, token),
+  captureBaseline: (token: string, targetId: string, model: ModelAlias, maxBudgetUsd: number) =>
+    post<BaselineResult>(
+      "/api/baseline",
+      { targetId, action: "capture", model, maxBudgetUsd },
+      token,
+    ),
+  compareBaseline: (token: string, targetId: string) =>
+    post<BaselineResult>("/api/baseline", { targetId, action: "compare" }, token),
 };
 
 /** Turns any thrown value into the message shown to the user. */

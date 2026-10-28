@@ -3,7 +3,11 @@
  * top gap and the baseline comparison. Pure functions over component metadata and results,
  * so the dashboard and the written report always agree.
  */
+import type { BaselineRecord, ComparisonRecord } from "@/lib/baseline/record";
 import { COMPONENT_STATES, type ComponentState, type ResultRecord } from "@/lib/evidence/record";
+import { baselineDelta } from "@/lib/report/baseline-delta";
+
+export { BASELINE_NOT_MEASURED } from "@/lib/report/baseline-delta";
 
 export interface ComponentNode {
   name: string;
@@ -43,12 +47,17 @@ export interface Summary {
   rows: SummaryRow[];
   tuple: Record<ComponentState, number>;
   topGap: TopGap | null;
+  /** The baseline lines, joined with newlines; see `baselineDelta`. */
   baseline: string;
 }
 
-export const BASELINE_NOT_MEASURED =
-  "not measured: no preserved baseline exists for this target, so no claim here is compared " +
-  "against one";
+/** The verified baseline records the summary compares against. */
+export interface BaselineInput {
+  baseline: BaselineRecord | null;
+  comparison: ComparisonRecord | null;
+  /** The target's revision now, or null when it was not checked. */
+  currentRevision: string | null;
+}
 
 const SEVERITY: Partial<Record<ComponentState, number>> = {
   failed: 0,
@@ -158,12 +167,16 @@ export function rankTopGap(rows: readonly SummaryRow[], nodes: readonly Componen
  *
  * Args:
  *   entries: One entry per component, already in dependency order.
+ *   input: The verified baseline and comparison; omitted means no baseline.
  *
  * Returns:
  *   Rows in the same order, the count per state, the top gap (null when every component is
- *   established or not needed) and the baseline comparison.
+ *   established or not needed) and the baseline lines.
  */
-export function summarize(entries: readonly SummaryEntry[]): Summary {
+export function summarize(
+  entries: readonly SummaryEntry[],
+  input: BaselineInput = { baseline: null, comparison: null, currentRevision: null },
+): Summary {
   const rows = toRows(entries);
   const tuple = Object.fromEntries(COMPONENT_STATES.map((s) => [s, 0])) as Record<
     ComponentState,
@@ -171,5 +184,6 @@ export function summarize(entries: readonly SummaryEntry[]): Summary {
   >;
   for (const row of rows) tuple[row.state] += 1;
   const nodes = entries.map((e) => e.node);
-  return { rows, tuple, topGap: rankTopGap(rows, nodes), baseline: BASELINE_NOT_MEASURED };
+  const baseline = baselineDelta(rows, input.baseline, input.comparison, input.currentRevision);
+  return { rows, tuple, topGap: rankTopGap(rows, nodes), baseline };
 }

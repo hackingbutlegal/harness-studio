@@ -5,7 +5,14 @@ import { useState } from "react";
 import type { ComponentView, TargetView } from "@/lib/api/views";
 import type { PlanResult } from "@/lib/api/handlers";
 import { api, errorText } from "@/ui/api";
-import { diffLineKind, settingsOf, withSettings } from "@/ui/settings";
+import {
+  diffLineKind,
+  editorText,
+  parseSettingsText,
+  settingsOf,
+  startsFromExample,
+  withSettings,
+} from "@/ui/settings";
 import { useToken } from "@/ui/token-context";
 
 type Plan = Exclude<PlanResult, { refused: string }>;
@@ -35,39 +42,57 @@ function SettingsEditor({
   onSaved: () => void;
 }) {
   const { token } = useToken();
-  const current = settingsOf(view.config, component.name);
-  const [text, setText] = useState(current === undefined ? "" : JSON.stringify(current, null, 2));
+  const saved = settingsOf(view.config, component.name);
+  const example = component.exampleSettings;
+  const [text, setText] = useState(() => editorText(saved, example));
+  const [fromExample, setFromExample] = useState(() => startsFromExample(saved, example));
   const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const save = async () => {
     setNote(null);
+    const parsed = parseSettingsText(text);
+    if (!parsed.ok) return setError(parsed.message);
     try {
-      const value = text.trim() === "" ? undefined : (JSON.parse(text) as unknown);
       const result = await api.confirm(
         token ?? "",
-        withSettings(view.config, component.name, value),
+        withSettings(view.config, component.name, parsed.value),
       );
-      if ("refused" in result) {
-        setNote(`Refused: ${result.reason}`);
-        return;
-      }
+      if ("refused" in result) return setError(result.reason);
+      setError(null);
+      setFromExample(false);
       setNote(["Settings saved. Preview changes again before writing.", ...result.notes].join(" "));
       onSaved();
-    } catch (error) {
-      setNote(errorText(error));
+    } catch (caught) {
+      setError(errorText(caught));
     }
   };
-  const isReadiness = component.name === "local-validation";
+  const reset = () => {
+    setText(editorText(undefined, example));
+    setFromExample(example !== undefined);
+    setError(null);
+    setNote(null);
+  };
   return (
     <div className="field">
-      <label htmlFor="settings">{isReadiness ? "Readiness probes" : "Settings"}</label>
+      <label htmlFor="settings">
+        {component.name === "local-validation" ? "Readiness probes" : "Settings"}
+      </label>
+      {fromExample && (
+        <p className="hint">This is an example for this repo. Edit it, then Save settings.</p>
+      )}
       <textarea
         id="settings"
         className="textarea"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          setFromExample(false);
+        }}
         spellCheck={false}
-        placeholder="No settings saved yet. Preview changes to see an example."
+        placeholder="No settings saved yet and this component has no example."
+        aria-invalid={error !== null}
       />
+      {error !== null && <p className="notice notice--error">{error}</p>}
       <div className="actions">
         <button
           type="button"
@@ -77,6 +102,11 @@ function SettingsEditor({
         >
           Save settings
         </button>
+        {example !== undefined && (
+          <button type="button" className="button button--quiet" onClick={reset}>
+            Reset to example
+          </button>
+        )}
         {note !== null && <span className="hint">{note}</span>}
       </div>
     </div>

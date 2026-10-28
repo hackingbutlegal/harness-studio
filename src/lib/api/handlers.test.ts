@@ -130,11 +130,16 @@ function fakeDeps(): HandlerDeps {
       return join(workDir, "results", `${record.component}.json`);
     },
     assertNoSymlinkParts,
+    listDir: async () => null,
     readResultHashes: async () => ({}),
     writeResultHash: async (targetId, component) => {
       calls.push({ method: "writeResultHash", args: [targetId, component] });
     },
     jobs: { startJob, getJob },
+    agentRunner: async () => {
+      throw new Error("no agent runs expected");
+    },
+    claudeAvailability: async () => ({ available: false, version: null, reason: "test" }),
     now: () => new Date("2026-10-27T12:00:00.000Z"),
   };
 }

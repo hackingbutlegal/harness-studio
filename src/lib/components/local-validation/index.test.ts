@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
+import { unavailableHost } from "@/lib/agent/fake-runner";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import { localValidation } from "@/lib/components/local-validation";
 import { IDENTITY_CHECK_SNIPPET } from "@/lib/components/local-validation/scripts";
@@ -93,6 +94,7 @@ function evalCtx(probes: ProbeResult[]): EvalCtx {
     readFile: readFrom(BUILT),
     writeWorkFile: async (rel) => `/repo/.work/${rel}`,
     now: () => new Date("2026-10-27T12:00:00.000Z"),
+    agent: unavailableHost(),
   };
 }
 

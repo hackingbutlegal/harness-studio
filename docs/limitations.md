@@ -4,11 +4,22 @@ Part of the [Harness Studio](../README.md) documentation.
 
 - Only the `compose` and `no-runtime` adapters exist. Dockerfile, dev-script, package task and
   Makefile candidates are detected and reported, but cannot be selected.
-- Five of the eleven components are implemented. The six agent-dependent ones (Memory,
-  Telemetry, Hooks, Skills, Model Routing, Security Boundaries) need the agent runner, which
-  is not built.
-- No baseline is captured, so the evaluation report labels the baseline comparison
-  "not measured".
+- Agent runs (the baseline and the six agent-dependent checks) are host processes running as
+  the user. `--restricted` removes command and network tools and confines file tools; it is not
+  a network namespace, and a hook or script still runs with the user's rights.
+- The baseline isolates the agent with `--safe-mode`, not the spec's `--bare`, because `--bare`
+  refuses an OAuth login. Built-in Claude Code plugins still load; checks match the hook names
+  they generated rather than counting hooks.
+- Agent-dependent checks run synchronously inside `POST /api/evaluate`, so a check that takes
+  minutes shows no progress until it ends. Baseline capture and compare are jobs.
+- Generated hook scripts live in the repo under `scripts/hooks/`; an agent with write access
+  could edit them. The Security Boundaries `no-settings-write` rule denies those writes through
+  the hook tools it can see; a write by another route is not caught.
+- Ledger redaction is best-effort by rule; the ledger stays under `.work/`, excluded from git,
+  and is treated as sensitive regardless.
+- The Skills check runs `claude plugin eval` with `--ablation none`; there is no baseline arm.
+- `components_built` in a baseline is file presence at capture time; it says nothing about
+  whether those components were established then.
 - `POST /api/evaluate` and `POST /api/evaluate-all` run synchronously in the request; they
   are not jobs, so the UI shows no progress until the run ends.
 - Deterministic Tools needs Semgrep on `PATH`; without it the component is

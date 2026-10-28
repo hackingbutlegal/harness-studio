@@ -1,3 +1,4 @@
+import { exampleSettings } from "@/lib/components/local-validation/guide";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 
 const CONFIG_KEYS = [
@@ -11,18 +12,14 @@ const CONFIG_KEYS = [
   "readiness",
 ] as const;
 
-/** An example readiness list shown beside the editor; the user replaces the URLs. */
-export const READINESS_EXAMPLE = [
-  {
-    kind: "reach",
-    run: { url: "http://127.0.0.1:8080/status", identityField: "service", identityEquals: "app" },
-  },
-  { kind: "tool", run: { command: "curl --version" } },
-  {
-    kind: "normal-operation",
-    run: { url: "http://127.0.0.1:8080/api/items", identityField: "status", identityEquals: "ok" },
-  },
-];
+/**
+ * The example readiness list for a draft, from the same function the Generate tab uses. Only the
+ * container engine is read, so the rest of the config is not needed before the target is saved.
+ */
+export function readinessExample(draft: DraftConfig): unknown {
+  const containerEngine = draft.containerEngine ?? "docker";
+  return exampleSettings({ containerEngine });
+}
 
 /** Derives a target id slug from the repo folder name, for example `my-app`. */
 export function idFromRepoPath(repoPath: string): string {

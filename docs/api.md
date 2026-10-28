@@ -4,32 +4,44 @@ Part of the [Harness Studio](../README.md) documentation.
 
 ## Routes
 
-| Route                                      | Tier       | Body or query                   | Returns                                                     |
-| ------------------------------------------ | ---------- | ------------------------------- | ----------------------------------------------------------- |
-| `POST /api/onboard`                        | read       | `{ repoPath }`                  | The detected draft config                                   |
-| `POST /api/onboard`                        | write      | `{ confirm }`                   | `{ stored, notes }`                                         |
-| `POST /api/plan`                           | write      | `{ targetId, component }`       | The plan with a unified diff per changed path               |
-| `POST /api/apply`                          | write      | `{ targetId, planId }`          | `{ applied }` or a refusal                                  |
-| `POST /api/lab`                            | run        | `{ targetId, action }`          | Status, plus a `jobId` for `start` and `stop`               |
-| `POST /api/evaluate`                       | run        | `{ targetId, component }`       | The result record                                           |
-| `POST /api/evaluate-all`                   | run        | `{ targetId }`                  | The summary, `ranAt`, `targetRevision` and `reportPath`     |
-| `GET /api/jobs/:id`, `POST /api/jobs/:id`  | read / run | `{ action: "cancel" }` for POST | Server-sent events; cancel result                           |
-| `GET /api/targets`                         | read       |                                 | `[{ id, label, repoPath, task }]`, or `{ id, error }` items |
-| `GET /api/targets/:id`                     | read       |                                 | `{ config, components, summary }`; runs no processes        |
-| `GET /api/targets/:id/file?path=.work/...` | read       | `path` must start with `.work/` | `{ path, content, truncated }`, at most 256 KiB of text     |
+| Route                                      | Tier       | Body or query                                 | Returns                                                     |
+| ------------------------------------------ | ---------- | --------------------------------------------- | ----------------------------------------------------------- |
+| `POST /api/onboard`                        | read       | `{ repoPath }`                                | The detected draft config                                   |
+| `POST /api/onboard`                        | write      | `{ confirm }`                                 | `{ stored, notes }`                                         |
+| `POST /api/plan`                           | write      | `{ targetId, component }`                     | The plan with a unified diff per changed path               |
+| `POST /api/apply`                          | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal                                  |
+| `POST /api/lab`                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`               |
+| `POST /api/evaluate`                       | run        | `{ targetId, component }`                     | The result record                                           |
+| `POST /api/evaluate-all`                   | run        | `{ targetId }`                                | The summary, `ranAt`, `targetRevision` and `reportPath`     |
+| `POST /api/baseline`                       | run        | `{ targetId, action, model?, maxBudgetUsd? }` | `{ jobId, detail }` or a refusal                            |
+| `GET /api/jobs/:id`, `POST /api/jobs/:id`  | read / run | `{ action: "cancel" }` for POST               | Server-sent events; cancel result                           |
+| `GET /api/targets`                         | read       |                                               | `[{ id, label, repoPath, task }]`, or `{ id, error }` items |
+| `GET /api/targets/:id`                     | read       |                                               | `{ config, components, summary, baseline, claude }`         |
+| `GET /api/targets/:id/file?path=.work/...` | read       | `path` must start with `.work/`               | `{ path, content, truncated }`, at most 256 KiB of text     |
 
 `component` is one of `local-validation`, `external-integrations`, `operational-interfaces`,
-`context-management` or `deterministic-tools`.
+`context-management`, `deterministic-tools`, `memory`, `hooks`, `telemetry`, `skills`,
+`model-routing` or `security-boundaries`.
 
 **Evaluate all** evaluates every built component in dependency order, lists a component that
 is not built without running it, records a component whose evaluation throws as
 `not-established` with the error, and writes `.work/evaluation-YYYY-MM-DD.md` (UTC date; a
 later run that day replaces it). The summary holds one row per component, the count per state,
 the top gap (the gap on the component with the most dependents, then the most severe state)
-and the baseline line, which is "not measured" until a baseline is captured.
+and the baseline lines, which say "not measured" until a baseline is captured.
+
+**Baseline** `action` is `capture` or `compare`; `model` is a model alias and `maxBudgetUsd` a
+positive number, both for capture only. Each starts a job (`baseline-capture` or
+`baseline-compare`) whose progress streams from `/api/jobs/:id`. Refusals: Claude Code
+unavailable, a model outside the `baseline-survey` band, a budget over $5, a baseline job
+already running for the target, and for compare no complete verified baseline or a model or
+budget in the body. See [baseline.md](baseline.md).
 
 **Target view** reads each component's `.work/results/<component>.json`; a result that is not
-valid JSON or not a valid record is shown as `resultError`, never trusted.
+valid JSON or not a valid record is shown as `resultError`, never trusted. `baseline` holds
+the verified baseline and comparison (or `error` when a file is untrusted), the models a
+capture may use and the files to open; `claude` is `{ available, version, reason }`. The only
+process the view runs is the Claude Code availability check.
 
 ## Response mapping
 
@@ -58,7 +70,7 @@ Details:
 Refusals from the safety rules (stale plan, run already recorded, nothing to stop, lab job
 cancel) are returned with status 200 as `{ "refused": "<value>", "reason": "..." }`, so check
 the body, not only the status. `<value>` depends on the route: the plan id or a file path for
-apply, the target id for lab, the job id for jobs.
+apply, the target id for lab and baseline, the job id for jobs.
 
 Failures inside a lab job (the compose adopt guard, a compose error, a timeout) are not
 `refused` bodies. They show up as the job's `error` state, in the job stream and in
