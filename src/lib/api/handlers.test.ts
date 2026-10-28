@@ -130,6 +130,7 @@ function fakeDeps(): HandlerDeps {
       return join(workDir, "results", `${record.component}.json`);
     },
     assertNoSymlinkParts,
+    listDir: async () => null,
     readResultHashes: async () => ({}),
     writeResultHash: async (targetId, component) => {
       calls.push({ method: "writeResultHash", args: [targetId, component] });

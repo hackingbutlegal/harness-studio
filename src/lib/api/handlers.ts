@@ -24,8 +24,10 @@ import {
 import { composeHandle } from "@/lib/adapters/compose-adapter";
 import { claudeAvailability, claudeRunner } from "@/lib/agent/claude-runner";
 import { createAgentHost, policyFromConfig } from "@/lib/agent/policy";
-import type { AgentRunner, ClaudeAvailability } from "@/lib/agent/types";
+import { MODEL_ALIASES, type AgentRunner, type ClaudeAvailability } from "@/lib/agent/types";
 import { getAdapter } from "@/lib/adapters/registry";
+import { listRepoDir } from "@/lib/baseline/list-dir";
+import { BASELINE_ACTIONS, runBaseline, type BaselineResult } from "@/lib/baseline/run";
 import type { Adapter, StatusResult } from "@/lib/adapters/types";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
 import type { Component, EvalCtx } from "@/lib/components/types";
@@ -76,6 +78,8 @@ export interface HandlerDeps {
   ensureRepoDir: (repoPath: string, rel: string) => Promise<string>;
   /** Refuses a repo path any existing part of which is a symlink. */
   assertNoSymlinkParts: (repoPath: string, rel: string) => Promise<void>;
+  /** Entry names of a repo directory, sorted; null when it does not exist. */
+  listDir: (repoPath: string, rel: string) => Promise<string[] | null>;
   writeResult: (workDir: string, record: ResultRecord) => Promise<string>;
   /** Hashes of the result files this app wrote, kept in the app store, keyed by component. */
   readResultHashes: (targetId: string) => Promise<Record<string, string>>;
@@ -97,6 +101,7 @@ export type PlanResult =
   | Refused;
 export type LabResult = (StatusResult & { jobId?: string }) | Refused;
 export type EvaluateResult = ResultRecord | Refused;
+export type { BaselineResult };
 
 const MIRROR_FILE = ".work/harness-studio.json";
 const PLANS_KEY = Symbol.for("harness-studio.plans");
@@ -121,6 +126,12 @@ const confirmBody = z.object({ confirm: z.unknown() });
 const componentBody = z.object({ targetId, component: z.enum(COMPONENT_NAMES) });
 const applyBody = z.object({ targetId, planId: nonEmpty });
 const labBody = z.object({ targetId, action: z.enum(LAB_ACTIONS) });
+const baselineBody = z.object({
+  targetId,
+  action: z.enum(BASELINE_ACTIONS),
+  model: z.enum(MODEL_ALIASES).optional(),
+  maxBudgetUsd: z.number().positive().optional(),
+});
 
 function unauthorized(auth: AuthResult): Refused | undefined {
   return auth.ok ? undefined : { refused: "unauthorized", reason: auth.reason };
@@ -281,6 +292,8 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
  *   `handleLab` (run tier): `{ targetId, action }`, see `runLab`.
  *   `handleEvaluate` (run tier): `{ targetId, component }` evaluates live and records it,
  *     see `evaluateAndRecord`.
+ *   `handleBaseline` (run tier): `{ targetId, action, model?, maxBudgetUsd? }` starts a
+ *     baseline capture or comparison job, see `runBaseline`.
  *   Every handler throws a `BadRequestError` naming the route on an invalid body.
  */
 export function createHandlers(deps: HandlerDeps) {
@@ -345,6 +358,13 @@ export function createHandlers(deps: HandlerDeps) {
     async handleEvaluate(body: unknown, auth: AuthResult): Promise<EvaluateResult> {
       return unauthorized(auth) ?? evaluate(deps, body);
     },
+
+    async handleBaseline(body: unknown, auth: AuthResult): Promise<BaselineResult> {
+      const refusal = unauthorized(auth);
+      if (refusal !== undefined) return refusal;
+      const { targetId, ...req } = parseBody(baselineBody, body, "baseline");
+      return runBaseline(deps, await deps.readConfig(targetId), req);
+    },
   };
 }
 
@@ -406,6 +426,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     writeRepoFile,
     ensureRepoDir,
     assertNoSymlinkParts,
+    listDir: listRepoDir,
     writeResult,
     readResultHashes: (targetId) => readResultHashes(targetId, storeRoot),
     writeResultHash: (targetId, component, hash) =>
