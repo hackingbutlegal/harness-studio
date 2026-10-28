@@ -142,7 +142,10 @@ describe("memory registration", () => {
     expect(memory.evidenceFile).toBe(".work/evidence/memory.md");
     expect(memory.describe()).toMatch(/unprompted/);
     expect(memory.decisions().length).toBeGreaterThan(0);
-    expect(memory.proposeSettings(cfgWith(undefined)).settings).toEqual(EXAMPLE_CONFIG);
+    expect(memory.proposeSettings(cfgWith(undefined)).settings).toEqual({
+      ...EXAMPLE_CONFIG,
+      seed: { ...EXAMPLE_CONFIG.seed, question: TASK },
+    });
   });
 });
 

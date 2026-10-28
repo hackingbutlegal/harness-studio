@@ -1,6 +1,7 @@
 import type { ContextManagementConfig } from "@/lib/components/context-management/config";
 import type { Decision } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
+import { scriptCommand } from "@/lib/components/package-commands";
 import { allDefault } from "@/lib/components/proposal";
 import type { Proposal } from "@/lib/components/types";
 
@@ -79,7 +80,29 @@ function defaultSettings(cfg: TargetConfig): ContextManagementConfig {
   return cfg.orchestration.adapter === "compose" ? COMPOSE_FILTERS : GIT_FILTERS;
 }
 
-/** Proposes the example settings, all from defaults. */
+/**
+ * Proposes the example filters. Without a managed runtime, a repo with a `test` script also
+ * gets a `test-failures` filter over that script's output; its command is tagged `detected`.
+ */
 export function proposeSettings(cfg: TargetConfig): Proposal {
-  return allDefault(defaultSettings(cfg));
+  const base = defaultSettings(cfg);
+  const command =
+    cfg.orchestration.adapter === "compose" || cfg.detected === undefined
+      ? undefined
+      : scriptCommand(cfg.detected, "test");
+  if (command === undefined) return allDefault(base);
+  const proposal = allDefault({
+    filters: [
+      ...base.filters,
+      {
+        name: "test-failures",
+        question: "Which tests failed?",
+        command,
+        filter: { kind: "grep", pattern: "FAIL|✗|Error" },
+        predicate: { kind: "contains", text: "FAIL" },
+      },
+    ],
+  });
+  proposal.sources[`/filters/${base.filters.length}/command`] = "detected";
+  return proposal;
 }
