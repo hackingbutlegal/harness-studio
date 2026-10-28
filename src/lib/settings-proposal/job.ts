@@ -34,6 +34,8 @@ export interface ProposalJobRun {
   maxBudgetUsd: number;
   /** The job's own id, known once the job has started; read when the record is written. */
   jobId: () => string;
+  /** Settings already saved for other components, for the prompt; see `configuredSummary`. */
+  configured?: string;
 }
 
 type Interpreted = {
@@ -201,11 +203,29 @@ export function proposalJob(
   run: ProposalJobRun,
 ): JobFn {
   return async (emit, signal) => {
+    await proposeOnce(deps, cfg, host, run, { emit, signal });
+  };
+}
+
+/**
+ * Runs one proposal end to end and returns its record: code graph, prompt, the Claude run,
+ * validation and preservation. Shared by the single-component job and the automated build.
+ */
+export async function proposeOnce(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  host: AgentHost,
+  run: ProposalJobRun,
+  job: { emit: (message: string) => void; signal: AbortSignal },
+): Promise<ProposalRecord> {
+  const { emit, signal } = job;
+  {
     const { component } = run;
     const name = component.name as ComponentName;
     const graph = await graphFor(deps, cfg, component, emit);
     const hints = graph.available ? { codeGraph: graph.text } : {};
-    const prompt = proposalPrompt({ component, cfg, ...hints }, "run");
+    const configured = run.configured === undefined ? {} : { configured: run.configured };
+    const prompt = proposalPrompt({ component, cfg, ...hints, ...configured }, "run");
     emit(`proposing ${component.title} settings with ${run.model}, budget $${run.maxBudgetUsd}`);
     const { model, maxBudgetUsd } = run;
     const request = proposalRequest(cfg, { component, prompt, model, maxBudgetUsd });
@@ -228,7 +248,8 @@ export function proposalJob(
     });
     await preserve(deps, cfg, record, { prompt, result, graph });
     emit(`preserved at ${recordFile(name)}`);
-  };
+    return record;
+  }
 }
 
 function statusLine(checked: Checked | null, note: string | null): string {
