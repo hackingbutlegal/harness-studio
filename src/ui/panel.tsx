@@ -8,6 +8,7 @@ import { api, errorText } from "@/ui/api";
 import { DecisionList } from "@/ui/decisions";
 import { GenerateTab } from "@/ui/generate-tab";
 import { RecordView } from "@/ui/record-view";
+import { Skeleton } from "@/ui/skeleton";
 import { TABS, tabAfterKey, type Tab } from "@/ui/tabs";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
@@ -190,7 +191,7 @@ function Panel({
   };
   return (
     <>
-      <section className="field">
+      <section className="field hero">
         <Link href={`/targets/${encodeURIComponent(view.config.id)}`}>{view.config.label}</Link>
         <h1>{component.title}</h1>
       </section>
@@ -232,7 +233,7 @@ function Panel({
 export function ComponentPanel({ targetId, name }: { targetId: string; name: string }) {
   const fetchView = useCallback(() => api.target(targetId), [targetId]);
   const [view, reload] = useLoad(fetchView);
-  if (view.status === "loading") return <p className="hint">Loading component</p>;
+  if (view.status === "loading") return <Skeleton label="Loading component" />;
   if (view.status === "error") {
     return (
       <p className="notice notice--error">

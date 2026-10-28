@@ -10,6 +10,7 @@ import { needsSettings, withProposals } from "@/ui/build-proposals";
 import { DecisionList } from "@/ui/decisions";
 import { messageErrors, type JsonSchema } from "@/ui/schema-form";
 import { SchemaForm } from "@/ui/schema-form-fields";
+import { Skeleton } from "@/ui/skeleton";
 import { diffLineKind, hasSavedSettings, parseSettingsText, withSettings } from "@/ui/settings";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
@@ -382,7 +383,7 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
   };
   return (
     <>
-      <section className="field">
+      <section className="field hero">
         <h1>Build the harness for {view.label}</h1>
         <p>{view.task}</p>
         <p className="hint">Detected: {view.facts}</p>
@@ -435,7 +436,7 @@ export function BuildPage({ targetId }: { targetId: string }) {
     );
   }
   if (view.status !== "ready") {
-    return <p className="hint">Loading the build plan</p>;
+    return <Skeleton label="Loading the build plan" rows={4} />;
   }
   return <BuildBody view={view.data} reloadView={reloadView} />;
 }

@@ -39,10 +39,10 @@ export interface BuildView {
  *     run method the sentence says the run method is not confirmed.
  *
  * Returns:
- *   A comma-separated summary, or a hint to re-detect when nothing was stored.
+ *   A comma-separated summary, or a hint to detect again when nothing was stored.
  */
 export function factsSentence(detected: DetectedFacts | undefined, adapter: string): string {
-  if (detected === undefined) return "nothing detected yet; re-detect from the Targets page";
+  if (detected === undefined) return "nothing detected yet; detect again from the Targets page";
   const parts: string[] = [];
   if (detected.languages.length > 0) parts.push(detected.languages.join(", "));
   if (detected.packageManager !== "none") parts.push(detected.packageManager);

@@ -6,6 +6,7 @@ import { useCallback } from "react";
 import type { TargetListItem } from "@/lib/api/views";
 import { api } from "@/ui/api";
 import { Onboard } from "@/ui/onboard";
+import { Skeleton } from "@/ui/skeleton";
 import { useLoad } from "@/ui/use-load";
 
 function TargetRow({ item }: { item: TargetListItem }) {
@@ -50,7 +51,7 @@ export function Home() {
   const [targets] = useLoad(fetchTargets);
   return (
     <>
-      <section className="field">
+      <section className="field hero">
         <h1>Targets</h1>
         <p>
           Generate harness files into a target repo, review every change as a diff before it is
@@ -58,7 +59,7 @@ export function Home() {
         </p>
       </section>
       <section className="sheet" aria-label="Stored targets">
-        {targets.status === "loading" && <p className="hint">Loading targets</p>}
+        {targets.status === "loading" && <Skeleton label="Loading targets" />}
         {targets.status === "error" && (
           <p className="notice notice--error">Could not list targets: {targets.message}</p>
         )}

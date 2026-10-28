@@ -152,6 +152,12 @@ The UI is client components under `src/ui/` that call the JSON API; they hold no
 `.work/` files and the app-owned config do not. Pure helpers there have unit tests; the pages
 were checked in a browser.
 
+Styling is one plain stylesheet, `src/app/globals.css`, with no CSS framework. Every size
+resolves to a token declared at its top: type steps of 12, 14, 16, 20, 24, 30 and 36 px with
+paired line heights, spacing of 4, 8, 12, 16, 24, 32 and 48 px, and corners of 4, 6, 8 and
+12 px. Transitions move only `transform` and `opacity` on one decelerating curve and respect
+`prefers-reduced-motion`. The typeface is Geist, with Geist Mono for paths, code and diffs.
+
 Next.js (App Router) route handlers for onboard, plan, apply, lab, evaluate and evaluate-all
 are thin: they check the content type, parse JSON, authorize the tier, and delegate to
 framework-free handlers in `src/lib/api/handlers.ts` and `src/lib/api/views.ts`. Those take
