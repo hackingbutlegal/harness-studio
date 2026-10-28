@@ -11,6 +11,7 @@ import { hooksConfigSchema } from "@/lib/components/hooks/config";
 import { memoryConfigSchema } from "@/lib/components/memory/config";
 import { modelRoutingConfigSchema } from "@/lib/components/model-routing/config";
 import { operationalInterfacesConfigSchema } from "@/lib/components/operational-interfaces/config";
+import type { ComponentName } from "@/lib/components/registry";
 import { securityBoundariesConfigSchema } from "@/lib/components/security-boundaries/config";
 import { skillsConfigSchema } from "@/lib/components/skills/config";
 import { telemetryConfigSchema } from "@/lib/components/telemetry/config";
@@ -57,6 +58,25 @@ const componentsSchema = z
     "security-boundaries": securityBoundariesConfigSchema.optional(),
   })
   .strict();
+
+const SETTINGS_SCHEMAS: Record<ComponentName, z.ZodType | undefined> = {
+  "local-validation": z.array(readinessProbeSchema),
+  "external-integrations": externalIntegrationsConfigSchema,
+  "operational-interfaces": operationalInterfacesConfigSchema,
+  "context-management": contextManagementConfigSchema,
+  "deterministic-tools": deterministicToolsConfigSchema,
+  memory: memoryConfigSchema,
+  hooks: hooksConfigSchema,
+  telemetry: telemetryConfigSchema,
+  skills: skillsConfigSchema,
+  "model-routing": modelRoutingConfigSchema,
+  "security-boundaries": securityBoundariesConfigSchema,
+};
+
+/** The zod schema of one component's settings; Local Validation's are the readiness probes. */
+export function componentConfigSchema(name: ComponentName): z.ZodType | undefined {
+  return SETTINGS_SCHEMAS[name];
+}
 
 export const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 

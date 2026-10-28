@@ -97,11 +97,11 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function genContext(deps: HandlerDeps, cfg: TargetConfig): GenCtx {
+export function genContext(deps: HandlerDeps, cfg: TargetConfig): GenCtx {
   return { cfg, readFile: (p) => deps.readRepoFile(cfg.repoPath, p) };
 }
 
-async function missingOf(component: Component, ctx: GenCtx): Promise<string[]> {
+export async function missingOf(component: Component, ctx: GenCtx): Promise<string[]> {
   try {
     return await component.missing(ctx);
   } catch (error) {
