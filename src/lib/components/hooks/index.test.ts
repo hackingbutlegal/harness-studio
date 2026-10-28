@@ -151,7 +151,7 @@ describe("hooks file merge", () => {
 describe("hooks missing", () => {
   test("names the absent config alone", async () => {
     expect(await hooks.missing(genCtx(cfgFor("/nowhere", undefined)))).toEqual([
-      'components["hooks"] config (not set; add it when confirming the target)',
+      'components["hooks"] in the target config (not set; add it on the Generate tab)',
     ]);
   });
 

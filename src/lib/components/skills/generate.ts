@@ -3,6 +3,7 @@ import { NAME, readSettings, requireSettings } from "@/lib/components/skills/set
 import type { GenCtx } from "@/lib/components/types";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
+import { notConfigured } from "@/lib/components/not-configured";
 
 /** Builds the plan: the instruction block and the skill file. Writes nothing. */
 export async function buildPlan(ctx: GenCtx): Promise<GenerationPlan> {
@@ -39,7 +40,7 @@ function markerProblem(instruction: string | null): string | undefined {
 export async function missingParts(ctx: GenCtx): Promise<string[]> {
   const settings = readSettings(ctx.cfg);
   if (settings === undefined) {
-    return [`components["${NAME}"] config (not set; add it when confirming the target)`];
+    return [notConfigured(NAME)];
   }
   const parts: string[] = [];
   const instructionFile = ctx.cfg.agentInstructionFile;

@@ -499,9 +499,17 @@ describe("localValidation.evaluate", () => {
       expect(r.observed.join(" ")).toMatch(/normal operation|db|dependency/i);
       expect(r.observed).toContain("normal-operation probe FAILED: 500: db connection refused");
       expect(r.gap).toBe("500: db connection refused");
-      expect(r.openQuestions.join(" ")).toMatch(/dependency/);
+      expect(r.openQuestions).toEqual(["which dependency is down? inspect the container logs"]);
     },
   );
+
+  test("blocked on a no-runtime target points at the service's own logs, not containers", async () => {
+    const ctx = evalCtxFalse200();
+    const cfg = { ...ctx.cfg, orchestration: { adapter: "no-runtime" as const, handle: {} } };
+    const r = await localValidation.evaluate({ ...ctx, cfg });
+    expect(r.state).toBe("blocked");
+    expect(r.openQuestions).toEqual(["which dependency is down? inspect the service's own logs"]);
+  });
 
   test("evaluate is established when all three probes pass", async () => {
     const r = await localValidation.evaluate(

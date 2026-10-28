@@ -23,7 +23,7 @@ policy, when the budget is over $5, or while another baseline job for the target
 | Tools   | `Read`, `Glob`, `Grep`, with permission mode `dontAsk`                                                                                                                                                                     |
 | Flags   | `--safe-mode` (no settings hooks, skills or plugins; normal auth) and `--restricted` (no commands, no network, files confined to the repo)                                                                                 |
 | Prompt  | A survey for the target's task: what the repo is, how it runs, its input-handling boundaries, what to test first and why, what files alone cannot answer, with observations, interpretations and open questions kept apart |
-| Answer  | Structured output with those eight fields, strings or lists of strings                                                                                                                                                     |
+| Answer  | Structured output with those eight fields, strings or lists of strings, capped (240 characters per text, 4 items of 120 per list) so the whole answer stays under the CLI's 4 KiB cut on structured output                 |
 
 **Why safe mode and restricted.** The baseline runs before Security Boundaries or Model
 Routing may exist, so it carries its own limits: read-only tools, no commands, no network, a
@@ -81,7 +81,8 @@ The baseline section of `.work/evaluation-YYYY-MM-DD.md` and of the dashboard st
 - per component, whether it was built at baseline and its state now;
 - when a comparison exists, the harnessed run's tool calls and cost against the baseline's,
   how many hooks fired, whether it read `threads/index.md` or `scripts/`, and which survey
-  fields differ.
+  fields differ, or that the fields were not compared when the harnessed run gave no
+  structured answer.
 
 It states differences, never improvement. Whether the harnessed answer is more correct or
 more useful is a judgment the report cannot make; it says so with "not measured". One

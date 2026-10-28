@@ -13,9 +13,9 @@ import {
   type SettingsObject,
 } from "@/lib/generation/hooks-file";
 import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
+import { notConfigured } from "@/lib/components/not-configured";
 
 const MARKER_PATTERN = /<!-- \/?harness-studio/;
-const CONFIG_KEY = `components["${NAME}"]`;
 
 /** The existing hooks file as data, or the named reason it cannot be used. */
 export type HooksFile = { settings: SettingsObject } | { problem: string };
@@ -200,7 +200,7 @@ function hooksFileProblem(
 export async function missingParts(ctx: GenCtx): Promise<string[]> {
   const settings = readSettings(ctx.cfg);
   if (settings === undefined) {
-    return [`${CONFIG_KEY} config (not set; add it when confirming the target)`];
+    return [notConfigured(NAME)];
   }
   const parts: string[] = [];
   const instructionFile = ctx.cfg.agentInstructionFile;

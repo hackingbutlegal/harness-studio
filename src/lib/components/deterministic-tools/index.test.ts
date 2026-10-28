@@ -64,7 +64,7 @@ describe("deterministicTools.plan", () => {
 describe("deterministicTools.missing", () => {
   test("names the absent config first", async () => {
     expect(await deterministicTools.missing(genCtx({}, cfgWith(undefined)))).toEqual([
-      'components["deterministic-tools"] config (not set; add it when confirming the target)',
+      'components["deterministic-tools"] in the target config (not set; add it on the Generate tab)',
     ]);
   });
 
@@ -100,7 +100,7 @@ describe("deterministicTools.evaluate before running anything", () => {
     const world = await makeWorld({}, cfg);
     const r = await deterministicTools.evaluate(evalCtx(world, cfg));
     expect(r.state).toBe("not-established");
-    expect(r.gap).toMatch(/^component not built: components\["deterministic-tools"\] config/);
+    expect(r.gap).toMatch(/^component not built: components\["deterministic-tools"\] in the/);
     expect(world.written).toEqual({});
   });
 

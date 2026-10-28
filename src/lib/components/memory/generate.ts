@@ -20,8 +20,9 @@ import type { GenCtx } from "@/lib/components/types";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
 import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
+import { notConfigured } from "@/lib/components/not-configured";
 
-const NOT_CONFIGURED = `components["${NAME}"] in the target config (not set)`;
+const NOT_CONFIGURED = notConfigured(NAME);
 
 /** The Memory section for the target's agent instruction file, without the markers. */
 export function instructionBody(settings: Settings): string {

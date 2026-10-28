@@ -19,7 +19,6 @@ export function LabControls({ targetId }: { targetId: string }) {
   const [line, setLine] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const events = useJobEvents(jobId);
   const act = async (action: LabAction) => {
     if (token === null) return;
     setBusy(true);
@@ -36,6 +35,10 @@ export function LabControls({ targetId }: { targetId: string }) {
       setBusy(false);
     }
   };
+  const events = useJobEvents(jobId, () => {
+    setJobId(null);
+    void act("status");
+  });
   return (
     <section className="sheet" aria-labelledby="lab-heading">
       <h2 id="lab-heading">Lab</h2>

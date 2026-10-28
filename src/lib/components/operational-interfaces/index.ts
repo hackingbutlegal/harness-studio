@@ -25,13 +25,12 @@ import type { ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
 import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
+import { notConfigured } from "@/lib/components/not-configured";
 
 const NAME = "operational-interfaces";
 /** Names `just` finds a justfile by; on a case-insensitive disk the first covers them all. */
 const JUSTFILE_CANDIDATES = [JUSTFILE_PATH, "Justfile", ".justfile"];
-const NO_CONFIG =
-  `no "${NAME}" entry under components in the target config ` +
-  "(confirm at least one command first)";
+const NO_CONFIG = notConfigured(NAME);
 const EXAMPLE_CONFIG = JSON.stringify({
   components: {
     [NAME]: {
@@ -51,8 +50,8 @@ function requireSettings(cfg: TargetConfig): OperationalInterfacesConfig {
   const settings = cfg.components?.[NAME];
   if (settings === undefined) {
     throw new BadRequestError(
-      `${NAME}: target "${cfg.id}" has ${NO_CONFIG}; add one to the confirmed config, ` +
-        `for example ${EXAMPLE_CONFIG}`,
+      `${NAME}: target "${cfg.id}" has no components["${NAME}"] config; add one on the ` +
+        `Generate tab, for example ${EXAMPLE_CONFIG}`,
     );
   }
   return settings;

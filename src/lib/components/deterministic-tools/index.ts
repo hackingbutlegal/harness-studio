@@ -23,6 +23,7 @@ import type { ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
 import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
+import { notConfigured } from "@/lib/components/not-configured";
 
 const CONFIG_KEY = `components["${NAME}"]`;
 
@@ -43,8 +44,8 @@ function requireSettings(cfg: TargetConfig): DeterministicToolsConfig {
   const settings = settingsOf(cfg);
   if (settings === undefined) {
     throw new BadRequestError(
-      `${NAME}: target "${cfg.id}" has no ${CONFIG_KEY} config; confirm the target with ` +
-        `one, for example: ${JSON.stringify({ [NAME]: EXAMPLE_CONFIG })}`,
+      `${NAME}: target "${cfg.id}" has no ${CONFIG_KEY} config; add one on the Generate ` +
+        `tab, for example: ${JSON.stringify({ [NAME]: EXAMPLE_CONFIG })}`,
     );
   }
   return settings;
@@ -87,7 +88,7 @@ function instructionGap(path: string, content: string | null): string | null {
 async function missing(ctx: GenCtx): Promise<string[]> {
   const settings = settingsOf(ctx.cfg);
   if (settings === undefined) {
-    return [`${CONFIG_KEY} config (not set; add it when confirming the target)`];
+    return [notConfigured(NAME)];
   }
   const parts: string[] = [];
   const instructionFile = ctx.cfg.agentInstructionFile;

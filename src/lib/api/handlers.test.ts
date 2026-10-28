@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { BadRequestError } from "@/lib/api/errors";
+import { BadRequestError, NotFoundError } from "@/lib/api/errors";
 import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
 import { assertNoSymlinkParts, ensureRepoDir } from "@/lib/api/repo-fs";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
@@ -394,6 +394,9 @@ describe("handlePlan and handleApply refusals", () => {
 
   test("throws on invalid bodies", async () => {
     await expect(h().handlePlan({ targetId: "t" }, OK)).rejects.toThrow("component");
+    await expect(h().handlePlan({ ...planBody, targetId: "nope" }, OK)).rejects.toThrow(
+      NotFoundError,
+    );
     await expect(h().handlePlan({ ...planBody, targetId: "../x" }, OK)).rejects.toThrow("slug");
     await expect(h().handleApply({ planId: 3 }, OK)).rejects.toThrow(BadRequestError);
   });

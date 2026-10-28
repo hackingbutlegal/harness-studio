@@ -150,7 +150,7 @@ describe("operationalInterfaces.plan", () => {
     const cfg: TargetConfig = { ...baseCfg, components: {} };
     const error = await operationalInterfaces.plan(genCtx({}, cfg)).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(BadRequestError);
-    expect(String(error)).toMatch(/target "demo" has no "operational-interfaces" entry/);
+    expect(String(error)).toMatch(/target "demo" has no components\["operational-interfaces"\]/);
     expect(String(error)).toContain('{"components":{"operational-interfaces":{"commands":[{');
   });
 
@@ -227,8 +227,8 @@ describe("operationalInterfaces.missing", () => {
   test("names the absent config instead of files", async () => {
     const cfg: TargetConfig = { ...baseCfg, components: {} };
     expect(await operationalInterfaces.missing(genCtx({}, cfg))).toEqual([
-      'no "operational-interfaces" entry under components in the target config ' +
-        "(confirm at least one command first)",
+      'components["operational-interfaces"] in the target config (not set; add it on the ' +
+        "Generate tab)",
     ]);
   });
 
@@ -264,7 +264,7 @@ describe("operationalInterfaces.evaluate before running anything", () => {
     const { ctx } = harness({}, PASSING, cfg);
     const r = await operationalInterfaces.evaluate(ctx);
     expect(r.state).toBe("not-established");
-    expect(r.gap).toMatch(/^component not built: no "operational-interfaces" entry/);
+    expect(r.gap).toMatch(/^component not built: components\["operational-interfaces"\] in the/);
   });
 
   test("a drifted recipe is failed, named, and nothing is executed", async () => {

@@ -11,8 +11,9 @@ import type { ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
 import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
+import { notConfigured } from "@/lib/components/not-configured";
 
-const NOT_CONFIGURED = `components["${NAME}"] in the target config (not set)`;
+const NOT_CONFIGURED = notConfigured(NAME);
 
 async function plan(ctx: GenCtx): Promise<GenerationPlan> {
   const { cfg, readFile } = ctx;

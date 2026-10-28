@@ -96,9 +96,13 @@ function interpretation(
   return notEstablishedReasons(probes);
 }
 
-function openQuestions(state: ComponentState): string[] {
+function openQuestions(state: ComponentState, cfg: TargetConfig): string[] {
   if (state === "blocked") {
-    return ["which dependency is down? inspect the container logs"];
+    const where =
+      cfg.orchestration.adapter === "compose"
+        ? "inspect the container logs"
+        : "inspect the service's own logs";
+    return [`which dependency is down? ${where}`];
   }
   if (state === "established") {
     return ["does the normal-operation probe exercise every dependency the task relies on?"];
@@ -176,7 +180,7 @@ async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
     state,
     observed,
     interpreted,
-    openQuestions: openQuestions(state),
+    openQuestions: openQuestions(state, ctx.cfg),
     limit: blocked ? BLOCKED_LIMIT : LIMIT,
     evidencePaths: [],
     gap: gap === undefined ? null : truncate(gap.output),

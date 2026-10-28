@@ -57,13 +57,14 @@ process the view runs is the Claude Code availability check.
 Details:
 
 - **400.** A body that is not JSON gets the fixed message `request body must be valid JSON`.
-  Onboard detection refuses a relative `repoPath` and asks for an absolute one.
-  A validation failure names the route and each failing field. Confirm also returns 400 for a
-  missing `repoPath` directory or a compose `handle` missing `file` or `project`.
+  Onboard detection refuses a relative `repoPath` and asks for an absolute one, and refuses a
+  `repoPath` that does not exist or is not a directory. A validation failure names the route
+  and each failing field. Confirm also returns 400 for a missing `repoPath` directory or a
+  compose `handle` missing `file` or `project`.
 - **401.** Missing or wrong token, a non-loopback `Host`, a missing `Host` on a write or run
   call, or a non-loopback `Origin`.
-- **500.** For example, no stored config for the `targetId` on a POST route, or detection on
-  a missing `repoPath`.
+- **404.** An unknown `targetId` on every route, GET or POST, with `onboard it first`.
+- **500.** Anything else, for example a stored config that is not valid JSON.
 
 ## Refusals
 
