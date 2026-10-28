@@ -53,7 +53,7 @@ export async function runCodeGraphIndex(
       reason: `settings proposal job ${proposal} is still running; wait for it to finish`,
     };
   }
-  await deps.ensureRepoDir(cfg.repoPath, ".work/jobs");
+  await deps.ensureRepoDir(cfg.studioPath, ".work/jobs");
   const fn = indexJob(deps, cfg);
   const jobId = startTracked(deps.jobs, cfg, CODE_GRAPH_JOB_KIND, fn, busyMap(BUSY_KEY));
   return { jobId, detail: `${CODE_GRAPH_JOB_KIND} job ${jobId} running` };

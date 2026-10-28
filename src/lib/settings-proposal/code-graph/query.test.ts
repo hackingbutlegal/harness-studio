@@ -83,6 +83,8 @@ beforeEach(async () => {
   cfg = {
     id: "demo",
     repoPath: repo,
+    studioPath: `${repo}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "find input handling flaws",
     agentInstructionFile: "CLAUDE.md",

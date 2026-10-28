@@ -19,6 +19,8 @@ function config(extra: Record<string, unknown> = {}) {
   return parseTargetConfig({
     id: "demo",
     repoPath: "/tmp/demo",
+    studioPath: "/tmp/demo_studio",
+    usage: "run-from-studio",
     label: "Demo",
     task: "check",
     agentInstructionFile: "CLAUDE.md",

@@ -18,6 +18,8 @@ describe("draftToConfig", () => {
   test("keeps detected fields, fills the rest empty and leaves out task and orchestration", () => {
     const draft = {
       repoPath: "/work/app",
+      studioPath: "/work/app_studio",
+      usage: "run-from-studio",
       label: "app",
       agentInstructionFile: "CLAUDE.md",
       orchestration: { adapter: "no-runtime", handle: {} },
@@ -28,6 +30,8 @@ describe("draftToConfig", () => {
     expect(draftToConfig(draft, "/work/app")).toEqual({
       id: "app",
       repoPath: "/work/app",
+      studioPath: "/work/app_studio",
+      usage: "run-from-studio",
       label: "app",
       agentInstructionFile: "CLAUDE.md",
       commandAllowlist: [],
@@ -53,6 +57,8 @@ describe("draftToConfig", () => {
     expect(draftToConfig(draft, "/work/rust-projects")).toEqual({
       id: "rust-projects",
       repoPath: "/work/rust-projects",
+      studioPath: "/work/rust-projects_studio",
+      usage: "run-from-studio",
       commandAllowlist: [],
       readiness: [],
     });

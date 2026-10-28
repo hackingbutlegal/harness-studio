@@ -37,6 +37,7 @@ const TOOLS_SETTINGS = {
 
 let store: string;
 let repo: string;
+let studio: string;
 let requests: AgentRunRequest[];
 let script: (req: AgentRunRequest) => FakeScript;
 
@@ -44,6 +45,8 @@ function config(): TargetConfig {
   return {
     id: "demo",
     repoPath: repo,
+    studioPath: `${repo}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "find input handling flaws",
     agentInstructionFile: "CLAUDE.md",
@@ -120,6 +123,7 @@ async function build(deps: HandlerDeps, body: Record<string, unknown> = {}) {
 beforeEach(async () => {
   store = await mkdtemp(join(tmpdir(), "hs-auto-store-"));
   repo = await realpath(await mkdtemp(join(tmpdir(), "hs-auto-repo-")));
+  studio = `${repo}_studio`;
   requests = [];
   script = defaultScript;
   await git("init", "-q");
@@ -136,6 +140,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(store, { recursive: true, force: true });
   await rm(repo, { recursive: true, force: true });
+  await rm(studio, { recursive: true, force: true });
 });
 
 describe("handleAutoBuild", () => {
@@ -165,9 +170,13 @@ describe("handleAutoBuild", () => {
     expect(events.some((e) => e.startsWith("skipped External Integrations"))).toBe(true);
     expect(events.some((e) => /^wrote \d+ file\(s\)$/.test(e))).toBe(true);
     expect(events.at(-1)).toMatch(/^done: \d+ saved, 0 kept, 1 left as proposals, 1 skipped/);
-    expect(await readFile(join(repo, "CLAUDE.md"), "utf8")).toContain("harness-studio");
+    expect(await readFile(join(studio, "CLAUDE.md"), "utf8")).toContain("harness-studio");
+    expect(await readFile(join(repo, "CLAUDE.md"), "utf8")).toBe("# demo\n");
+    expect(await git("status", "--porcelain", "--untracked-files=all")).toBe("");
   });
+});
 
+describe("handleAutoBuild with saved settings and refusals", () => {
   test("keeps settings already saved and does not propose them again", async () => {
     const { deps } = makeDeps();
     const handlers = createHandlers(deps);

@@ -44,6 +44,8 @@ function withCommands(commands: OperationalCommand[], base: TargetConfig = baseC
 const baseCfg: TargetConfig = {
   id: "demo",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "Demo",
   task: "run the demo",
   agentInstructionFile: "CLAUDE.md",
@@ -56,7 +58,11 @@ const baseCfg: TargetConfig = {
 };
 
 function genCtx(files: Record<string, string>, cfg: TargetConfig = baseCfg): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 /** Plans on `files` and returns the repo contents after applying every change. */
@@ -127,6 +133,7 @@ function harness(
     adapter: unusedAdapter,
     run: fakeRunner(scripted, calls),
     readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       written.set(rel, content);
       return `/repo/.work/${rel}`;

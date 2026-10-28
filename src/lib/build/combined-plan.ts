@@ -1,6 +1,7 @@
 import { BadRequestError } from "@/lib/api/errors";
 import { buildOrder } from "@/lib/build/recommend";
 import { getComponent, type ComponentName } from "@/lib/components/registry";
+import type { GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
@@ -44,16 +45,16 @@ function requireSettings(components: ComponentName[], cfg: TargetConfig): void {
 export async function composeBuildPlan(
   components: ComponentName[],
   cfg: TargetConfig,
-  readFile: (p: string) => Promise<string | null>,
+  ctx: GenCtx,
 ): Promise<BuildPlan> {
   const requested = buildOrder().filter((name) => components.includes(name));
   requireSettings(requested, cfg);
   const overlay = new Map<string, string>();
   const merged = new Map<string, FileChange>();
   const perComponent: BuildPlan["components"] = [];
-  const overlayRead = async (p: string) => overlay.get(p) ?? readFile(p);
+  const overlayRead = async (p: string) => overlay.get(p) ?? ctx.readFile(p);
   for (const name of requested) {
-    const plan = await getComponent(name).plan({ cfg, readFile: overlayRead });
+    const plan = await getComponent(name).plan({ ...ctx, readFile: overlayRead });
     for (const change of plan.changes) {
       const first = merged.get(change.path);
       merged.set(change.path, {

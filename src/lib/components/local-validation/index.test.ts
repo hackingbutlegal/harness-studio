@@ -20,6 +20,8 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 const baseCfg: TargetConfig = {
   id: "demo",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "Demo",
   task: "run the demo",
   agentInstructionFile: "CLAUDE.md",
@@ -42,7 +44,11 @@ const baseCfg: TargetConfig = {
 };
 
 function genCtx(files: Record<string, string>, cfg: TargetConfig = baseCfg): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 function genCtxWithInstruction(content: string): GenCtx {
@@ -93,6 +99,7 @@ function evalCtx(probes: ProbeResult[]): EvalCtx {
     adapter: scriptedAdapter(probes),
     run: shaRunner,
     readFile: readFrom(BUILT),
+    readTarget: readFrom(BUILT),
     writeWorkFile: async (rel) => `/repo/.work/${rel}`,
     now: () => new Date("2026-10-27T12:00:00.000Z"),
     agent: unavailableHost(),

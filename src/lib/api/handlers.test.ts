@@ -35,6 +35,8 @@ function cfgFor(id: string): TargetConfig {
   return {
     id,
     repoPath: join(workRoot, id),
+    studioPath: `${join(workRoot, id)}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "run the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -153,12 +155,13 @@ function fakeDeps(): HandlerDeps {
   };
 }
 
-function repoFile(targetId: string, rel: string): string | undefined {
-  return files.get(`${join(workRoot, targetId)}::${rel}`);
+/** A file under the target's studio folder, where every app write lands. */
+function studioFile(targetId: string, rel: string): string | undefined {
+  return files.get(`${join(workRoot, targetId)}_studio::${rel}`);
 }
 
-function setRepoFile(targetId: string, rel: string, content: string): void {
-  files.set(`${join(workRoot, targetId)}::${rel}`, content);
+function setStudioFile(targetId: string, rel: string, content: string): void {
+  files.set(`${join(workRoot, targetId)}_studio::${rel}`, content);
 }
 
 type Handlers = ReturnType<typeof createHandlers>;
@@ -172,9 +175,9 @@ async function planned(handlers: Handlers, body: unknown) {
 function seedBuilt(targetId: string): void {
   const block =
     "<!-- harness-studio:local-validation -->\nx\n<!-- /harness-studio:local-validation -->";
-  setRepoFile(targetId, "CLAUDE.md", `${block}\n`);
+  setStudioFile(targetId, "CLAUDE.md", `${block}\n`);
   for (const script of ["lab-up", "readiness", "stop"]) {
-    setRepoFile(targetId, `scripts/${script}.sh`, "#!/usr/bin/env bash\n");
+    setStudioFile(targetId, `scripts/${script}.sh`, "#!/usr/bin/env bash\n");
   }
 }
 
@@ -192,7 +195,9 @@ function jobIdOf(res: Awaited<ReturnType<ReturnType<typeof createHandlers>["hand
 beforeEach(async () => {
   workRoot = await mkdtemp(join(tmpdir(), "handlers-"));
   await mkdir(join(workRoot, "t"));
+  await mkdir(join(workRoot, "t_studio"));
   await mkdir(join(workRoot, "other"));
+  await mkdir(join(workRoot, "other_studio"));
   calls = [];
   files = new Map();
   configs = new Map([
@@ -300,6 +305,28 @@ describe("production writeConfig: repoPath", () => {
     await expect(confirm({ ...cfgFor("t"), repoPath: file })).rejects.toThrow(BadRequestError);
     await expect(stat(join(store(), ".harness-studio"))).rejects.toThrow();
   });
+
+  test("a studioPath other than the sibling _studio folder is a bad request", async () => {
+    const res = confirm({ ...cfgFor("t"), studioPath: join(workRoot, "elsewhere") });
+    await expect(res).rejects.toThrow(BadRequestError);
+    await expect(res).rejects.toThrow(`${join(workRoot, "t")}_studio`);
+    await expect(stat(join(store(), ".harness-studio"))).rejects.toThrow();
+  });
+
+  test("a file at the studio path is a bad request naming it", async () => {
+    await rm(join(workRoot, "t_studio"), { recursive: true });
+    await writeFile(join(workRoot, "t_studio"), "x", "utf8");
+    const res = confirm(cfgFor("t"));
+    await expect(res).rejects.toThrow(BadRequestError);
+    await expect(res).rejects.toThrow("move it aside");
+  });
+
+  test("a repo that is not a git checkout confirms and creates the studio folder", async () => {
+    await rm(join(workRoot, "t_studio"), { recursive: true });
+    expect(await confirm(cfgFor("t"))).toEqual({ stored: cfgFor("t"), notes: [] });
+    expect((await stat(join(workRoot, "t_studio", ".work"))).isDirectory()).toBe(true);
+    await expect(stat(join(workRoot, "t", ".work"))).rejects.toThrow();
+  });
 });
 
 const planBody = { targetId: "t", component: "local-validation" };
@@ -318,12 +345,12 @@ describe("handlePlan and handleApply", () => {
       refused: "unauthorized",
       reason: "no token",
     });
-    expect(repoFile("t", "CLAUDE.md")).toBeUndefined();
+    expect(studioFile("t", "CLAUDE.md")).toBeUndefined();
     expect(await handlers.handleApply(body, OK)).toMatchObject({ applied: expect.any(Array) });
   });
 
   test("plans with diffs, applies once, then the plan id is gone", async () => {
-    setRepoFile("t", "CLAUDE.md", "# Existing\n");
+    setStudioFile("t", "CLAUDE.md", "# Existing\n");
     const handlers = h();
     const plan = await planned(handlers, planBody);
     const paths = plan.changes.map((c) => c.path);
@@ -333,24 +360,24 @@ describe("handlePlan and handleApply", () => {
 
     const res = await handlers.handleApply({ targetId: "t", planId: plan.id }, OK);
     expect(res).toEqual({ applied: expect.arrayContaining(paths) });
-    expect(repoFile("t", "scripts/lab-up.sh")).toBeDefined();
-    expect(repoFile("t", "CLAUDE.md")).toContain("# Existing");
+    expect(studioFile("t", "scripts/lab-up.sh")).toBeDefined();
+    expect(studioFile("t", "CLAUDE.md")).toContain("# Existing");
 
     const again = await handlers.handleApply({ targetId: "t", planId: plan.id }, OK);
     expect(again).toEqual({ refused: plan.id, reason: "unknown plan id" });
   });
 
   test("a base-change refusal keeps the plan, so it applies once the base is restored", async () => {
-    setRepoFile("t", "CLAUDE.md", "# Base\n");
+    setStudioFile("t", "CLAUDE.md", "# Base\n");
     const handlers = h();
     const plan = await planned(handlers, planBody);
     const body = { targetId: "t", planId: plan.id };
-    setRepoFile("t", "CLAUDE.md", "# Edited meanwhile\n");
+    setStudioFile("t", "CLAUDE.md", "# Edited meanwhile\n");
     expect(await handlers.handleApply(body, OK)).toEqual({
       refused: "CLAUDE.md",
       reason: expect.stringContaining("changed since plan"),
     });
-    setRepoFile("t", "CLAUDE.md", "# Base\n");
+    setStudioFile("t", "CLAUDE.md", "# Base\n");
     expect(await handlers.handleApply(body, OK)).toMatchObject({ applied: expect.any(Array) });
   });
 });
@@ -387,7 +414,8 @@ describe("handlePlan and handleApply refusals", () => {
   test("a plan is refused when the target's repo path changed since planning", async () => {
     const handlers = h();
     const plan = await planned(handlers, planBody);
-    configs.set("t", { ...cfgFor("t"), repoPath: join(workRoot, "other") });
+    const moved = { repoPath: join(workRoot, "other"), studioPath: join(workRoot, "other_studio") };
+    configs.set("t", { ...cfgFor("t"), ...moved });
     const res = await handlers.handleApply({ targetId: "t", planId: plan.id }, OK);
     expect(res).toEqual({ refused: plan.id, reason: expect.stringContaining("plan again") });
     expect(calls.filter((c) => c.method === "writeRepoFile")).toEqual([]);
@@ -399,7 +427,11 @@ describe("handlePlan and handleApply refusals", () => {
       refused: "unauthorized",
       reason: "no token",
     });
-    const plan = await localValidation.plan({ cfg: cfgFor("t"), readFile: async () => null });
+    const plan = await localValidation.plan({
+      cfg: cfgFor("t"),
+      readFile: async () => null,
+      readTarget: async () => null,
+    });
     expect(await handlers.handleApply({ targetId: "t", planId: plan.id }, OK)).toEqual({
       refused: plan.id,
       reason: "unknown plan id",
@@ -409,8 +441,8 @@ describe("handlePlan and handleApply refusals", () => {
   test("diffs cover only changed paths; unchanged paths are listed", async () => {
     const handlers = h();
     const first = await planned(handlers, planBody);
-    for (const change of first.changes) setRepoFile("t", change.path, change.after);
-    setRepoFile("t", "scripts/stop.sh", "# edited\n");
+    for (const change of first.changes) setStudioFile("t", change.path, change.after);
+    setStudioFile("t", "scripts/stop.sh", "# edited\n");
     const second = await planned(handlers, planBody);
     expect(Object.keys(second.diffs)).toEqual(["scripts/stop.sh"]);
     expect(second.unchanged.toSorted()).toEqual(
@@ -462,7 +494,7 @@ describe("handleLab", () => {
     expect(job.state).toBe("done");
     expect(job.kind).toBe("lab-start");
     expect(calls).toContainEqual({ method: "adapter.start", args: ["t", recorded?.runId] });
-    expect(repoFile("t", ".work/lab-run.json")).toBeUndefined();
+    expect(studioFile("t", ".work/lab-run.json")).toBeUndefined();
   });
 
   test("start is refused while a run is already recorded", async () => {
@@ -547,7 +579,7 @@ describe("handleLab start and stop serialization", () => {
   });
 
   test("a lab-run.json committed to the repo is ignored", async () => {
-    setRepoFile("t", ".work/lab-run.json", JSON.stringify({ runId: "planted", startedAt: "x" }));
+    setStudioFile("t", ".work/lab-run.json", JSON.stringify({ runId: "planted", startedAt: "x" }));
     const res = await h().handleLab({ targetId: "t", action: "stop" }, OK);
     expect(res).toEqual({ refused: "t", reason: expect.stringContaining("no app-started run") });
     expect(calls.filter((c) => c.method === "adapter.stop")).toEqual([]);
@@ -569,8 +601,8 @@ describe("handleLab start and stop serialization", () => {
   test("start refuses a symlinked .work/jobs and starts nothing", async () => {
     const outside = join(workRoot, "outside");
     await mkdir(outside);
-    await mkdir(join(workRoot, "t", ".work"));
-    await symlink(outside, join(workRoot, "t", ".work", "jobs"));
+    await mkdir(join(workRoot, "t_studio", ".work"));
+    await symlink(outside, join(workRoot, "t_studio", ".work", "jobs"));
     await expect(h().handleLab({ targetId: "t", action: "start" }, OK)).rejects.toThrow(
       ".work/jobs",
     );
@@ -605,7 +637,7 @@ describe("handleEvaluate", () => {
     seedBuilt("t");
     const r = await h().handleEvaluate(body, OK);
     if ("refused" in r) throw new Error(`refused: ${r.reason}`);
-    const workDir = join(workRoot, "t", ".work");
+    const workDir = join(workRoot, "t_studio", ".work");
     expect(r.state).toBe("established");
     expect(r.evidencePaths).toEqual([
       join(workDir, "results", "local-validation.json"),
@@ -617,15 +649,15 @@ describe("handleEvaluate", () => {
     const stored = written.args[1] as ResultRecord;
     expect(stored.state).toBe("established");
     expect(stored.evidencePaths).toEqual([join(workDir, "setup-record.md")]);
-    expect(repoFile("t", ".work/setup-record.md")).toContain("# local-validation");
+    expect(studioFile("t", ".work/setup-record.md")).toContain("# local-validation");
     expect((await stat(join(workDir, "results"))).isDirectory()).toBe(true);
   });
 
   test("refuses a symlinked .work/results before writing anything", async () => {
     const outside = join(workRoot, "outside");
     await mkdir(outside);
-    await mkdir(join(workRoot, "t", ".work"));
-    await symlink(outside, join(workRoot, "t", ".work", "results"));
+    await mkdir(join(workRoot, "t_studio", ".work"));
+    await symlink(outside, join(workRoot, "t_studio", ".work", "results"));
     await expect(h().handleEvaluate(body, OK)).rejects.toThrow(".work/results");
     expect(calls.filter((c) => c.method === "writeResult" || c.method === "writeRepoFile")).toEqual(
       [],
@@ -648,167 +680,36 @@ describe("handleEvaluate", () => {
 
 describe("production writeConfig: mirror", () => {
   let store: string;
-  let repo: string;
+  let studio: string;
   let victim: string;
 
   beforeEach(async () => {
     store = join(workRoot, "store");
-    repo = join(workRoot, "t");
+    studio = join(workRoot, "t_studio");
     victim = join(workRoot, "victim.txt");
     await writeFile(victim, "precious\n", "utf8");
-    await mkdir(join(repo, ".work"));
+    await mkdir(join(studio, ".work"));
   });
 
   const prod = (run: Runner = fakeRunner) =>
     createHandlers({ ...createProductionDeps(store), run });
 
   test("a planted .work/harness-studio.json.tmp symlink is never written through", async () => {
-    await symlink(victim, join(repo, ".work", "harness-studio.json.tmp"));
+    await symlink(victim, join(studio, ".work", "harness-studio.json.tmp"));
     const res = await prod().handleConfirm({ confirm: cfgFor("t") }, OK);
     expect(res).toMatchObject({ stored: cfgFor("t") });
     expect(await readFile(victim, "utf8")).toBe("precious\n");
-    const mirror = await readFile(join(repo, ".work", "harness-studio.json"), "utf8");
+    const mirror = await readFile(join(studio, ".work", "harness-studio.json"), "utf8");
     expect(JSON.parse(mirror)).toEqual(cfgFor("t"));
   });
 
   test("a symlinked mirror is refused naming the path, and its target is unchanged", async () => {
-    await symlink(victim, join(repo, ".work", "harness-studio.json.tmp"));
-    await symlink(victim, join(repo, ".work", "harness-studio.json"));
+    await symlink(victim, join(studio, ".work", "harness-studio.json.tmp"));
+    await symlink(victim, join(studio, ".work", "harness-studio.json"));
     await expect(prod().handleConfirm({ confirm: cfgFor("t") }, OK)).rejects.toThrow(
       ".work/harness-studio.json",
     );
     expect(await readFile(victim, "utf8")).toBe("precious\n");
-  });
-});
-
-describe("production writeConfig: .work/ git exclude", () => {
-  let store: string;
-  let repo: string;
-  let gitCalls: string[][];
-
-  beforeEach(async () => {
-    store = join(workRoot, "store");
-    repo = join(workRoot, "t");
-    gitCalls = [];
-    await mkdir(join(repo, ".git", "info"), { recursive: true });
-  });
-
-  function gitPathRunner(reported: string): Runner {
-    return async (cmd, args) => {
-      if (cmd !== "git") return { code: 1, stdout: "", stderr: `no ${cmd}` };
-      gitCalls.push(args);
-      return { code: 0, stdout: `${reported}\n`, stderr: "" };
-    };
-  }
-
-  const confirm = (run: Runner) =>
-    createHandlers({ ...createProductionDeps(store), run }).handleConfirm(
-      { confirm: cfgFor("t") },
-      OK,
-    );
-  const excludePath = () => join(repo, ".git", "info", "exclude");
-
-  test("appends .work/ once; a second confirm leaves the file untouched", async () => {
-    await writeFile(excludePath(), "# patterns\n*.log", "utf8");
-    expect(await confirm(gitPathRunner(".git/info/exclude"))).toMatchObject({ notes: [] });
-    expect(await readFile(excludePath(), "utf8")).toBe("# patterns\n*.log\n.work/\n");
-    expect(gitCalls[0]).toEqual([
-      "-C",
-      repo,
-      "-c",
-      "core.fsmonitor=false",
-      "rev-parse",
-      "--git-path",
-      "info/exclude",
-    ]);
-    const before = await stat(excludePath());
-    await confirm(gitPathRunner(".git/info/exclude"));
-    expect(await readFile(excludePath(), "utf8")).toBe("# patterns\n*.log\n.work/\n");
-    expect((await stat(excludePath())).ino).toBe(before.ino);
-  });
-
-  test.each([".work", "/.work/", "  .work/  "])("an existing %j line is kept as is", async (l) => {
-    await writeFile(excludePath(), `${l}\n`, "utf8");
-    await confirm(gitPathRunner(".git/info/exclude"));
-    expect(await readFile(excludePath(), "utf8")).toBe(`${l}\n`);
-  });
-
-  test("creates the exclude file when git reports it but it does not exist", async () => {
-    await confirm(gitPathRunner(".git/info/exclude"));
-    expect(await readFile(excludePath(), "utf8")).toBe(".work/\n");
-  });
-});
-
-describe("production writeConfig: .work/ git exclude refusals", () => {
-  let store: string;
-  let repo: string;
-
-  beforeEach(async () => {
-    store = join(workRoot, "store");
-    repo = join(workRoot, "t");
-    await mkdir(join(repo, ".git", "info"), { recursive: true });
-  });
-
-  function gitPathRunner(reported: string): Runner {
-    return async (cmd) =>
-      cmd === "git"
-        ? { code: 0, stdout: `${reported}\n`, stderr: "" }
-        : { code: 1, stdout: "", stderr: `no ${cmd}` };
-  }
-
-  const confirm = (run: Runner) =>
-    createHandlers({ ...createProductionDeps(store), run }).handleConfirm(
-      { confirm: cfgFor("t") },
-      OK,
-    );
-  const excludePath = () => join(repo, ".git", "info", "exclude");
-
-  test("a symlinked exclude file is refused and its target is unchanged", async () => {
-    const victim = join(workRoot, "victim");
-    await writeFile(victim, "precious\n", "utf8");
-    await symlink(victim, excludePath());
-    await expect(confirm(gitPathRunner(".git/info/exclude"))).rejects.toThrow(
-      `${excludePath()}: it is a symlink`,
-    );
-    expect(await readFile(victim, "utf8")).toBe("precious\n");
-  });
-
-  test("a symlinked info/ directory is refused and nothing is created through it", async () => {
-    const outside = join(workRoot, "outside-info");
-    await mkdir(outside);
-    await rm(join(repo, ".git", "info"), { recursive: true });
-    await symlink(outside, join(repo, ".git", "info"));
-    await expect(confirm(gitPathRunner(".git/info/exclude"))).rejects.toThrow("is a symlink");
-    await expect(stat(join(outside, "exclude"))).rejects.toThrow();
-  });
-
-  test("an exclude path outside the repo is refused when .git is a directory", async () => {
-    const outside = join(workRoot, "elsewhere", "info");
-    await mkdir(outside, { recursive: true });
-    await expect(confirm(gitPathRunner(join(outside, "exclude")))).rejects.toThrow(
-      "resolves outside the repo",
-    );
-    await expect(stat(join(outside, "exclude"))).rejects.toThrow();
-  });
-
-  test("a worktree's .git file makes git's reported exclude path authoritative", async () => {
-    const common = join(workRoot, "main-git", "info");
-    await mkdir(common, { recursive: true });
-    await rm(join(repo, ".git"), { recursive: true });
-    await writeFile(join(repo, ".git"), `gitdir: ${join(workRoot, "main-git")}\n`, "utf8");
-    await confirm(gitPathRunner(join(common, "exclude")));
-    expect(await readFile(join(common, "exclude"), "utf8")).toBe(".work/\n");
-  });
-
-  test("a non-git directory still confirms, with a note to add .work/ by hand", async () => {
-    const res = await confirm(fakeRunner);
-    expect(res).toEqual({
-      stored: cfgFor("t"),
-      notes: ["not a git repository: add .work/ to your ignore rules by hand"],
-    });
-    expect(await readFile(join(store, ".harness-studio", "targets", "t.json"), "utf8")).toContain(
-      '"id": "t"',
-    );
   });
 });
 
@@ -831,22 +732,22 @@ describe("handleBuildPlan and handleBuildApply", () => {
     const plan = await plannedBuild(handlers);
     expect(plan.components.map((c) => c.component)).toEqual(["hooks", "telemetry"]);
     expect(plan.diffs["CLAUDE.md"]).toContain("harness-studio:telemetry");
-    expect(repoFile("t", "CLAUDE.md")).toBeUndefined();
+    expect(studioFile("t", "CLAUDE.md")).toBeUndefined();
 
     const res = await handlers.handleBuildApply({ targetId: "t", planId: plan.id }, OK);
     expect(res).toEqual({ applied: expect.arrayContaining(["CLAUDE.md"]) });
-    expect(repoFile("t", "CLAUDE.md")).toContain("harness-studio:hooks");
+    expect(studioFile("t", "CLAUDE.md")).toContain("harness-studio:hooks");
   });
 
   test("a file edited after the preview refuses the whole build and writes nothing", async () => {
-    setRepoFile("t", "CLAUDE.md", "# Base\n");
+    setStudioFile("t", "CLAUDE.md", "# Base\n");
     const handlers = h();
     const plan = await plannedBuild(handlers);
-    setRepoFile("t", "CLAUDE.md", "# Edited meanwhile\n");
+    setStudioFile("t", "CLAUDE.md", "# Edited meanwhile\n");
     const res = await handlers.handleBuildApply({ targetId: "t", planId: plan.id }, OK);
     expect(res).toEqual({ refused: "CLAUDE.md", reason: expect.stringContaining("CLAUDE.md") });
-    expect(repoFile("t", "CLAUDE.md")).toBe("# Edited meanwhile\n");
-    expect(repoFile("t", ".claude/settings.json")).toBeUndefined();
+    expect(studioFile("t", "CLAUDE.md")).toBe("# Edited meanwhile\n");
+    expect(studioFile("t", ".claude/settings.json")).toBeUndefined();
   });
 
   test("unauthorized plan and apply are refused", async () => {

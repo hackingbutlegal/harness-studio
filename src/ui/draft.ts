@@ -1,9 +1,12 @@
 import { exampleSettings } from "@/lib/components/local-validation/guide";
+import { studioPathFor } from "@/lib/config/studio";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 
 const CONFIG_KEYS = [
   "id",
   "repoPath",
+  "studioPath",
+  "usage",
   "label",
   "agentInstructionFile",
   "hooksFile",
@@ -46,6 +49,8 @@ export function draftToConfig(draft: DraftConfig, repoPath: string): Record<stri
   const filled: Record<string, unknown> = {
     id: idFromRepoPath(repoPath),
     repoPath,
+    studioPath: studioPathFor(repoPath),
+    usage: "run-from-studio",
     commandAllowlist: [],
     readiness: [],
   };

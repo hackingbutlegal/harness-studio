@@ -23,6 +23,8 @@ function cfgFor(repoPath: string): TargetConfig {
   return {
     id: "t",
     repoPath,
+    studioPath: `${repoPath}_studio`,
+    usage: "run-from-studio",
     label: "Target",
     task: "Do the thing",
     agentInstructionFile: "CLAUDE.md",

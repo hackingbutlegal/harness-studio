@@ -35,6 +35,8 @@ function cfgWith(entry: MemoryConfig | undefined): TargetConfig {
   return {
     id: "demo",
     repoPath,
+    studioPath: `${repoPath}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: TASK,
     agentInstructionFile: "CLAUDE.md",
@@ -48,11 +50,19 @@ function cfgWith(entry: MemoryConfig | undefined): TargetConfig {
 }
 
 function genCtx(files: Record<string, string>, entry: MemoryConfig = {}): GenCtx {
-  return { cfg: cfgWith(entry), readFile: async (p) => files[p] ?? null };
+  return {
+    cfg: cfgWith(entry),
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 function unconfigured(files: Record<string, string>): GenCtx {
-  return { cfg: cfgWith(undefined), readFile: async (p) => files[p] ?? null };
+  return {
+    cfg: cfgWith(undefined),
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 type Files = Record<string, string>;
@@ -86,6 +96,7 @@ function world(files: Files, agent: AgentHost, entry: MemoryConfig = {}): World 
     },
     run: gitRunner,
     readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       written[rel] = content;
       return join(repoPath, ".work", rel);

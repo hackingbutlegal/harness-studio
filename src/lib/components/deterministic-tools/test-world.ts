@@ -22,6 +22,8 @@ export function cfgWith(settings: DeterministicToolsConfig | undefined): TargetC
   return {
     id: "demo",
     repoPath: "/repo",
+    studioPath: "/repo_studio",
+    usage: "run-from-studio",
     label: "Demo",
     task: "inventory process and raw SQL calls",
     agentInstructionFile: "CLAUDE.md",
@@ -157,7 +159,11 @@ function runnerFor(world: World): Runner {
 }
 
 export function genCtx(files: Record<string, string>, cfg = cfgWith(SETTINGS)): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 /** A repo with SOURCES tracked and, unless `built` is false, the plan applied. */
@@ -195,6 +201,7 @@ export function evalCtx(world: World, cfg = cfgWith(SETTINGS)): EvalCtx {
     },
     run: runnerFor(world),
     readFile: async (p) => world.files[p] ?? null,
+    readTarget: async (p) => world.files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       world.written[rel] = content;
       return `/repo/.work/${rel}`;

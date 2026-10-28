@@ -74,7 +74,7 @@ export async function runSettingsProposal(
   }
   const host = createAgentHost(deps.agentRunner, deps.claudeAvailability, policyFromConfig(cfg));
   const model = modelFor(host.policy, APP_TASK_TYPES.settingsProposal);
-  await deps.ensureRepoDir(cfg.repoPath, ".work/jobs");
+  await deps.ensureRepoDir(cfg.studioPath, ".work/jobs");
   const holder = { id: "" };
   const fn = proposalJob(deps, cfg, host, {
     component: getComponent(component),
@@ -82,7 +82,7 @@ export async function runSettingsProposal(
     maxBudgetUsd: DEFAULT_BUDGET_USD,
     jobId: () => holder.id,
   });
-  const target = { id: busyKey(cfg.id, component), repoPath: cfg.repoPath };
+  const target = { id: busyKey(cfg.id, component), studioPath: cfg.studioPath };
   holder.id = startTracked(deps.jobs, target, PROPOSAL_JOB_KIND, fn, busyMap(BUSY_KEY));
   return { jobId: holder.id, detail: `${PROPOSAL_JOB_KIND} job ${holder.id} running` };
 }

@@ -9,6 +9,7 @@ import { composeBuildPlan } from "@/lib/build/combined-plan";
 import { getComponent } from "@/lib/components/registry";
 import { EXAMPLE_CONFIG as HOOKS } from "@/lib/components/hooks/config";
 import { EXAMPLE_CONFIG as TELEMETRY } from "@/lib/components/telemetry/config";
+import type { GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { applyPlan } from "@/lib/generation/apply";
 
@@ -26,6 +27,8 @@ function cfg(components: TargetConfig["components"]): TargetConfig {
   return {
     id: "demo",
     repoPath: repo,
+    studioPath: `${repo}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "run the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -51,11 +54,15 @@ async function write(p: string, s: string): Promise<void> {
   await writeFile(join(repo, p), s);
 }
 
+function ctxOf(cfg: TargetConfig): GenCtx {
+  return { cfg, readFile: read, readTarget: read };
+}
+
 describe("composeBuildPlan", () => {
   const both = { hooks: HOOKS, telemetry: TELEMETRY };
 
   test("stacks two components' blocks in one CLAUDE.md change", async () => {
-    const plan = await composeBuildPlan(["telemetry", "hooks"], cfg(both), read);
+    const plan = await composeBuildPlan(["telemetry", "hooks"], cfg(both), ctxOf(cfg(both)));
     const claude = plan.changes.filter((c) => c.path === "CLAUDE.md");
     expect(claude).toHaveLength(1);
     expect(claude[0]?.before).toBeNull();
@@ -68,27 +75,29 @@ describe("composeBuildPlan", () => {
 
   test("keeps the on-disk content as before for a shared file", async () => {
     await write("CLAUDE.md", "# Existing\n");
-    const plan = await composeBuildPlan(["hooks", "telemetry"], cfg(both), read);
+    const plan = await composeBuildPlan(["hooks", "telemetry"], cfg(both), ctxOf(cfg(both)));
     expect(plan.changes.find((c) => c.path === "CLAUDE.md")?.before).toBe("# Existing\n");
   });
 
   test("refuses a requested component without saved settings, naming it", async () => {
     const config = cfg({ telemetry: TELEMETRY });
-    const error = await composeBuildPlan(["hooks", "telemetry"], config, read).catch((e) => e);
+    const error = await composeBuildPlan(["hooks", "telemetry"], config, ctxOf(config)).catch(
+      (e) => e,
+    );
     expect(error).toBeInstanceOf(BadRequestError);
     expect(String(error.message)).toContain("hooks");
-    await expect(composeBuildPlan(["telemetry"], config, read)).resolves.toMatchObject({
+    await expect(composeBuildPlan(["telemetry"], config, ctxOf(config))).resolves.toMatchObject({
       components: [{ component: "telemetry" }],
     });
   });
 
   test("applying the plan leaves nothing missing for either component", async () => {
     const config = cfg(both);
-    const plan = await composeBuildPlan(["hooks", "telemetry"], config, read);
+    const plan = await composeBuildPlan(["hooks", "telemetry"], config, ctxOf(config));
     const result = await applyPlan(plan, read, write);
     expect(result).toMatchObject({ applied: expect.any(Array) });
     for (const name of ["hooks", "telemetry"] as const) {
-      expect(await getComponent(name).missing({ cfg: config, readFile: read })).toEqual([]);
+      expect(await getComponent(name).missing(ctxOf(config))).toEqual([]);
     }
   });
 });

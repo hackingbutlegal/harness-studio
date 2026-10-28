@@ -91,6 +91,7 @@ describe("buildArgv", () => {
     const argv = buildArgv(
       request({
         settings: {},
+        addDirs: ["/code/app"],
         safeMode: true,
         restricted: true,
         jsonSchema: {},
@@ -102,6 +103,8 @@ describe("buildArgv", () => {
     expect(argv.slice(BASE_ARGV.length)).toEqual([
       "--settings",
       "{}",
+      "--add-dir",
+      "/code/app",
       "--safe-mode",
       "--restricted",
       "--json-schema",

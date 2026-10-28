@@ -119,7 +119,7 @@ export function compareJob(
   baseline: BaselineRecord,
 ): JobFn {
   return async (emit, signal) => {
-    const hooksText = await deps.readRepoFile(cfg.repoPath, cfg.hooksFile);
+    const hooksText = await deps.readRepoFile(cfg.studioPath, cfg.hooksFile);
     const { settings, used } = harnessSettings(hooksText, cfg.hooksFile);
     emit(`re-running the baseline survey with ${baseline.model_requested}; settings: ${used}`);
     const request = surveyRequest(cfg, {

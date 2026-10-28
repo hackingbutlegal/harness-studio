@@ -21,6 +21,8 @@ export function cfgWith(settings: SkillsConfig | undefined): TargetConfig {
   return {
     id: "demo",
     repoPath: "/repo",
+    studioPath: "/repo_studio",
+    usage: "run-from-studio",
     label: "Demo",
     task: "review a suspected finding",
     agentInstructionFile: "CLAUDE.md",
@@ -80,7 +82,11 @@ export type World = {
 };
 
 export function genCtx(files: Record<string, string>, cfg = cfgWith(SETTINGS)): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 function runnerFor(world: World): Runner {
@@ -130,6 +136,7 @@ export function evalCtx(world: World, cfg = cfgWith(SETTINGS), available = true)
       if (p.startsWith(".work/")) return world.written[p.slice(".work/".length)] ?? null;
       return world.files[p] ?? null;
     },
+    readTarget: async (p) => world.files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       world.written[rel] = content;
       return `/repo/.work/${rel}`;

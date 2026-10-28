@@ -8,7 +8,10 @@ import type { Runner } from "@/lib/evidence/git";
 /** Inputs for planning a component's generated files. `readFile` takes repo-relative paths. */
 export type GenCtx = {
   cfg: TargetConfig;
+  /** Reads a file under the studio folder, where generated files live; null when absent. */
   readFile: (p: string) => Promise<string | null>;
+  /** Reads a file under the target repo, which the app never writes; null when absent. */
+  readTarget: (p: string) => Promise<string | null>;
 };
 
 /** Inputs for evaluating a component against a live target; `readFile` takes repo paths. */
@@ -16,9 +19,12 @@ export type EvalCtx = {
   cfg: TargetConfig;
   adapter: Adapter;
   run: Runner;
+  /** Reads a file under the studio folder (generated files, `.work/`); null when absent. */
   readFile: (p: string) => Promise<string | null>;
+  /** Reads a file under the target repo, which the app never writes; null when absent. */
+  readTarget: (p: string) => Promise<string | null>;
   /**
-   * Writes evidence under `<repo>/.work/`. `rel` is relative to `.work/` (for example
+   * Writes evidence under `<studio>/.work/`. `rel` is relative to `.work/` (for example
    * `context/errors.raw.txt`); parent directories are created and symlinks are refused.
    * Returns the absolute path written.
    */

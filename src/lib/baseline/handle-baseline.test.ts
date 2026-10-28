@@ -41,6 +41,7 @@ const run: Runner = async (cmd, args, opts) => {
 
 let store: string;
 let repo: string;
+let studio: string;
 let requests: AgentRunRequest[];
 let clock: Date;
 let script: (req: AgentRunRequest) => FakeScript;
@@ -49,6 +50,8 @@ function config(): TargetConfig {
   return {
     id: "demo",
     repoPath: repo,
+    studioPath: `${repo}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "find input-handling flaws",
     agentInstructionFile: "CLAUDE.md",
@@ -108,13 +111,20 @@ async function started(deps: HandlerDeps, body: Record<string, unknown>): Promis
   return res.jobId;
 }
 
+/** Writes a file under the studio folder, where `.work/` lives. */
+async function putStudio(rel: string, content: string): Promise<void> {
+  await mkdir(join(studio, rel, ".."), { recursive: true });
+  await writeFile(join(studio, rel), content, "utf8");
+}
+
 async function readJson<T>(rel: string): Promise<T> {
-  return JSON.parse(await readFile(join(repo, rel), "utf8")) as T;
+  return JSON.parse(await readFile(join(studio, rel), "utf8")) as T;
 }
 
 beforeEach(async () => {
   store = await mkdtemp(join(tmpdir(), "hs-baseline-store-"));
   repo = await realpath(await mkdtemp(join(tmpdir(), "hs-baseline-repo-")));
+  studio = `${repo}_studio`;
   requests = [];
   clock = new Date("2026-10-27T12:00:00.000Z");
   script = defaultScript;
@@ -130,6 +140,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(store, { recursive: true, force: true });
   await rm(repo, { recursive: true, force: true });
+  await rm(studio, { recursive: true, force: true });
 });
 
 describe("handleBaseline capture", () => {
@@ -141,7 +152,7 @@ describe("handleBaseline capture", () => {
       purpose: "baseline",
       taskType: "baseline-survey",
       cwd: repo,
-      workDir: join(repo, ".work"),
+      workDir: join(studio, ".work"),
       model: "haiku",
       maxBudgetUsd: 0.5,
       tools: ["Read", "Glob", "Grep"],
@@ -157,7 +168,7 @@ describe("handleBaseline capture", () => {
 
   test("preserves the record, prompt, response and tool calls and hashes the record", async () => {
     await started(makeDeps(), { action: "capture", model: "sonnet", maxBudgetUsd: 1 });
-    const text = await readFile(join(repo, ".work/baseline/baseline.json"), "utf8");
+    const text = await readFile(join(studio, ".work/baseline/baseline.json"), "utf8");
     const record = JSON.parse(text) as BaselineRecord;
     expect(record).toMatchObject({
       captured_at: "2026-10-27T12:00:00.000Z",
@@ -175,11 +186,11 @@ describe("handleBaseline capture", () => {
     ]);
     expect(record.stream_path).toMatch(/\.work\/agent-runs\/.+\.jsonl$/);
     expect((await readResultHashes("demo", store))["baseline"]).toBe(sha256(text));
-    const prompt = await readFile(join(repo, ".work/baseline/prompt.md"), "utf8");
+    const prompt = await readFile(join(studio, ".work/baseline/prompt.md"), "utf8");
     expect(prompt).toBe(`${record.prompt}\n`);
-    const response = await readFile(join(repo, ".work/baseline/response.md"), "utf8");
+    const response = await readFile(join(studio, ".work/baseline/response.md"), "utf8");
     expect(response).toContain("## Input boundaries\n\n- src/server.ts handleRequest");
-    const calls = await readFile(join(repo, ".work/baseline/tool-calls.jsonl"), "utf8");
+    const calls = await readFile(join(studio, ".work/baseline/tool-calls.jsonl"), "utf8");
     expect(
       calls
         .trim()
@@ -192,12 +203,12 @@ describe("handleBaseline capture", () => {
 describe("handleBaseline inventory", () => {
   test("snapshots the harness inventory before the run", async () => {
     const block = "<!-- harness-studio:memory -->\nm\n<!-- /harness-studio:memory -->";
-    await put("CLAUDE.md", `# notes\n${block}\n<!-- harness-studio:broken -->\n`);
+    await putStudio("CLAUDE.md", `# notes\n${block}\n<!-- harness-studio:broken -->\n`);
     const hooks = { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "true" }] }] } };
-    await put(".claude/settings.json", JSON.stringify(hooks));
-    await put("threads/index.md", "# threads\n");
-    await put(".claude/skills/triage/SKILL.md", "x");
-    await put(".work/telemetry/ledger.jsonl", '{"a":1}\n{"a":2}\n');
+    await putStudio(".claude/settings.json", JSON.stringify(hooks));
+    await putStudio("threads/index.md", "# threads\n");
+    await putStudio(".claude/skills/triage/SKILL.md", "x");
+    await putStudio(".work/telemetry/ledger.jsonl", '{"a":1}\n{"a":2}\n');
     await started(makeDeps(), { action: "capture" });
     const record = await readJson<BaselineRecord>(".work/baseline/baseline.json");
     expect(record.inventory).toEqual({
@@ -309,7 +320,7 @@ describe("handleBaseline capture refusals", () => {
 describe("reading the baseline back", () => {
   test("ignores a planted baseline and refuses to compare against it", async () => {
     await started(makeDeps(), { action: "capture" });
-    const path = join(repo, ".work/baseline/baseline.json");
+    const path = join(studio, ".work/baseline/baseline.json");
     const record = JSON.parse(await readFile(path, "utf8")) as BaselineRecord;
     await writeFile(path, JSON.stringify({ ...record, cost_usd: 0 }), "utf8");
     const view = await targetView(makeDeps(), "demo");
@@ -327,7 +338,7 @@ describe("reading the baseline back", () => {
   });
 
   test("ignores a baseline file that was never hashed", async () => {
-    await put(".work/baseline/baseline.json", "{}");
+    await putStudio(".work/baseline/baseline.json", "{}");
     const view = await targetView(makeDeps(), "demo");
     expect(view.baseline).toMatchObject({ baseline: null, error: UNVERIFIED_BASELINE });
   });
@@ -385,7 +396,7 @@ describe("handleBaseline compare refusals", () => {
 describe("handleBaseline compare", () => {
   test("re-runs the same survey with the repo's hooks and records the differences", async () => {
     await started(makeDeps(), { action: "capture", maxBudgetUsd: 0.75 });
-    await put(".claude/settings.json", JSON.stringify(HOOKS));
+    await putStudio(".claude/settings.json", JSON.stringify(HOOKS));
     clock = new Date("2026-10-28T09:30:00.000Z");
     await started(makeDeps(), { action: "compare" });
     const [base, harnessed] = requests;
@@ -400,7 +411,7 @@ describe("handleBaseline compare", () => {
     });
     expect(harnessed?.settings).toEqual({ hooks: HOOKS.hooks });
     const rel = ".work/baseline/comparison-2026-10-28T09-30-00.000Z.json";
-    const text = await readFile(join(repo, rel), "utf8");
+    const text = await readFile(join(studio, rel), "utf8");
     const record = JSON.parse(text) as ComparisonRecord;
     expect(record).toMatchObject({
       baseline_captured_at: "2026-10-27T12:00:00.000Z",
@@ -430,7 +441,7 @@ describe("handleBaseline compare", () => {
 
   test("runs without settings when the hooks file is invalid", async () => {
     await started(makeDeps(), { action: "capture" });
-    await put(".claude/settings.json", JSON.stringify({ hooks: { SessionStart: "nope" } }));
+    await putStudio(".claude/settings.json", JSON.stringify({ hooks: { SessionStart: "nope" } }));
     await started(makeDeps(), { action: "compare" });
     expect(requests[1]?.settings).toBeUndefined();
     const view = await targetView(makeDeps(), "demo");

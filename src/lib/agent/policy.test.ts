@@ -18,6 +18,8 @@ import type { TargetConfig } from "@/lib/config/target-config";
 const CFG: TargetConfig = {
   id: "demo",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "Demo",
   task: "run the demo",
   agentInstructionFile: "CLAUDE.md",

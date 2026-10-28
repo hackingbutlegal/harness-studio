@@ -14,6 +14,8 @@ import {
 const CONFIG: TargetConfig = {
   id: "t",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "T",
   task: "task",
   agentInstructionFile: "CLAUDE.md",

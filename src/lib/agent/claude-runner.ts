@@ -137,6 +137,7 @@ export function buildArgv(req: AgentRunRequest): string[] {
     "",
   ];
   if (req.settings !== undefined) argv.push("--settings", JSON.stringify(req.settings));
+  if (req.addDirs !== undefined && req.addDirs.length > 0) argv.push("--add-dir", ...req.addDirs);
   if (req.safeMode === true) argv.push("--safe-mode");
   if (req.restricted === true) argv.push("--restricted");
   if (req.jsonSchema !== undefined) argv.push("--json-schema", JSON.stringify(req.jsonSchema));

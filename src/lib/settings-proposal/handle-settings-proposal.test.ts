@@ -40,6 +40,7 @@ const GOOD_ENVELOPE = {
 
 let store: string;
 let repo: string;
+let studio: string;
 let requests: AgentRunRequest[];
 let script: (req: AgentRunRequest) => FakeScript;
 
@@ -47,6 +48,8 @@ function config(): TargetConfig {
   return {
     id: "demo",
     repoPath: repo,
+    studioPath: `${repo}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "find input handling flaws",
     agentInstructionFile: "CLAUDE.md",
@@ -103,12 +106,13 @@ async function expectViewsShow(deps: HandlerDeps, jobId: string): Promise<void> 
 }
 
 async function record(component = "hooks"): Promise<ProposalRecord> {
-  return JSON.parse(await readFile(join(repo, recordFile(component as "hooks")), "utf8"));
+  return JSON.parse(await readFile(join(studio, recordFile(component as "hooks")), "utf8"));
 }
 
 beforeEach(async () => {
   store = await mkdtemp(join(tmpdir(), "hs-proposal-store-"));
   repo = await realpath(await mkdtemp(join(tmpdir(), "hs-proposal-repo-")));
+  studio = `${repo}_studio`;
   requests = [];
   script = () => ({ structuredOutput: GOOD_ENVELOPE, costUsd: 0.21 });
   await git("init", "-q");
@@ -124,6 +128,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(store, { recursive: true, force: true });
   await rm(repo, { recursive: true, force: true });
+  await rm(studio, { recursive: true, force: true });
 });
 
 describe("handleSettingsProposal", () => {
@@ -168,7 +173,7 @@ describe("handleSettingsProposal", () => {
     });
     expect(rec.sources["/job"]).toBe("agent");
     for (const file of ["prompt.md", "response.json", "tool-calls.jsonl", "code-graph.txt"]) {
-      await readFile(join(repo, ".work/settings-proposal/hooks", file), "utf8");
+      await readFile(join(studio, ".work/settings-proposal/hooks", file), "utf8");
     }
     await expectViewsShow(deps, jobId);
   });
@@ -292,7 +297,7 @@ describe("handleSettingsProposal refusals and trust", () => {
     await writeFakeIndex(repo);
     const { deps } = makeDeps();
     await propose(deps);
-    const path = join(repo, recordFile("hooks"));
+    const path = join(studio, recordFile("hooks"));
     await writeFile(
       path,
       (await readFile(path, "utf8")).replace('"valid": true', '"valid": false'),

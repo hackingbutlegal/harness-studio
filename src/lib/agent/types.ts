@@ -24,8 +24,10 @@ export interface AgentRunRequest {
   taskType: string;
   /** Working directory for the run; usually the target repo, sometimes a sandbox under it. */
   cwd: string;
-  /** Absolute path of the target's `.work` directory, where the stream and ledger land. */
+  /** Absolute path of the studio folder's `.work` directory, where the stream and ledger land. */
   workDir: string;
+  /** `--add-dir`: extra directories the file tools may reach, for example the target repo. */
+  addDirs?: readonly string[];
   prompt: string;
   model: ModelAlias;
   maxBudgetUsd: number;
@@ -39,7 +41,7 @@ export interface AgentRunRequest {
    * auth. Used for the baseline only. `--bare` is not used: it refuses an OAuth login.
    */
   safeMode?: boolean;
-  /** `--restricted`: no command or network tools; file tools confined to `cwd`. */
+  /** `--restricted`: no command or network tools; file tools confined to `cwd` and `addDirs`. */
   restricted?: boolean;
   /** `--json-schema`: the result must be an object matching this schema. */
   jsonSchema?: Record<string, unknown>;

@@ -52,12 +52,15 @@ const run: Runner = async (cmd, args, opts) => {
 
 let store: string;
 let repo: string;
+let studio: string;
 let deps: HandlerDeps;
 
 function config(): TargetConfig {
   return {
     id: "demo",
     repoPath: repo,
+    studioPath: `${repo}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "validate locally",
     agentInstructionFile: "CLAUDE.md",
@@ -80,7 +83,7 @@ async function onboardAndBuildValidation(): Promise<void> {
 }
 
 function resultPath(): string {
-  return join(repo, ".work", "results", "local-validation.json");
+  return join(studio, ".work", "results", "local-validation.json");
 }
 
 function plantedRecord() {
@@ -100,6 +103,7 @@ function plantedRecord() {
 beforeEach(async () => {
   store = await mkdtemp(join(tmpdir(), "hs-views-store-"));
   repo = await realpath(await mkdtemp(join(tmpdir(), "hs-views-repo-")));
+  studio = `${repo}_studio`;
   await defaultRunner("git", ["-C", repo, "init", "-q"]);
   deps = {
     ...createProductionDeps(store),
@@ -162,7 +166,7 @@ describe("targetView", () => {
 
   test("does not trust a result file the app did not write", async () => {
     await onboardAndBuildValidation();
-    await mkdir(join(repo, ".work", "results"), { recursive: true });
+    await mkdir(join(studio, ".work", "results"), { recursive: true });
     const planted = { ...plantedRecord(), state: "established" };
     await writeFile(resultPath(), JSON.stringify(planted), "utf8");
     const lv = (await targetView(deps, "demo")).components[0];
@@ -201,7 +205,7 @@ describe("evaluateAll", () => {
       dependents: ["telemetry", "model-routing", "security-boundaries"],
     });
     expect(report.topGap?.gap).toMatch(/^not built/);
-    expect(report.reportPath).toBe(join(repo, ".work", "evaluation-2026-10-27.md"));
+    expect(report.reportPath).toBe(join(studio, ".work", "evaluation-2026-10-27.md"));
     const md = await readFile(report.reportPath, "utf8");
     expect(md).toContain("| Local Validation | blocked |");
     const view = await targetView(deps, "demo");
@@ -251,7 +255,7 @@ describe("evaluateAll", () => {
 describe("workFile", () => {
   test("reads a .work file and truncates a large one", async () => {
     await onboardAndBuildValidation();
-    await writeFile(join(repo, ".work", "big.txt"), "x".repeat(MAX_FILE_CHARS + 5), "utf8");
+    await writeFile(join(studio, ".work", "big.txt"), "x".repeat(MAX_FILE_CHARS + 5), "utf8");
     const small = await workFile(deps, "demo", ".work/setup-record.md");
     expect(small.truncated).toBe(false);
     const big = await workFile(deps, "demo", ".work/big.txt");
@@ -269,16 +273,16 @@ describe("workFile", () => {
 
   test("refuses a path through a symlinked directory inside .work/", async () => {
     await onboardAndBuildValidation();
-    await symlink(join(repo, ".git"), join(repo, ".work", "x"));
+    await symlink(join(repo, ".git"), join(studio, ".work", "x"));
     await expect(workFile(deps, "demo", ".work/x/config")).rejects.toThrow(/x is a symlink/);
   });
 
   test("evidence writes refuse a symlinked directory inside .work/", async () => {
     await onboardAndBuildValidation();
-    await symlink(join(repo, ".git"), join(repo, ".work", "x"));
+    await symlink(join(repo, ".git"), join(studio, ".work", "x"));
     const ctx = evalContext(deps, config());
     await expect(ctx.writeWorkFile("x/hooks/a.sh", "x")).rejects.toThrow(/x is a symlink/);
-    await expect(ctx.writeWorkFile("ok/a.txt", "x")).resolves.toBe(join(repo, ".work/ok/a.txt"));
+    await expect(ctx.writeWorkFile("ok/a.txt", "x")).resolves.toBe(join(studio, ".work/ok/a.txt"));
   });
 
   test("answers a missing file with NotFoundError", async () => {
@@ -366,7 +370,7 @@ describe("baseline in the views", () => {
     expect(result.baseline).toMatch(
       /components unchanged since the baseline|Local Validation: at baseline/,
     );
-    const report = await readFile(join(repo, ".work", "evaluation-2026-10-27.md"), "utf8");
+    const report = await readFile(join(studio, ".work", "evaluation-2026-10-27.md"), "utf8");
     expect(report).toMatch(
       /- baseline captured 2026-10-27 at revision \S+ \(revision comparison unknown\)/,
     );

@@ -6,13 +6,13 @@
  * Handlers refuse an unauthorized caller with `{ refused: "unauthorized", reason }` rather
  * than throwing. An invalid body throws `BadRequestError`; a library failure throws `Error`.
  */
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
 import { z } from "zod";
 
 import { BadRequestError, NotFoundError, parseBody } from "@/lib/api/errors";
-import { excludeWorkDir } from "@/lib/api/git-exclude";
 import { LAB_ACTIONS, runLab } from "@/lib/api/lab";
 import {
   assertNoSymlinkParts,
@@ -22,6 +22,7 @@ import {
   workRelPath,
   writeRepoFile,
 } from "@/lib/api/repo-fs";
+import { genContext } from "@/lib/api/gen-context";
 import { composeHandle } from "@/lib/adapters/compose-adapter";
 import { claudeAvailability, claudeRunner } from "@/lib/agent/claude-runner";
 import { createAgentHost, policyFromConfig } from "@/lib/agent/policy";
@@ -49,6 +50,8 @@ import {
   targetConfigSchema,
   type TargetConfig,
 } from "@/lib/config/target-config";
+import { studioDirProblem } from "@/lib/api/studio-dir";
+import { studioPathProblem } from "@/lib/config/studio";
 import { defaultRunner, targetRevision, type Runner } from "@/lib/evidence/git";
 import {
   renderEvidenceMarkdown,
@@ -72,10 +75,10 @@ export interface HandlerDeps {
   readConfig: (targetId: string) => Promise<TargetConfig>;
   listTargetIds: () => Promise<string[]>;
   /**
-   * Stores a confirmed config: the authoritative copy, its repo mirror and the `.work/`
-   * exclude entry. Returns notes for the user (empty when nothing needs their attention).
+   * Stores a confirmed config: the studio folder and its `.work/`, the authoritative copy and
+   * the mirror under the studio folder. Returns notes for the user (empty when none).
    */
-  writeConfig: (cfg: TargetConfig, run: Runner) => Promise<string[]>;
+  writeConfig: (cfg: TargetConfig) => Promise<string[]>;
   detect: (repoPath: string, run: Runner) => Promise<DraftConfig>;
   readRepoFile: (repoPath: string, rel: string) => Promise<string | null>;
   writeRepoFile: (repoPath: string, rel: string, content: string) => Promise<void>;
@@ -116,7 +119,7 @@ export type { AutoBuildResult, BaselineResult, CodeGraphResult, SettingsProposal
 const MIRROR_FILE = ".work/harness-studio.json";
 const PLANS_KEY = Symbol.for("harness-studio.plans");
 
-type StoredPlan = { repoPath: string; plan: GenerationPlan | BuildPlan };
+type StoredPlan = { studioPath: string; plan: GenerationPlan | BuildPlan };
 type GlobalWithPlans = typeof globalThis & { [PLANS_KEY]?: Map<string, StoredPlan> };
 
 /**
@@ -165,6 +168,14 @@ function diffsOf(plan: GenerationPlan): { diffs: Record<string, string>; unchang
 }
 
 /** Refuses at confirm a config whose adapter is unknown or whose handle that adapter rejects. */
+/** Refuses a config whose studio folder is not the sibling `<repo-dir>_studio`. */
+function checkStudioPath(cfg: TargetConfig): void {
+  const problem = studioPathProblem(cfg.repoPath, cfg.studioPath);
+  if (problem !== undefined) {
+    throw new BadRequestError(`Invalid onboard confirm config: ${problem}`);
+  }
+}
+
 function checkOrchestration(deps: HandlerDeps, cfg: TargetConfig): void {
   try {
     deps.getAdapter(cfg.orchestration.adapter);
@@ -184,10 +195,10 @@ function storedPlanFor(cfg: TargetConfig, planId: string): StoredPlan | Refused 
   if (stored === undefined) {
     return { refused: planId, reason: "unknown plan id" };
   }
-  if (stored.repoPath !== cfg.repoPath) {
+  if (stored.studioPath !== cfg.studioPath) {
     const reason =
-      `plan was made for repo ${stored.repoPath}, but target ${cfg.id} now points at ` +
-      `${cfg.repoPath}; plan again`;
+      `plan was made for ${stored.studioPath}, but target ${cfg.id} now writes to ` +
+      `${cfg.studioPath}; plan again`;
     return { refused: planId, reason };
   }
   return stored;
@@ -195,17 +206,18 @@ function storedPlanFor(cfg: TargetConfig, planId: string): StoredPlan | Refused 
 
 /** Builds the live-evaluation context for one target. */
 export function evalContext(deps: HandlerDeps, cfg: TargetConfig): EvalCtx {
-  const { repoPath } = cfg;
+  const { repoPath, studioPath } = cfg;
   return {
     cfg,
     adapter: deps.getAdapter(cfg.orchestration.adapter),
     run: deps.run,
-    readFile: (p) => deps.readRepoFile(repoPath, p),
+    readFile: (p) => deps.readRepoFile(studioPath, p),
+    readTarget: (p) => deps.readRepoFile(repoPath, p),
     writeWorkFile: async (rel, content) => {
       const path = workRelPath(rel);
-      await deps.ensureRepoDir(repoPath, dirname(path));
-      await deps.writeRepoFile(repoPath, path, content);
-      return join(repoPath, path);
+      await deps.ensureRepoDir(studioPath, dirname(path));
+      await deps.writeRepoFile(studioPath, path, content);
+      return join(studioPath, path);
     },
     agent: createAgentHost(deps.agentRunner, deps.claudeAvailability, policyFromConfig(cfg)),
     now: deps.now,
@@ -227,12 +239,12 @@ export async function recordResult(
   evaluator: Component,
   record: ResultRecord,
 ): Promise<ResultRecord> {
-  await deps.ensureRepoDir(cfg.repoPath, ".work/results");
-  await deps.ensureRepoDir(cfg.repoPath, dirname(evaluator.evidenceFile));
-  const evidencePath = join(cfg.repoPath, evaluator.evidenceFile);
-  await deps.writeRepoFile(cfg.repoPath, evaluator.evidenceFile, renderEvidenceMarkdown(record));
+  await deps.ensureRepoDir(cfg.studioPath, ".work/results");
+  await deps.ensureRepoDir(cfg.studioPath, dirname(evaluator.evidenceFile));
+  const evidencePath = join(cfg.studioPath, evaluator.evidenceFile);
+  await deps.writeRepoFile(cfg.studioPath, evaluator.evidenceFile, renderEvidenceMarkdown(record));
   const stored = { ...record, evidencePaths: [...record.evidencePaths, evidencePath] };
-  const resultPath = await deps.writeResult(join(cfg.repoPath, ".work"), stored);
+  const resultPath = await deps.writeResult(join(cfg.studioPath, ".work"), stored);
   await deps.writeResultHash(cfg.id, record.component, sha256(serializeResult(stored)));
   return { ...stored, evidencePaths: [resultPath, ...stored.evidencePaths] };
 }
@@ -271,7 +283,7 @@ export async function evaluateAndRecord(
   cfg: TargetConfig,
   evaluator: Component,
 ): Promise<ResultRecord> {
-  await deps.ensureRepoDir(cfg.repoPath, ".work/results");
+  await deps.ensureRepoDir(cfg.studioPath, ".work/results");
   let record: ResultRecord;
   try {
     record = await evaluator.evaluate(evalContext(deps, cfg));
@@ -299,11 +311,11 @@ async function applyStored(
   const cfg = await configFor(deps, targetId);
   const stored = storedPlanFor(cfg, planId);
   if ("refused" in stored) return stored;
-  const { repoPath } = cfg;
+  const { studioPath } = cfg;
   const result = await applyPlan(
     stored.plan,
-    (p) => deps.readRepoFile(repoPath, p),
-    (p, s) => deps.writeRepoFile(repoPath, p, s),
+    (p) => deps.readRepoFile(studioPath, p),
+    (p, s) => deps.writeRepoFile(studioPath, p, s),
   );
   if ("applied" in result) planStore().delete(planKey(cfg.id, planId));
   return result;
@@ -361,11 +373,12 @@ export function createHandlers(deps: HandlerDeps) {
       const { confirm, replace } = parseBody(confirmBody, body, "onboard confirm");
       const cfg = parseBody(targetConfigSchema, confirm, "onboard confirm config");
       checkOrchestration(deps, cfg);
+      checkStudioPath(cfg);
       if (replace !== true) {
         const taken = await takenRefusal(deps, cfg.id);
         if (taken !== undefined) return taken;
       }
-      const notes = await deps.writeConfig(cfg, deps.run);
+      const notes = await deps.writeConfig(cfg);
       return { stored: cfg, notes };
     },
 
@@ -375,9 +388,8 @@ export function createHandlers(deps: HandlerDeps) {
       const { targetId, component } = parseBody(componentBody, body, "plan");
       const planner = getComponent(component);
       const cfg = await configFor(deps, targetId);
-      const readFile = (p: string) => deps.readRepoFile(cfg.repoPath, p);
-      const plan = await planner.plan({ cfg, readFile });
-      planStore().set(planKey(cfg.id, plan.id), { repoPath: cfg.repoPath, plan });
+      const plan = await planner.plan(genContext(deps, cfg));
+      planStore().set(planKey(cfg.id, plan.id), { studioPath: cfg.studioPath, plan });
       return { ...plan, ...diffsOf(plan) };
     },
 
@@ -386,10 +398,8 @@ export function createHandlers(deps: HandlerDeps) {
       if (refusal !== undefined) return refusal;
       const { targetId, components } = parseBody(buildPlanBody, body, "build plan");
       const cfg = await configFor(deps, targetId);
-      const plan = await composeBuildPlan(components, cfg, (p) =>
-        deps.readRepoFile(cfg.repoPath, p),
-      );
-      planStore().set(planKey(cfg.id, plan.id), { repoPath: cfg.repoPath, plan });
+      const plan = await composeBuildPlan(components, cfg, genContext(deps, cfg));
+      planStore().set(planKey(cfg.id, plan.id), { studioPath: cfg.studioPath, plan });
       return { ...plan, ...diffsOf(plan) };
     },
 
@@ -470,35 +480,29 @@ function errorCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
-/** Creates `<repo>/.work`, answering a missing or non-directory repoPath with a 400. */
-async function ensureWorkDir(repoPath: string): Promise<void> {
-  try {
-    await ensureRepoDir(repoPath, ".work");
-  } catch (error) {
-    const code = errorCode(error);
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      throw new BadRequestError(`repoPath ${repoPath} does not exist or is not a directory`, {
-        cause: error,
-      });
-    }
-    throw error;
-  }
+/**
+ * Creates the studio folder next to the repo and `.work` inside it. A missing repo, a repo
+ * that is not a directory, or a studio path that exists as a file answers with a 400.
+ */
+async function ensureStudioDir(cfg: TargetConfig): Promise<void> {
+  const problem = await studioDirProblem(cfg.repoPath, cfg.studioPath);
+  if (problem !== undefined) throw new BadRequestError(problem);
+  await mkdir(cfg.studioPath, { recursive: false }).catch((error: unknown) => {
+    if (errorCode(error) !== "EEXIST") throw error;
+  });
+  await ensureRepoDir(cfg.studioPath, ".work");
 }
 
 /**
- * Stores a confirmed config in order: `.work` first (so a bad repoPath stores nothing),
- * then the authoritative copy, then the repo mirror (never through a symlink), then the
- * `.work/` git exclude entry.
+ * Stores a confirmed config in order: the studio folder and its `.work` first (so a bad
+ * repoPath stores nothing), then the authoritative copy, then the mirror under the studio
+ * folder (never through a symlink). The repo itself is not written.
  */
-async function writeConfirmedConfig(
-  cfg: TargetConfig,
-  run: Runner,
-  storeRoot: string,
-): Promise<string[]> {
-  await ensureWorkDir(cfg.repoPath);
+async function writeConfirmedConfig(cfg: TargetConfig, storeRoot: string): Promise<string[]> {
+  await ensureStudioDir(cfg);
   await writeAuthoritativeConfig(cfg, storeRoot);
-  await writeRepoFile(cfg.repoPath, MIRROR_FILE, `${JSON.stringify(cfg, null, 2)}\n`);
-  return excludeWorkDir(cfg.repoPath, run);
+  await writeRepoFile(cfg.studioPath, MIRROR_FILE, `${JSON.stringify(cfg, null, 2)}\n`);
+  return [];
 }
 
 /**
@@ -516,7 +520,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     getAdapter,
     readConfig: (targetId) => readAuthoritativeConfig(targetId, storeRoot),
     listTargetIds: () => listTargetIds(storeRoot),
-    writeConfig: (cfg, run) => writeConfirmedConfig(cfg, run, storeRoot),
+    writeConfig: (cfg) => writeConfirmedConfig(cfg, storeRoot),
     detect: detectTarget,
     readRepoFile,
     writeRepoFile,

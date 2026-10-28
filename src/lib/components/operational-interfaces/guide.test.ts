@@ -9,6 +9,8 @@ function target(adapter: "compose" | "no-runtime"): TargetConfig {
   return {
     id: "t",
     repoPath: "/repo",
+    studioPath: "/repo_studio",
+    usage: "run-from-studio",
     label: "t",
     task: "t",
     agentInstructionFile: "CLAUDE.md",

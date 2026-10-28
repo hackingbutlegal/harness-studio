@@ -79,10 +79,10 @@ async function writeProposalFile(
   file: string,
   content: string,
 ): Promise<void> {
-  await deps.ensureRepoDir(cfg.repoPath, proposalDir(name));
+  await deps.ensureRepoDir(cfg.studioPath, proposalDir(name));
   const rel = `${proposalDir(name)}/${file}`;
-  await deps.assertNoSymlinkParts(cfg.repoPath, rel);
-  await deps.writeRepoFile(cfg.repoPath, rel, content);
+  await deps.assertNoSymlinkParts(cfg.studioPath, rel);
+  await deps.writeRepoFile(cfg.studioPath, rel, content);
 }
 
 async function preserve(

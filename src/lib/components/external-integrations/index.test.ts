@@ -24,6 +24,8 @@ function cfgWith(entry: ExternalIntegrationsConfig | undefined): TargetConfig {
   return {
     id: "demo",
     repoPath: "/repo",
+    studioPath: "/repo_studio",
+    usage: "run-from-studio",
     label: "Demo",
     task: "research the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -40,7 +42,11 @@ const DERIVED = cfgWith({ question: QUESTION });
 const PINNED = cfgWith({ question: QUESTION, slug: "octo/hello", staleAfterHours: 6 });
 
 function genCtx(files: Record<string, string>, cfg: TargetConfig = DERIVED): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 async function built(cfg: TargetConfig): Promise<Record<string, string>> {
@@ -117,6 +123,7 @@ function harness(
     adapter: NO_ADAPTER,
     run: fakeRunner(scripted, calls),
     readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       written[rel] = content;
       files[`.work/${rel}`] = content;

@@ -3,6 +3,7 @@ import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { BadRequestError } from "@/lib/api/errors";
+import { studioPathFor } from "@/lib/config/studio";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
 import { detectFacts, probeRemote, probeTools } from "@/lib/onboarding/facts";
@@ -355,6 +356,8 @@ export async function detectTarget(
   });
   return {
     repoPath: path,
+    studioPath: studioPathFor(path),
+    usage: "run-from-studio",
     label: basename(path),
     readiness: [],
     commandAllowlist: [],

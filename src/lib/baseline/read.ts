@@ -48,8 +48,8 @@ function parseVerified<T>(text: string, hash: string | undefined, schema: z.ZodT
 }
 
 async function readInside(deps: ReadDeps, cfg: TargetConfig, rel: string): Promise<string | null> {
-  await deps.assertNoSymlinkParts(cfg.repoPath, rel);
-  return deps.readRepoFile(cfg.repoPath, rel);
+  await deps.assertNoSymlinkParts(cfg.studioPath, rel);
+  return deps.readRepoFile(cfg.studioPath, rel);
 }
 
 /**
@@ -64,7 +64,7 @@ async function currentComparison(
 ): Promise<Pick<StoredBaseline, "comparison" | "comparisonPath">> {
   const none = { comparison: null, comparisonPath: null };
   if (hash === undefined) return none;
-  const names = (await deps.listDir(cfg.repoPath, BASELINE_DIR)) ?? [];
+  const names = (await deps.listDir(cfg.studioPath, BASELINE_DIR)) ?? [];
   const candidates = names
     .filter((n) => COMPARISON_NAME.test(n))
     .toSorted()

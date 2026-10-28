@@ -34,6 +34,8 @@ export function cfgFor(
   return {
     id: "demo",
     repoPath,
+    studioPath: `${repoPath}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "test the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -54,16 +56,14 @@ export async function writeRepoFile(dir: string, rel: string, content: string): 
 }
 
 export function genCtx(dir: string, cfg: TargetConfig): GenCtx {
-  return {
-    cfg,
-    readFile: async (rel) => {
-      try {
-        return await readFile(join(dir, rel), "utf8");
-      } catch {
-        return null;
-      }
-    },
+  const read = async (rel: string) => {
+    try {
+      return await readFile(join(dir, rel), "utf8");
+    } catch {
+      return null;
+    }
   };
+  return { cfg, readFile: read, readTarget: read };
 }
 
 /** Plans and applies the component into a fresh temp repo, as Generate then Apply would. */
@@ -91,6 +91,7 @@ export function evalCtx(
     adapter: undefined as never,
     run: defaultRunner,
     readFile: genCtx(dir, cfg).readFile,
+    readTarget: genCtx(dir, cfg).readFile,
     writeWorkFile: async (rel, content) => {
       await writeRepoFile(dir, join(".work", rel), content);
       return join(dir, ".work", rel);

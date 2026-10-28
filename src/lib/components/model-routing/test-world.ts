@@ -20,6 +20,8 @@ export function cfgWith(entry: ModelRoutingConfig | undefined, repoPath = "/repo
   return {
     id: "demo",
     repoPath,
+    studioPath: `${repoPath}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "research the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -33,7 +35,11 @@ export function cfgWith(entry: ModelRoutingConfig | undefined, repoPath = "/repo
 }
 
 export function genCtx(files: Record<string, string>, cfg = cfgWith(EXAMPLE_CONFIG)): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 /** The repo files after the plan is applied to a repo holding only `# Demo`. */
@@ -77,6 +83,7 @@ export async function evalCtx(
     },
     run: gitRunner,
     readFile: (p) => readOrNull(join(dir, p)),
+    readTarget: (p) => readOrNull(join(dir, p)),
     writeWorkFile: async (rel, content) => {
       const path = join(dir, ".work", rel);
       await mkdir(dirname(path), { recursive: true });

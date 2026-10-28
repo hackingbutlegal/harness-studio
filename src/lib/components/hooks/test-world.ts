@@ -19,6 +19,8 @@ export function cfgFor(repoPath: string, entry: HooksConfig | undefined): Target
   return {
     id: "demo",
     repoPath,
+    studioPath: `${repoPath}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "demo task",
     agentInstructionFile: "CLAUDE.md",
@@ -45,7 +47,11 @@ export async function readRepoFile(repo: string, rel: string): Promise<string | 
 }
 
 export function genCtx(cfg: TargetConfig): GenCtx {
-  return { cfg, readFile: (path) => readRepoFile(cfg.repoPath, path) };
+  return {
+    cfg,
+    readFile: (path) => readRepoFile(cfg.repoPath, path),
+    readTarget: (path) => readRepoFile(cfg.repoPath, path),
+  };
 }
 
 /** A fresh repo directory holding `files`, with the plan applied unless `built` is false. */
@@ -76,6 +82,7 @@ export function evalCtx(cfg: TargetConfig, agent: AgentHost): EvalCtx {
     },
     run: async () => ({ code: 1, stdout: "", stderr: "not a git repo" }),
     readFile: (path) => readRepoFile(cfg.repoPath, path),
+    readTarget: (path) => readRepoFile(cfg.repoPath, path),
     writeWorkFile: async (rel, content) => {
       await writeRepoFile(cfg.repoPath, join(".work", rel), content);
       return join(cfg.repoPath, ".work", rel);

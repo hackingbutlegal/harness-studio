@@ -23,6 +23,8 @@ export function cfgFor(repoPath: string, entry: TelemetryConfig | undefined): Ta
   return {
     id: "demo",
     repoPath,
+    studioPath: `${repoPath}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "research the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -58,7 +60,7 @@ export async function slurp(repo: string, path: string): Promise<string | null> 
 }
 
 export function genCtx(repo: string, cfg: TargetConfig): GenCtx {
-  return { cfg, readFile: (path) => slurp(repo, path) };
+  return { cfg, readFile: (path) => slurp(repo, path), readTarget: (path) => slurp(repo, path) };
 }
 
 /** Applies the component's plan to the repo, as the studio's apply step does. */
@@ -82,6 +84,7 @@ export function evalCtx(
     },
     run: defaultRunner,
     readFile: (path) => slurp(repo, path),
+    readTarget: (path) => slurp(repo, path),
     writeWorkFile: async (rel, content) => {
       const path = join(repo, ".work", rel);
       await writeFileAtomic(path, content);

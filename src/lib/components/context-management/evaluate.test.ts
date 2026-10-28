@@ -45,6 +45,8 @@ function configWith(filters: ContextFilter[]): TargetConfig {
   return {
     id: "demo",
     repoPath: "/repo",
+    studioPath: "/repo_studio",
+    usage: "run-from-studio",
     label: "Demo",
     task: "run the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -116,7 +118,11 @@ function programs(calls: Call[]): Call[] {
 }
 
 async function builtFiles(target: TargetConfig): Promise<Record<string, string>> {
-  const plan = await contextManagement.plan({ cfg: target, readFile: async () => null });
+  const plan = await contextManagement.plan({
+    cfg: target,
+    readFile: async () => null,
+    readTarget: async () => null,
+  });
   return Object.fromEntries(plan.changes.map((c) => [c.path, c.after]));
 }
 
@@ -139,6 +145,7 @@ async function setup(filters: ContextFilter[], fakes: Fakes = {}, edits = {}) {
     },
     run,
     readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       const path = `/repo/.work/${rel}`;
       work.set(path, content);
