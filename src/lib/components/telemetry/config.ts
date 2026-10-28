@@ -6,11 +6,19 @@ const regexText = z
   .string()
   .min(1)
   .superRefine((pattern, ctx) => {
+    let compiled: RegExp;
     try {
-      new RegExp(pattern);
+      compiled = new RegExp(pattern, "g");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       ctx.addIssue({ code: "custom", message: `not a valid regular expression: ${message}` });
+      return;
+    }
+    if (compiled.test("")) {
+      ctx.addIssue({
+        code: "custom",
+        message: "matches the empty string, which would mask every position; make it stricter",
+      });
     }
   });
 
@@ -51,7 +59,10 @@ export const telemetryConfigSchema = z
     retention: retentionSchema,
     /** Hook events written to the ledger; the default is the six workshop events. */
     events: z.array(z.enum(HOOK_EVENTS)).min(1).optional(),
-    /** Regular expressions whose matches are masked before a line is written. */
+    /**
+     * JavaScript regular expressions (no flags, case-sensitive) whose matches are masked before a
+     * line is written, in addition to the built-in rules.
+     */
     redactPatterns: z.array(regexText).optional(),
   })
   .strict();
@@ -70,5 +81,5 @@ export const EXAMPLE_CONFIG: TelemetryConfig = {
     revised: "never; the ledger is append-only and is rotated, not edited",
   },
   events: [...DEFAULT_EVENTS],
-  redactPatterns: ["(?i)authorization:\\s*\\S+", "(?i)cookie:\\s*\\S+"],
+  redactPatterns: ["AKIA[0-9A-Z]{16}", "ghp_[A-Za-z0-9]{36}"],
 };
