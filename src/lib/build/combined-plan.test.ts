@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { BadRequestError } from "@/lib/api/errors";
-import { buildOrder, composeBuildPlan } from "@/lib/build/combined-plan";
+import { composeBuildPlan } from "@/lib/build/combined-plan";
 import { getComponent } from "@/lib/components/registry";
 import { EXAMPLE_CONFIG as HOOKS } from "@/lib/components/hooks/config";
 import { EXAMPLE_CONFIG as TELEMETRY } from "@/lib/components/telemetry/config";
@@ -50,17 +50,6 @@ async function write(p: string, s: string): Promise<void> {
   await mkdir(dirname(join(repo, p)), { recursive: true });
   await writeFile(join(repo, p), s);
 }
-
-describe("buildOrder", () => {
-  test("puts dependencies first and keeps registry order for ties", () => {
-    const order = buildOrder();
-    expect(order).toHaveLength(11);
-    expect(order[0]).toBe("local-validation");
-    expect(order.indexOf("hooks")).toBeLessThan(order.indexOf("telemetry"));
-    expect(order.indexOf("telemetry")).toBeLessThan(order.indexOf("model-routing"));
-    expect(order.indexOf("hooks")).toBeLessThan(order.indexOf("security-boundaries"));
-  });
-});
 
 describe("composeBuildPlan", () => {
   const both = { hooks: HOOKS, telemetry: TELEMETRY };

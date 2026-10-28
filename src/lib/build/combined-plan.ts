@@ -1,5 +1,6 @@
 import { BadRequestError } from "@/lib/api/errors";
-import { COMPONENT_NAMES, getComponent, type ComponentName } from "@/lib/components/registry";
+import { buildOrder } from "@/lib/build/recommend";
+import { getComponent, type ComponentName } from "@/lib/components/registry";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
@@ -8,31 +9,6 @@ import type { FileChange } from "@/lib/generation/diff";
 export type BuildPlan = GenerationPlan & {
   components: { component: ComponentName; paths: string[] }[];
 };
-
-/**
- * Orders every component so a component comes after the ones it depends on.
- *
- * Returns:
- *   Component names, topological over `dependsOn`; ties keep `COMPONENT_NAMES` order.
- *
- * Throws:
- *   Error if `dependsOn` forms a cycle.
- */
-export function buildOrder(): ComponentName[] {
-  const order: ComponentName[] = [];
-  const placed = new Set<string>();
-  while (order.length < COMPONENT_NAMES.length) {
-    const next = COMPONENT_NAMES.find(
-      (name) => !placed.has(name) && getComponent(name).dependsOn.every((dep) => placed.has(dep)),
-    );
-    if (next === undefined) {
-      throw new Error("component dependencies form a cycle; fix dependsOn in the registry");
-    }
-    placed.add(next);
-    order.push(next);
-  }
-  return order;
-}
 
 function requireSettings(components: ComponentName[], cfg: TargetConfig): void {
   const configured: Record<string, unknown> = cfg.components ?? {};
