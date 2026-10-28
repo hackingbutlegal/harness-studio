@@ -72,7 +72,7 @@ export function renderReportMarkdown(header: ReportHeader, summary: Summary): st
     "",
     "## Baseline comparison",
     "",
-    summary.baseline,
+    ...summary.baseline.split("\n").map((line) => `- ${oneLine(line)}`),
     "",
     "## Records",
     "",

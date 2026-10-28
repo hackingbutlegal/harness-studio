@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { POST as applyPost } from "@/app/api/apply/route";
+import { POST as baselinePost } from "@/app/api/baseline/route";
 import { POST as evaluateAllPost } from "@/app/api/evaluate-all/route";
 import { POST as evaluatePost } from "@/app/api/evaluate/route";
 import { GET as jobGet, POST as jobPost } from "@/app/api/jobs/[id]/route";
@@ -48,6 +49,7 @@ describe("write and run routes without the token", () => {
     ["lab", () => labPost(post({ targetId: "t", action: "status" }))],
     ["evaluate", () => evaluatePost(post({ targetId: "t", component: "local-validation" }))],
     ["evaluate-all", () => evaluateAllPost(post({ targetId: "t" }))],
+    ["baseline", () => baselinePost(post({ targetId: "t", action: "capture" }))],
     ["jobs cancel", () => jobPost(post({ action: "cancel" }), ctx("j"))],
     ["onboard confirm", () => onboardPost(post({ confirm: {} }))],
   ];
@@ -147,6 +149,12 @@ describe("jobs cancel with the token", () => {
     });
     release();
     expect((await waitForJob(job.id)).state).toBe("done");
+  });
+
+  test("baseline is 400 for a bad body before touching any target", async () => {
+    const res = await baselinePost(post({ targetId: "t", action: "erase" }, authed));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("baseline");
   });
 
   test("is 404 for an unknown job and 400 for a bad body", async () => {

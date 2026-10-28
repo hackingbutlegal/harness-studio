@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 
+import type { BaselineRecord, ComparisonRecord } from "@/lib/baseline/record";
 import type { ComponentState, ResultRecord } from "@/lib/evidence/record";
+import { QUALITY_NOT_MEASURED } from "@/lib/report/baseline-delta";
 import {
   BASELINE_NOT_MEASURED,
   dependentsOf,
@@ -140,5 +142,134 @@ describe("renderReportMarkdown", () => {
       s,
     );
     expect(md).toContain("None: every component is established or not needed.");
+  });
+});
+
+const inventory = {
+  instruction_file: { path: "CLAUDE.md", present: true, marker_blocks: ["lv"] },
+  hooks_file: { path: ".claude/settings.json", present: false, events: [], problem: null },
+  readiness_script: true,
+  threads_index: false,
+  ledger_lines: null,
+  skills: [],
+  components_built: ["lv"],
+};
+const baseline: BaselineRecord = {
+  captured_at: "2026-10-20T08:00:00.000Z",
+  target_revision: "0123456789abcdef0123456789abcdef01234567",
+  task: "t",
+  model_requested: "haiku",
+  max_budget_usd: 0.5,
+  tools: ["Read", "Glob", "Grep"],
+  models: ["claude-haiku-5-5"],
+  cost_usd: 0.0123,
+  turns: 3,
+  tool_calls: [
+    { tool_use_id: "a", name: "Read", input: {} },
+    { tool_use_id: "b", name: "Grep", input: {} },
+  ],
+  outcome: "success",
+  complete: true,
+  inventory,
+  prompt: "p",
+  structured_output: {},
+  result_text: null,
+  stream_path: null,
+};
+const comparison: ComparisonRecord = {
+  compared_at: "2026-10-27T09:00:00.000Z",
+  target_revision: "abc",
+  baseline_captured_at: baseline.captured_at,
+  baseline_revision: baseline.target_revision,
+  model_requested: "haiku",
+  max_budget_usd: 0.5,
+  settings_used: "the hooks from .claude/settings.json",
+  baseline_run: {
+    outcome: "success",
+    models: baseline.models,
+    cost_usd: 0.0123,
+    turns: 3,
+    tool_calls: baseline.tool_calls,
+  },
+  harnessed_run: {
+    outcome: "success",
+    models: ["claude-haiku-5-5"],
+    cost_usd: null,
+    turns: 5,
+    tool_calls: [{ tool_use_id: "c", name: "Read", input: {} }],
+    hooks: [{ hook_name: "SessionStart", event: "SessionStart", exit_code: 0, outcome: "ok" }],
+    stream_path: null,
+    structured_output: {},
+    result_text: null,
+  },
+  read_threads_index: false,
+  read_scripts: [],
+  field_diff: [
+    { field: "observed", baseline_count: 2, harnessed_count: 3, same: false },
+    { field: "what_it_is", baseline_count: 1, harnessed_count: 1, same: true },
+  ],
+};
+describe("baseline delta", () => {
+  const entries = () => [
+    entry(LV, result("lv", "blocked", "db down")),
+    entry(CM, null, ["CLAUDE.md"]),
+  ];
+
+  test("states the baseline, each component's difference and that the rest is not measured", () => {
+    const s = summarize(entries(), {
+      baseline,
+      comparison: null,
+      currentRevision: baseline.target_revision,
+    });
+    expect(s.baseline.split("\n")).toEqual([
+      "baseline captured 2026-10-20 at revision 0123456 (same as now) with claude-haiku-5-5, " +
+        "2 tool calls, $0.0123",
+      "Local Validation: at baseline built; now blocked",
+      "Context: at baseline not built; now not-established (not built)",
+      "harnessed re-run: not measured (no comparison against this baseline has been run)",
+      QUALITY_NOT_MEASURED,
+    ]);
+  });
+
+  test("states the harnessed re-run's differences", () => {
+    const s = summarize(entries(), { baseline, comparison, currentRevision: "f".repeat(40) });
+    const lines = s.baseline.split("\n");
+    expect(lines[0]).toContain("(different from now)");
+    expect(lines.slice(3)).toEqual([
+      "harnessed re-run 2026-10-27 (success, settings: the hooks from .claude/settings.json): " +
+        "1 tool calls vs 2, cost not reported vs $0.0123, 1 hooks fired, " +
+        "read threads/index.md: no, read scripts/: no",
+      "survey fields that differ from the baseline: observed",
+      QUALITY_NOT_MEASURED,
+    ]);
+  });
+
+  test("names an incomplete baseline and an unchecked or unknown revision", () => {
+    const incomplete = { ...baseline, complete: false, outcome: "timeout" as const, models: [] };
+    const unchecked = summarize(entries(), {
+      baseline: incomplete,
+      comparison: null,
+      currentRevision: null,
+    });
+    expect(unchecked.baseline.split("\n")[0]).toBe(
+      "baseline incomplete: timeout; captured 2026-10-20 at revision 0123456 " +
+        "(current revision not checked) with haiku, 2 tool calls, $0.0123",
+    );
+    const unknown = summarize(entries(), {
+      baseline,
+      comparison: null,
+      currentRevision: "unknown",
+    });
+    expect(unknown.baseline).toContain("(revision comparison unknown)");
+  });
+
+  test("renders every baseline line as a bullet in the report", () => {
+    const s = summarize(entries(), { baseline, comparison, currentRevision: null });
+    const md = renderReportMarkdown(
+      { targetId: "t", label: "Demo", ranAt: "r", targetRevision: "abc" },
+      s,
+    );
+    const section = md.split("## Baseline comparison\n\n")[1]?.split("\n\n## Records")[0];
+    expect(section?.split("\n")).toEqual(s.baseline.split("\n").map((l) => `- ${l}`));
   });
 });

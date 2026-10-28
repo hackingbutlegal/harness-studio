@@ -1,35 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { LabAction } from "@/lib/api/lab";
-import type { JobEvent } from "@/lib/jobs/job-runner";
 import { api, errorText } from "@/ui/api";
 import { useToken } from "@/ui/token-context";
-
-/** Follows a job's server-sent events until the stream closes. */
-function useJobEvents(jobId: string | null): JobEvent[] {
-  const [events, setEvents] = useState<JobEvent[]>([]);
-  useEffect(() => {
-    if (jobId === null) return;
-    setEvents([]);
-    const source = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}`);
-    source.onmessage = (message: MessageEvent<string>) => {
-      try {
-        const parsed = JSON.parse(message.data) as { events?: JobEvent[] } & Partial<JobEvent>;
-        if (Array.isArray(parsed.events)) setEvents(parsed.events);
-        else if (typeof parsed.message === "string") {
-          setEvents((prev) => [...prev, { at: parsed.at ?? "", message: parsed.message ?? "" }]);
-        }
-      } catch {
-        setEvents((prev) => [...prev, { at: "", message: message.data }]);
-      }
-    };
-    source.onerror = () => source.close();
-    return () => source.close();
-  }, [jobId]);
-  return events;
-}
+import { useJobEvents } from "@/ui/use-job-events";
 
 const ACTIONS: { action: LabAction; label: string }[] = [
   { action: "status", label: "Check status" },

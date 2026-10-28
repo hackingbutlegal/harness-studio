@@ -10,6 +10,11 @@ import { z } from "zod";
 import { BadRequestError, NotFoundError, parseBody } from "@/lib/api/errors";
 import { evaluateAndRecord, type HandlerDeps } from "@/lib/api/handlers";
 import { workRelPath } from "@/lib/api/repo-fs";
+import { APP_TASK_TYPES, bandFor, policyFromConfig, withinBand } from "@/lib/agent/policy";
+import { MODEL_ALIASES, type ClaudeAvailability, type ModelAlias } from "@/lib/agent/types";
+import { readStoredBaseline, type StoredBaseline } from "@/lib/baseline/read";
+import { BASELINE_DIR, BASELINE_FILE } from "@/lib/baseline/record";
+import { DEFAULT_BASELINE_BUDGET_USD, MAX_BASELINE_BUDGET_USD } from "@/lib/baseline/run";
 import { listComponents } from "@/lib/components/registry";
 import type { Component, GenCtx } from "@/lib/components/types";
 import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
@@ -49,10 +54,23 @@ export interface ComponentView {
   evidenceFiles: string[];
 }
 
+/** The preserved baseline, its latest comparison, and what a new capture may use. */
+export interface BaselineView extends StoredBaseline {
+  /** Models in the `baseline-survey` band, cheapest first; the first is the default. */
+  models: ModelAlias[];
+  defaultBudgetUsd: number;
+  maxBudgetUsd: number;
+  /** Repo-relative baseline files to open in the file view. */
+  files: string[];
+}
+
 export interface TargetView {
   config: TargetConfig;
   components: ComponentView[];
   summary: Summary;
+  baseline: BaselineView;
+  /** Whether the local Claude Code answers, from `claude --version`. */
+  claude: ClaudeAvailability;
 }
 
 export interface EvaluateAllResult extends Summary {
@@ -145,6 +163,29 @@ function evidenceFiles(repoPath: string, result: ResultRecord | null): string[] 
   return [...new Set([`.work/results/${result.component}.json`, ...files])];
 }
 
+function baselineView(cfg: TargetConfig, stored: StoredBaseline): BaselineView {
+  const band = bandFor(policyFromConfig(cfg), APP_TASK_TYPES.baselineSurvey);
+  const files =
+    stored.baseline === null
+      ? []
+      : [`${BASELINE_DIR}/response.md`, `${BASELINE_DIR}/prompt.md`, BASELINE_FILE];
+  return {
+    ...stored,
+    models: MODEL_ALIASES.filter((model) => withinBand(model, band)),
+    defaultBudgetUsd: DEFAULT_BASELINE_BUDGET_USD,
+    maxBudgetUsd: MAX_BASELINE_BUDGET_USD,
+    files: stored.comparisonPath === null ? files : [...files, stored.comparisonPath],
+  };
+}
+
+async function claudeStatus(deps: HandlerDeps): Promise<ClaudeAvailability> {
+  try {
+    return await deps.claudeAvailability();
+  } catch (error) {
+    return { available: false, version: null, reason: message(error) };
+  }
+}
+
 /**
  * Lists every stored target with its label, repo path and task.
  *
@@ -165,8 +206,8 @@ export async function listTargets(deps: HandlerDeps): Promise<TargetListItem[]> 
 }
 
 /**
- * Builds the dashboard view for one target from its config and `.work/` files. Runs no
- * processes.
+ * Builds the dashboard view for one target from its config and `.work/` files. The only
+ * process it runs is the Claude Code availability check (`claude --version`).
  *
  * Throws:
  *   NotFoundError when no config is stored for `targetId`.
@@ -193,7 +234,15 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
     missing: c.missing,
     result: c.result,
   }));
-  return { config: cfg, components, summary: summarize(entries) };
+  const stored = await readStoredBaseline(deps, cfg);
+  const summary = summarize(entries, { ...stored, currentRevision: null });
+  return {
+    config: cfg,
+    components,
+    summary,
+    baseline: baselineView(cfg, stored),
+    claude: await claudeStatus(deps),
+  };
 }
 
 async function evaluateEntry(
@@ -212,7 +261,8 @@ async function evaluateEntry(
 
 /**
  * Evaluates every built component in dependency order, then writes the report to
- * `.work/evaluation-YYYY-MM-DD.md` (UTC date; a later run that day replaces it).
+ * `.work/evaluation-YYYY-MM-DD.md` (UTC date; a later run that day replaces it). The report
+ * compares against the verified baseline and its latest comparison, when they exist.
  *
  * A component that is not built is listed as not built and not run. A component whose
  * evaluation throws is recorded as `not-established` with the error; one whose record
@@ -228,9 +278,10 @@ export async function evaluateAll(deps: HandlerDeps, body: unknown): Promise<Eva
   for (const component of orderByDependencies(listComponents())) {
     entries.push(await evaluateEntry(deps, cfg, component));
   }
-  const summary = summarize(entries);
   const ranAt = deps.now().toISOString();
   const revision = await targetRevision(cfg.repoPath, deps.run);
+  const stored = await readStoredBaseline(deps, cfg);
+  const summary = summarize(entries, { ...stored, currentRevision: revision });
   const rel = `.work/evaluation-${ranAt.slice(0, 10)}.md`;
   const header = { targetId, label: cfg.label, ranAt, targetRevision: revision };
   await deps.ensureRepoDir(cfg.repoPath, ".work");

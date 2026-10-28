@@ -16,6 +16,8 @@ import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import { COMPONENT_NAMES } from "@/lib/components/registry";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner, type Runner } from "@/lib/evidence/git";
+import { fakeRunner } from "@/lib/agent/fake-runner";
+import { waitForJob } from "@/lib/jobs/job-runner";
 
 const OK = { ok: true } as const;
 
@@ -255,5 +257,54 @@ describe("workFile", () => {
   test("answers a missing file with NotFoundError", async () => {
     await onboardAndBuildValidation();
     await expect(workFile(deps, "demo", ".work/none.md")).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("baseline in the views", () => {
+  test("a target with no baseline shows none, the band and Claude's availability", async () => {
+    await onboardAndBuildValidation();
+    const unavailable = { available: false, version: null, reason: "not on PATH" };
+    const view = await targetView({ ...deps, claudeAvailability: async () => unavailable }, "demo");
+    expect(view.claude).toEqual(unavailable);
+    expect(view.baseline).toEqual({
+      baseline: null,
+      comparison: null,
+      comparisonPath: null,
+      models: ["haiku", "sonnet", "opus"],
+      defaultBudgetUsd: 0.5,
+      maxBudgetUsd: 5,
+      files: [],
+    });
+    expect(view.summary.baseline).toMatch(/^not measured/);
+  });
+
+  test("an availability check that throws is shown as unavailable", async () => {
+    await onboardAndBuildValidation();
+    const failing = async () => {
+      throw new Error("spawn EACCES");
+    };
+    const view = await targetView({ ...deps, claudeAvailability: failing }, "demo");
+    expect(view.claude).toEqual({ available: false, version: null, reason: "spawn EACCES" });
+  });
+
+  test("evaluate all compares against the captured baseline at the current revision", async () => {
+    await onboardAndBuildValidation();
+    const withClaude: HandlerDeps = {
+      ...deps,
+      agentRunner: fakeRunner({ structuredOutput: {} }),
+      claudeAvailability: async () => ({ available: true, version: "fake", reason: null }),
+    };
+    const res = await createHandlers(withClaude).handleBaseline(
+      { targetId: "demo", action: "capture" },
+      OK,
+    );
+    if ("refused" in res) throw new Error(res.reason);
+    expect((await waitForJob(res.jobId)).state).toBe("done");
+    const result = await evaluateAll(withClaude, { targetId: "demo" });
+    expect(result.baseline).toContain("Local Validation: at baseline built; now");
+    const report = await readFile(join(repo, ".work", "evaluation-2026-10-27.md"), "utf8");
+    expect(report).toMatch(
+      /- baseline captured 2026-10-27 at revision \S+ \(revision comparison unknown\)/,
+    );
   });
 });
