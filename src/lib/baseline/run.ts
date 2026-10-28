@@ -118,7 +118,7 @@ function startTracked(deps: HandlerDeps, cfg: TargetConfig, kind: string, fn: Jo
 /**
  * Starts a baseline capture or a comparison against the preserved baseline.
  *
- * `capture` runs the survey bare and read-only with the given model (default: the floor of
+ * `capture` runs the survey in safe mode and read-only with the given model (default: the floor of
  * the `baseline-survey` band) and budget (default $0.50, at most $5). `compare` re-runs the
  * baseline's prompt, model and budget with the repo's hooks loaded. One baseline job runs
  * per target at a time.

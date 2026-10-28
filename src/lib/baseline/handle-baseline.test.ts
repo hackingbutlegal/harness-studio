@@ -61,7 +61,7 @@ function config(): TargetConfig {
 }
 
 function defaultScript(req: AgentRunRequest): FakeScript {
-  if (req.bare === true) {
+  if (req.safeMode === true) {
     return {
       toolCalls: [{ name: "Read", input: { file_path: join(repo, "README.md") } }],
       structuredOutput: SURVEY_A,
@@ -133,7 +133,7 @@ afterEach(async () => {
 });
 
 describe("handleBaseline capture", () => {
-  test("runs the survey bare, read-only and bounded with the band's floor", async () => {
+  test("runs the survey in safe mode, read-only and bounded with the band's floor", async () => {
     await started(makeDeps(), { action: "capture" });
     expect(requests).toHaveLength(1);
     const [req] = requests;
@@ -146,7 +146,7 @@ describe("handleBaseline capture", () => {
       maxBudgetUsd: 0.5,
       tools: ["Read", "Glob", "Grep"],
       permissionMode: "dontAsk",
-      bare: true,
+      safeMode: true,
       restricted: true,
       jsonSchema: SURVEY_SCHEMA,
     });
@@ -395,7 +395,7 @@ describe("handleBaseline compare", () => {
       model: base?.model,
       maxBudgetUsd: 0.75,
       tools: base?.tools,
-      bare: false,
+      safeMode: false,
       restricted: true,
     });
     expect(harnessed?.settings).toEqual({ hooks: HOOKS.hooks });

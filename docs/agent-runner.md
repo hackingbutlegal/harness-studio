@@ -37,7 +37,7 @@ claude -p <prompt>
   --model <haiku|sonnet|opus|fable> --max-budget-usd <n>
   --tools <comma list, or "" for none>
   --setting-sources ""
-  [--settings <JSON>] [--bare] [--restricted] [--json-schema <JSON>]
+  [--settings <JSON>] [--safe-mode] [--restricted] [--json-schema <JSON>]
   [--append-system-prompt <text>]
 ```
 
@@ -172,9 +172,12 @@ trimmed recording of a real 2.1.312 stream (`src/lib/agent/claude-runner.fixture
   the permission mode and allowlist, the budget and the timeout.
 - **`--restricted` is tool removal, not isolation.** It removes the command-running tools and
   confines the file tools to the working directories. Hooks still run with full user rights.
-- **`--bare` changes authentication.** It skips settings hooks and plugin hooks, and accepts
-  only `ANTHROPIC_API_KEY` or an `apiKeyHelper`, not an OAuth login. It is for the baseline
-  run only, never for a hooks check.
+- **`--safe-mode`, not `--bare`, isolates the baseline.** Both skip settings hooks, skills and
+  plugins. `--bare` also accepts only `ANTHROPIC_API_KEY` or an `apiKeyHelper` and answers
+  "Not logged in" under an OAuth login (observed on 2.1.312), so the runner emits
+  `--safe-mode`, which keeps normal auth. A control run showed a `--settings` hook firing
+  without the flag and not firing with it. Safe mode is for the baseline only, never for a
+  hooks check.
 - **Built-in plugins still load.** `--setting-sources ""` does not unload Claude Code's
   built-in plugins. One observed run reported a plugin `SessionStart:startup` hook. A check
   should match the hook names it generated, not count all hooks.

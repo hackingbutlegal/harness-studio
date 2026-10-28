@@ -1,6 +1,6 @@
 /**
  * The controlled change: the baseline's exact survey re-run with the repo's harness loaded
- * (not bare, the repo's hooks as settings), still read-only, then a record of what differed.
+ * (not safe mode, the repo's hooks as settings), still read-only, then a record of what differed.
  */
 import { isAbsolute, relative, sep } from "node:path";
 
@@ -126,7 +126,7 @@ export function compareJob(
       prompt: baseline.prompt,
       model: baseline.model_requested,
       maxBudgetUsd: baseline.max_budget_usd,
-      bare: false,
+      safeMode: false,
       ...(settings === undefined ? {} : { settings }),
     });
     const result = await host.run(request, { signal, onLine: progressFrom(emit) });

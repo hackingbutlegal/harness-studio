@@ -21,14 +21,15 @@ policy, when the budget is over $5, or while another baseline job for the target
 | Model   | The request's, else the floor of the `baseline-survey` band (haiku)                                                                                                                                                        |
 | Budget  | The request's, else $0.50; at most $5                                                                                                                                                                                      |
 | Tools   | `Read`, `Glob`, `Grep`, with permission mode `dontAsk`                                                                                                                                                                     |
-| Flags   | `--bare` (no settings hooks or skills) and `--restricted` (no commands, no network, files confined to the repo)                                                                                                            |
+| Flags   | `--safe-mode` (no settings hooks, skills or plugins; normal auth) and `--restricted` (no commands, no network, files confined to the repo)                                                                                 |
 | Prompt  | A survey for the target's task: what the repo is, how it runs, its input-handling boundaries, what to test first and why, what files alone cannot answer, with observations, interpretations and open questions kept apart |
 | Answer  | Structured output with those eight fields, strings or lists of strings                                                                                                                                                     |
 
-**Why bare and restricted.** The baseline runs before Security Boundaries or Model Routing
-may exist, so it carries its own limits: read-only tools, no commands, no network, a budget
-and a time limit. `--bare` keeps any harness already in the repo out of the run, so the
-record is of the agent without it.
+**Why safe mode and restricted.** The baseline runs before Security Boundaries or Model
+Routing may exist, so it carries its own limits: read-only tools, no commands, no network, a
+budget and a time limit. `--safe-mode` keeps any harness already in the repo out of the run,
+so the record is of the agent without it. The design spec names `--bare` for this; `--bare`
+refuses an OAuth login, so the runner uses `--safe-mode` (see [agent-runner](agent-runner.md)).
 
 Before the run the job snapshots the harness inventory, from files only: whether the
 instruction file exists and which `harness-studio:*` marker blocks it holds, whether the
@@ -59,7 +60,7 @@ is shown as untrusted and never compared against.
 
 `{ targetId, action: "compare" }` starts a `baseline-compare` job: the controlled change. It
 re-runs the baseline's prompt with the same model, tools and budget, still `--restricted`,
-but not bare, and with the `hooks` key of the repo's hooks file as settings when that file
+but not in safe mode, and with the `hooks` key of the repo's hooks file as settings when that file
 parses and validates. Other keys of that file are not passed: they are not part of the harness
 under comparison, and some (an API key helper, a status line) run commands. Compare is
 refused without a verified baseline, against an incomplete one, or with a model or budget in

@@ -1,5 +1,5 @@
 /**
- * The baseline capture job: snapshot the harness inventory, run the survey bare and
+ * The baseline capture job: snapshot the harness inventory, run the survey in safe mode and
  * read-only, then preserve the request, the response and every tool call under
  * `.work/baseline/`, whatever the run's outcome.
  */
@@ -33,14 +33,14 @@ export interface SurveyRun {
   model: ModelAlias;
   maxBudgetUsd: number;
   /** True for the baseline (no settings hooks or skills), false for the comparison. */
-  bare: boolean;
+  safeMode: boolean;
   settings?: SettingsJson;
 }
 
-/** The request both runs share; only `bare` and `settings` differ between them. */
+/** The request both runs share; only `safeMode` and `settings` differ between them. */
 export function surveyRequest(cfg: TargetConfig, run: SurveyRun): AgentRunRequest {
   return {
-    purpose: run.bare ? "baseline" : "baseline-compare",
+    purpose: run.safeMode ? "baseline" : "baseline-compare",
     taskType: APP_TASK_TYPES.baselineSurvey,
     cwd: cfg.repoPath,
     workDir: join(cfg.repoPath, ".work"),
@@ -49,7 +49,7 @@ export function surveyRequest(cfg: TargetConfig, run: SurveyRun): AgentRunReques
     maxBudgetUsd: run.maxBudgetUsd,
     tools: [...SURVEY_TOOLS],
     permissionMode: "dontAsk",
-    bare: run.bare,
+    safeMode: run.safeMode,
     restricted: true,
     jsonSchema: SURVEY_SCHEMA,
     timeoutMs: SURVEY_TIMEOUT_MS,
@@ -138,7 +138,7 @@ export function captureJob(
     const revision = await targetRevision(cfg.repoPath, deps.run);
     const prompt = surveyPrompt(cfg.task);
     emit(`running the baseline survey with ${run.model}, budget $${run.maxBudgetUsd}`);
-    const request = surveyRequest(cfg, { prompt, ...run, bare: true });
+    const request = surveyRequest(cfg, { prompt, ...run, safeMode: true });
     const result = await host.run(request, { signal, onLine: progressFrom(emit) });
     emit(`run ended: ${result.outcome}, ${result.toolCalls.length} tool calls`);
     await preserve(deps, cfg, {

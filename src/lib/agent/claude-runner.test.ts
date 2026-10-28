@@ -91,7 +91,7 @@ describe("buildArgv", () => {
     const argv = buildArgv(
       request({
         settings: {},
-        bare: true,
+        safeMode: true,
         restricted: true,
         jsonSchema: {},
         appendSystemPrompt: "Be brief.",
@@ -102,7 +102,7 @@ describe("buildArgv", () => {
     expect(argv.slice(BASE_ARGV.length)).toEqual([
       "--settings",
       "{}",
-      "--bare",
+      "--safe-mode",
       "--restricted",
       "--json-schema",
       "{}",
@@ -114,7 +114,7 @@ describe("buildArgv", () => {
   });
 
   it("omits flags set to false", () => {
-    expect(buildArgv(request({ bare: false, restricted: false }))).toEqual(BASE_ARGV);
+    expect(buildArgv(request({ safeMode: false, restricted: false }))).toEqual(BASE_ARGV);
   });
 });
 

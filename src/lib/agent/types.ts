@@ -34,8 +34,11 @@ export interface AgentRunRequest {
   permissionMode: PermissionMode;
   /** App-owned settings (hooks, permissions) loaded with `--settings`; validated first. */
   settings?: SettingsJson;
-  /** `--bare`: skip settings hooks and skills. Used for the baseline only. */
-  bare?: boolean;
+  /**
+   * `--safe-mode`: every customization off (CLAUDE.md, skills, plugins, hooks, MCP) with normal
+   * auth. Used for the baseline only. `--bare` is not used: it refuses an OAuth login.
+   */
+  safeMode?: boolean;
   /** `--restricted`: no command or network tools; file tools confined to `cwd`. */
   restricted?: boolean;
   /** `--json-schema`: the result must be an object matching this schema. */
