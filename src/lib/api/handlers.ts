@@ -29,6 +29,7 @@ import { getAdapter } from "@/lib/adapters/registry";
 import { listRepoDir } from "@/lib/baseline/list-dir";
 import { BASELINE_ACTIONS, runBaseline, type BaselineResult } from "@/lib/baseline/run";
 import type { Adapter, StatusResult } from "@/lib/adapters/types";
+import { composeBuildPlan, type BuildPlan } from "@/lib/build/combined-plan";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
 import type { Component, EvalCtx } from "@/lib/components/types";
 import {
@@ -99,6 +100,9 @@ export type ConfirmResult = { stored: TargetConfig; notes: string[] } | Refused;
 export type PlanResult =
   | (GenerationPlan & { diffs: Record<string, string>; unchanged: string[] })
   | Refused;
+export type BuildPlanResult =
+  | (BuildPlan & { diffs: Record<string, string>; unchanged: string[] })
+  | Refused;
 export type LabResult = (StatusResult & { jobId?: string }) | Refused;
 export type EvaluateResult = ResultRecord | Refused;
 export type { BaselineResult };
@@ -106,7 +110,7 @@ export type { BaselineResult };
 const MIRROR_FILE = ".work/harness-studio.json";
 const PLANS_KEY = Symbol.for("harness-studio.plans");
 
-type StoredPlan = { repoPath: string; plan: GenerationPlan };
+type StoredPlan = { repoPath: string; plan: GenerationPlan | BuildPlan };
 type GlobalWithPlans = typeof globalThis & { [PLANS_KEY]?: Map<string, StoredPlan> };
 
 /**
@@ -124,6 +128,7 @@ const targetId = z.string().regex(TARGET_ID_PATTERN, "targetId must be a slug");
 const onboardBody = z.object({ repoPath: nonEmpty });
 const confirmBody = z.object({ confirm: z.unknown(), replace: z.boolean().optional() });
 const componentBody = z.object({ targetId, component: z.enum(COMPONENT_NAMES) });
+const buildPlanBody = z.object({ targetId, components: z.array(z.enum(COMPONENT_NAMES)).min(1) });
 const applyBody = z.object({ targetId, planId: nonEmpty });
 const labBody = z.object({ targetId, action: z.enum(LAB_ACTIONS) });
 const baselineBody = z.object({
@@ -274,6 +279,28 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
   return evaluateAndRecord(deps, await configFor(deps, targetId), evaluator);
 }
 
+async function applyStored(
+  deps: HandlerDeps,
+  body: unknown,
+  auth: AuthResult,
+  route: string,
+): Promise<ApplyResult> {
+  const refusal = unauthorized(auth);
+  if (refusal !== undefined) return refusal;
+  const { targetId, planId } = parseBody(applyBody, body, route);
+  const cfg = await configFor(deps, targetId);
+  const stored = storedPlanFor(cfg, planId);
+  if ("refused" in stored) return stored;
+  const { repoPath } = cfg;
+  const result = await applyPlan(
+    stored.plan,
+    (p) => deps.readRepoFile(repoPath, p),
+    (p, s) => deps.writeRepoFile(repoPath, p, s),
+  );
+  if ("applied" in result) planStore().delete(planKey(cfg.id, planId));
+  return result;
+}
+
 /**
  * Builds the API handlers over the given dependencies.
  *
@@ -290,6 +317,10 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
  *   `handleApply` (write tier): `{ targetId, planId }` applies a plan kept for that target
  *     and repo path, refusing if any base file changed. A successful apply forgets the
  *     plan; a refused one keeps it.
+ *   `handleBuildPlan` (write tier): `{ targetId, components }` to one merged plan for those
+ *     components, planned in dependency order; kept for `handleBuildApply`.
+ *   `handleBuildApply` (write tier): `handleApply` for a build plan; one refusal covers the
+ *     whole build.
  *   `handleLab` (run tier): `{ targetId, action }`, see `runLab`.
  *   `handleEvaluate` (run tier): `{ targetId, component }` evaluates live and records it,
  *     see `evaluateAndRecord`.
@@ -336,21 +367,24 @@ export function createHandlers(deps: HandlerDeps) {
       return { ...plan, ...diffsOf(plan) };
     },
 
-    async handleApply(body: unknown, auth: AuthResult): Promise<ApplyResult> {
+    async handleBuildPlan(body: unknown, auth: AuthResult): Promise<BuildPlanResult> {
       const refusal = unauthorized(auth);
       if (refusal !== undefined) return refusal;
-      const { targetId, planId } = parseBody(applyBody, body, "apply");
+      const { targetId, components } = parseBody(buildPlanBody, body, "build plan");
       const cfg = await configFor(deps, targetId);
-      const stored = storedPlanFor(cfg, planId);
-      if ("refused" in stored) return stored;
-      const { repoPath } = cfg;
-      const result = await applyPlan(
-        stored.plan,
-        (p) => deps.readRepoFile(repoPath, p),
-        (p, s) => deps.writeRepoFile(repoPath, p, s),
+      const plan = await composeBuildPlan(components, cfg, (p) =>
+        deps.readRepoFile(cfg.repoPath, p),
       );
-      if ("applied" in result) planStore().delete(planKey(cfg.id, planId));
-      return result;
+      planStore().set(planKey(cfg.id, plan.id), { repoPath: cfg.repoPath, plan });
+      return { ...plan, ...diffsOf(plan) };
+    },
+
+    async handleApply(body: unknown, auth: AuthResult): Promise<ApplyResult> {
+      return applyStored(deps, body, auth, "apply");
+    },
+
+    async handleBuildApply(body: unknown, auth: AuthResult): Promise<ApplyResult> {
+      return applyStored(deps, body, auth, "build apply");
     },
 
     async handleLab(body: unknown, auth: AuthResult): Promise<LabResult> {

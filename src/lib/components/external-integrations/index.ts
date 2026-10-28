@@ -1,4 +1,4 @@
-import { decisions, exampleSettings } from "@/lib/components/external-integrations/guide";
+import { decisions, proposeSettings } from "@/lib/components/external-integrations/guide";
 import { evaluate } from "@/lib/components/external-integrations/evaluate";
 import { instructionBody, missingParts } from "@/lib/components/external-integrations/generate";
 import { ghFactScript, SCRIPT_PATH } from "@/lib/components/external-integrations/script";
@@ -45,5 +45,5 @@ export const externalIntegrations: Component = {
   plan,
   evaluate,
   decisions,
-  exampleSettings,
+  proposeSettings,
 };

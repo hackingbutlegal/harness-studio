@@ -1,5 +1,7 @@
 import { EXAMPLE_CONFIG, type ModelRoutingConfig } from "@/lib/components/model-routing/config";
 import type { Decision } from "@/lib/components/types";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind a model policy, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -38,6 +40,11 @@ export function decisions(): readonly Decision[] {
 }
 
 /** A complete example entry. */
-export function exampleSettings(): ModelRoutingConfig {
+function defaultSettings(): ModelRoutingConfig {
   return EXAMPLE_CONFIG;
+}
+
+/** Proposes the example settings, all from defaults. */
+export function proposeSettings(): Proposal {
+  return allDefault(defaultSettings());
 }

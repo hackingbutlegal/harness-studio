@@ -227,7 +227,7 @@ describe("component", () => {
     expect(telemetry.title).toBe("Telemetry");
     expect(telemetry.dependsOn).toEqual(["hooks"]);
     expect(telemetry.evidenceFile).toBe(".work/evidence/telemetry.md");
-    expect(telemetry.exampleSettings(cfgFor("/x", undefined))).toEqual(EXAMPLE_CONFIG);
+    expect(telemetry.proposeSettings(cfgFor("/x", undefined)).settings).toEqual(EXAMPLE_CONFIG);
     expect(telemetry.decisions().length).toBeGreaterThanOrEqual(6);
     expect(telemetry.describe()).toContain("masked");
   });

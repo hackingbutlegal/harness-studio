@@ -3,6 +3,8 @@ import {
   type DeterministicToolsConfig,
 } from "@/lib/components/deterministic-tools/config";
 import type { Decision } from "@/lib/components/types";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind a deterministic scan, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -33,6 +35,11 @@ export function decisions(): readonly Decision[] {
 }
 
 /** A complete example entry: a C# Process.Start and raw SQL inventory. */
-export function exampleSettings(): DeterministicToolsConfig {
+function defaultSettings(): DeterministicToolsConfig {
   return structuredClone(EXAMPLE_CONFIG);
+}
+
+/** Proposes the example settings, all from defaults. */
+export function proposeSettings(): Proposal {
+  return allDefault(defaultSettings());
 }

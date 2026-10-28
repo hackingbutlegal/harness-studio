@@ -38,7 +38,7 @@ describe("hooks component", () => {
   test("describe, decisions and the example config are usable", () => {
     expect(hooks.describe()).toContain("Control");
     expect(hooks.decisions().length).toBeGreaterThan(0);
-    const example = hooks.exampleSettings(cfgFor("/nowhere", undefined));
+    const example = hooks.proposeSettings(cfgFor("/nowhere", undefined)).settings;
     expect(hooksConfigSchema.safeParse(example).success).toBe(true);
   });
 });

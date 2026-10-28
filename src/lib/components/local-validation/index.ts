@@ -1,5 +1,5 @@
 import type { ProbeResult } from "@/lib/adapters/types";
-import { decisions, exampleSettings } from "@/lib/components/local-validation/guide";
+import { decisions, proposeSettings } from "@/lib/components/local-validation/guide";
 import { initialSetupRecord, instructionBody } from "@/lib/components/local-validation/generate";
 import {
   classifyReadiness,
@@ -210,5 +210,5 @@ export const localValidation: Component = {
   plan,
   evaluate,
   decisions,
-  exampleSettings,
+  proposeSettings,
 };

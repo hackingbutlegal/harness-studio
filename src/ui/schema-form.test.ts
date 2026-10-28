@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { contextManagementConfigSchema } from "@/lib/components/context-management/config";
+import {
+  arrayToLines,
+  emptyRow,
+  fieldErrors,
+  fieldKind,
+  getAt,
+  linesToArray,
+  setAt,
+  sourceTag,
+} from "@/ui/schema-form";
+
+describe("fieldKind", () => {
+  it("maps scalar schemas", () => {
+    expect(fieldKind({ type: "string", enum: ["a", "b"] })).toBe("select");
+    expect(fieldKind({ type: "string" })).toBe("text");
+    expect(fieldKind({ type: "boolean" })).toBe("checkbox");
+    expect(fieldKind({ type: "number" })).toBe("number");
+    expect(fieldKind({ type: "integer" })).toBe("number");
+  });
+
+  it("maps arrays and objects", () => {
+    expect(fieldKind({ type: "array", items: { type: "string" } })).toBe("lines");
+    expect(fieldKind({ type: "array", items: { type: "object", properties: {} } })).toBe("table");
+    expect(fieldKind({ type: "array", items: { type: "number" } })).toBe("json");
+    expect(fieldKind({ type: "object", properties: {} })).toBe("object");
+  });
+
+  it("falls back to json for unions and unknown shapes", () => {
+    expect(fieldKind({ anyOf: [{ type: "string" }, { type: "number" }] })).toBe("json");
+    expect(fieldKind({})).toBe("json");
+    expect(fieldKind({ type: "array" })).toBe("json");
+  });
+
+  it("returns json for the context management filter and predicate", () => {
+    const schema = z.toJSONSchema(contextManagementConfigSchema) as Record<string, unknown>;
+    const filters = (schema["properties"] as Record<string, Record<string, unknown>>)["filters"];
+    const items = (filters ?? {})["items"] as Record<string, unknown>;
+    const row = items["properties"] as Record<string, Record<string, unknown>>;
+    expect(fieldKind(row["filter"] ?? {})).toBe("json");
+    expect(fieldKind(row["predicate"] ?? {})).toBe("json");
+  });
+});
+
+describe("lines", () => {
+  it("trims and drops empty lines", () => {
+    expect(linesToArray(" a \n\n b\n  \n")).toEqual(["a", "b"]);
+    expect(linesToArray("")).toEqual([]);
+  });
+
+  it("joins with newlines", () => {
+    expect(arrayToLines(["a", "b"])).toBe("a\nb");
+    expect(arrayToLines([])).toBe("");
+  });
+});
+
+describe("getAt and setAt", () => {
+  const value = { commands: [{ name: "a" }, { name: "b" }], on: true };
+
+  it("reads nested values and the root", () => {
+    expect(getAt(value, "/commands/1/name")).toBe("b");
+    expect(getAt(value, "")).toBe(value);
+    expect(getAt(value, "/missing/x")).toBeUndefined();
+    expect(getAt(value, "/commands/9/name")).toBeUndefined();
+  });
+
+  it("returns a new value without mutating the input", () => {
+    const next = setAt(value, "/commands/1/name", "c") as typeof value;
+    expect(next.commands[1]?.name).toBe("c");
+    expect(value.commands[1]?.name).toBe("b");
+    expect(next.commands).not.toBe(value.commands);
+    expect(next.commands[0]).toBe(value.commands[0]);
+  });
+
+  it("creates missing containers and replaces the root", () => {
+    expect(setAt(undefined, "/a/b", 1)).toEqual({ a: { b: 1 } });
+    expect(setAt(undefined, "/a/0", 1)).toEqual({ a: [1] });
+    expect(setAt({ a: 1 }, "", 5)).toBe(5);
+  });
+
+  it("escapes slashes in keys", () => {
+    expect(setAt({}, "/a~1b", 1)).toEqual({ "a/b": 1 });
+    expect(getAt({ "a/b": 2 }, "/a~1b")).toBe(2);
+  });
+});
+
+describe("emptyRow", () => {
+  it("fills required properties by type", () => {
+    const row = emptyRow({
+      type: "object",
+      required: ["a", "b", "c", "d", "e", "f"],
+      properties: {
+        a: { type: "string" },
+        b: { type: "boolean" },
+        c: { type: "number" },
+        d: { type: "array", items: { type: "string" } },
+        e: { type: "object", properties: {} },
+        f: { type: "string", enum: ["x", "y"] },
+        optional: { type: "string" },
+      },
+    });
+    expect(row).toEqual({ a: "", b: false, c: 0, d: [], e: {}, f: "x" });
+  });
+
+  it("is empty without required properties", () => {
+    expect(emptyRow({ type: "object", properties: { a: { type: "string" } } })).toEqual({});
+  });
+});
+
+describe("fieldErrors", () => {
+  it("keys messages by pointer", () => {
+    expect(fieldErrors([{ path: ["commands", 1, "name"], message: "reserved" }])).toEqual({
+      "/commands/1/name": "reserved",
+    });
+  });
+
+  it("keeps the first message per path and uses empty pointer for the root", () => {
+    expect(
+      fieldErrors([
+        { path: [], message: "bad" },
+        { path: ["a"], message: "one" },
+        { path: ["a"], message: "two" },
+      ]),
+    ).toEqual({ "": "bad", "/a": "one" });
+  });
+});
+
+describe("sourceTag", () => {
+  const sources = { "/a": "detected", "/a/b": "default" } as const;
+
+  it("prefers the exact pointer, then the nearest ancestor", () => {
+    expect(sourceTag(sources, "/a/b")).toBe("default");
+    expect(sourceTag(sources, "/a/b/c/d")).toBe("default");
+    expect(sourceTag(sources, "/a/x")).toBe("detected");
+    expect(sourceTag(sources, "/z")).toBeUndefined();
+  });
+});

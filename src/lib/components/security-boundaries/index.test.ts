@@ -94,7 +94,7 @@ describe("the component", () => {
       evidenceFile: ".work/evidence/security-boundaries.md",
     });
     expect(securityBoundaries.decisions().length).toBeGreaterThan(0);
-    expect(securityBoundaries.exampleSettings(cfgFor("/repo"))).toEqual(EXAMPLE_CONFIG);
+    expect(securityBoundaries.proposeSettings(cfgFor("/repo")).settings).toEqual(EXAMPLE_CONFIG);
     expect(securityBoundaries.describe()).toContain("advisory rules stay unproven");
   });
 });

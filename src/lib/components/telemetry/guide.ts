@@ -1,5 +1,7 @@
 import { EXAMPLE_CONFIG, type TelemetryConfig } from "@/lib/components/telemetry/config";
 import type { Decision } from "@/lib/components/types";
+import { allDefault } from "@/lib/components/proposal";
+import type { Proposal } from "@/lib/components/types";
 
 /** The decisions behind a telemetry ledger, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -44,6 +46,11 @@ export function decisions(): readonly Decision[] {
 }
 
 /** A complete example entry. */
-export function exampleSettings(): TelemetryConfig {
+function defaultSettings(): TelemetryConfig {
   return EXAMPLE_CONFIG;
+}
+
+/** Proposes the example settings, all from defaults. */
+export function proposeSettings(): Proposal {
+  return allDefault(defaultSettings());
 }

@@ -1,6 +1,6 @@
 import { evaluate } from "@/lib/components/memory/evaluate";
 import { missingParts, planMemory } from "@/lib/components/memory/generate";
-import { decisions, exampleSettings } from "@/lib/components/memory/guide";
+import { decisions, proposeSettings } from "@/lib/components/memory/guide";
 import { NAME, requireSettings } from "@/lib/components/memory/settings";
 import type { Component, GenCtx } from "@/lib/components/types";
 import type { GenerationPlan } from "@/lib/generation/apply";
@@ -33,5 +33,5 @@ export const memory: Component = {
   plan,
   evaluate,
   decisions,
-  exampleSettings,
+  proposeSettings,
 };

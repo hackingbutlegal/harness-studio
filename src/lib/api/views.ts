@@ -16,7 +16,7 @@ import { readStoredBaseline, type StoredBaseline } from "@/lib/baseline/read";
 import { BASELINE_DIR, BASELINE_FILE } from "@/lib/baseline/record";
 import { DEFAULT_BASELINE_BUDGET_USD, MAX_BASELINE_BUDGET_USD } from "@/lib/baseline/run";
 import { listComponents } from "@/lib/components/registry";
-import type { Component, Decision, GenCtx } from "@/lib/components/types";
+import type { Component, Decision, GenCtx, Proposal } from "@/lib/components/types";
 import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
 import { parseResultRecord, type ResultRecord } from "@/lib/evidence/record";
@@ -54,8 +54,8 @@ export interface ComponentView {
   evidenceFiles: string[];
   /** The ordered questions the user answers before generating; empty if the component fails. */
   decisions: Decision[];
-  /** A complete example of the settings for this repo; undefined when there is none. */
-  exampleSettings: unknown;
+  /** Proposed settings for this repo with the source of each value; none when `settings` is undefined. */
+  proposal: Proposal;
 }
 
 /** The preserved baseline, its latest comparison, and what a new capture may use. */
@@ -118,12 +118,12 @@ export function decisionsOf(component: Component): Decision[] {
   }
 }
 
-/** The component's example settings for `cfg`, or undefined when it has none or throws. */
-export function exampleSettingsOf(component: Component, cfg: TargetConfig): unknown {
+/** The component's proposed settings for `cfg`; empty when it has none or throws. */
+export function proposalOf(component: Component, cfg: TargetConfig): Proposal {
   try {
-    return component.exampleSettings(cfg);
+    return component.proposeSettings(cfg);
   } catch {
-    return undefined;
+    return { settings: undefined, sources: {} };
   }
 }
 
@@ -243,7 +243,7 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
       ...stored,
       evidenceFiles: evidenceFiles(cfg.repoPath, stored.result),
       decisions: decisionsOf(component),
-      exampleSettings: exampleSettingsOf(component, cfg),
+      proposal: proposalOf(component, cfg),
     });
   }
   const entries: SummaryEntry[] = components.map((c) => ({
