@@ -28,6 +28,10 @@ UI:
   a SHA-256 of every base file. Apply recomputes the id, rechecks every base hash before the
   first write, and refuses if anything changed. Plans are scoped to the target and its repo
   path.
+- **Combined plan is refused whole.** A build plan covers several components in one
+  content-addressed plan with one base hash per file. If any file changed between preview and
+  write, apply refuses the whole build and writes nothing; it never applies the components
+  whose files did not change.
 - **Repo path containment and symlink refusal.** Repo file access (the instruction file,
   scripts, setup record and mirror) takes repo-relative paths only, refuses absolute paths and
   `..` escapes, refuses paths that resolve outside the repo through a symlink, and never writes
