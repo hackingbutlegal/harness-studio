@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
+import { unavailableHost } from "@/lib/agent/fake-runner";
 import { BadRequestError } from "@/lib/api/errors";
 import type { Adapter } from "@/lib/adapters/types";
 import { operationalInterfaces } from "@/lib/components/operational-interfaces";
@@ -131,6 +132,7 @@ function harness(
       return `/repo/.work/${rel}`;
     },
     now: () => new Date(NOW),
+    agent: unavailableHost(),
   };
   return { ctx, calls, written };
 }

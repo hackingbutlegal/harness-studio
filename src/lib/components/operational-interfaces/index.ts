@@ -6,6 +6,7 @@ import {
   readResults,
   viewCheck,
 } from "@/lib/components/operational-interfaces/checks";
+import { decisions, exampleSettings } from "@/lib/components/operational-interfaces/guide";
 import type { OperationalInterfacesConfig } from "@/lib/components/operational-interfaces/config";
 import { instructionBody } from "@/lib/components/operational-interfaces/generate";
 import {
@@ -201,4 +202,6 @@ export const operationalInterfaces: Component = {
   missing,
   plan,
   evaluate,
+  decisions,
+  exampleSettings,
 };

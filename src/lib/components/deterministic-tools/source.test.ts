@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { unavailableHost } from "@/lib/agent/fake-runner";
 import { readRepoFile } from "@/lib/api/repo-fs";
 import { deterministicTools } from "@/lib/components/deterministic-tools";
 import { captureSourceState, sourceChanges } from "@/lib/components/deterministic-tools/source";
@@ -67,6 +68,7 @@ const fakeSemgrep: Runner = async (cmd, args, opts) => {
 function realCtx(settings = SETTINGS): EvalCtx {
   return {
     cfg: { ...cfgWith(settings), repoPath: repo },
+    agent: unavailableHost(),
     adapter: {
       start: async () => ({ runId: "r", label: "l" }),
       stop: async () => undefined,

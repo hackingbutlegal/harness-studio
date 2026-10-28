@@ -1,4 +1,5 @@
 import type { Adapter } from "@/lib/adapters/types";
+import type { AgentHost } from "@/lib/agent/policy";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { ResultRecord } from "@/lib/evidence/record";
 import type { GenerationPlan } from "@/lib/generation/apply";
@@ -22,7 +23,20 @@ export type EvalCtx = {
    * Returns the absolute path written.
    */
   writeWorkFile: (rel: string, content: string) => Promise<string>;
+  /** The user's local Claude Code, governed by the target's model policy. */
+  agent: AgentHost;
   now: () => Date;
+};
+
+/** One decision the user makes before generating a component; the Learn tab walks through it. */
+export type Decision = {
+  question: string;
+  /** Why the decision matters for this component, in one or two sentences. */
+  why: string;
+  /** Named choices when the decision is a pick, in the order to present them. */
+  options?: readonly string[];
+  /** What the studio does when the user leaves the setting out. */
+  default?: string;
 };
 
 /** A harness component: it plans artifacts for a target repo and evaluates them live. */
@@ -42,4 +56,12 @@ export type Component = {
   missing(ctx: GenCtx): Promise<string[]>;
   plan(ctx: GenCtx): Promise<GenerationPlan>;
   evaluate(ctx: EvalCtx): Promise<ResultRecord>;
+  /** The decisions the user makes before generating, in the order to make them. */
+  decisions(): readonly Decision[];
+  /**
+   * A complete example of the component's settings for this target, shown in the Generate
+   * tab before any are saved. Local Validation returns its readiness list; a component with
+   * no settings returns `undefined`.
+   */
+  exampleSettings(cfg: TargetConfig): unknown;
 };

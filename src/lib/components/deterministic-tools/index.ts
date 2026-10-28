@@ -9,6 +9,7 @@ import {
   EXAMPLE_CONFIG,
   type DeterministicToolsConfig,
 } from "@/lib/components/deterministic-tools/config";
+import { decisions, exampleSettings } from "@/lib/components/deterministic-tools/guide";
 import {
   artifactPaths,
   generatedFiles,
@@ -184,4 +185,6 @@ export const deterministicTools: Component = {
   missing,
   plan,
   evaluate,
+  decisions,
+  exampleSettings,
 };

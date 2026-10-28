@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { unavailableHost } from "@/lib/agent/fake-runner";
 import { contextManagement } from "@/lib/components/context-management";
 import type { ContextFilter } from "@/lib/components/context-management/config";
 import type { EvalCtx } from "@/lib/components/types";
@@ -144,6 +145,7 @@ async function setup(filters: ContextFilter[], fakes: Fakes = {}, edits = {}) {
       return path;
     },
     now: () => new Date("2026-10-27T12:00:00.000Z"),
+    agent: unavailableHost(),
   };
   return { ctx, calls, work };
 }

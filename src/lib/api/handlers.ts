@@ -22,6 +22,9 @@ import {
   writeRepoFile,
 } from "@/lib/api/repo-fs";
 import { composeHandle } from "@/lib/adapters/compose-adapter";
+import { claudeAvailability, claudeRunner } from "@/lib/agent/claude-runner";
+import { createAgentHost, policyFromConfig } from "@/lib/agent/policy";
+import type { AgentRunner, ClaudeAvailability } from "@/lib/agent/types";
 import { getAdapter } from "@/lib/adapters/registry";
 import type { Adapter, StatusResult } from "@/lib/adapters/types";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
@@ -81,6 +84,9 @@ export interface HandlerDeps {
   writeRunRecord: (targetId: string, record: RunRecord) => Promise<void>;
   removeRunRecord: (targetId: string) => Promise<void>;
   jobs: { startJob: typeof startJob; getJob: typeof getJob };
+  /** Runs the user's local Claude Code headlessly; tests inject a scripted double. */
+  agentRunner: AgentRunner;
+  claudeAvailability: () => Promise<ClaudeAvailability>;
   now: () => Date;
 }
 
@@ -177,6 +183,7 @@ export function evalContext(deps: HandlerDeps, cfg: TargetConfig): EvalCtx {
       await deps.writeRepoFile(repoPath, path, content);
       return join(repoPath, path);
     },
+    agent: createAgentHost(deps.agentRunner, deps.claudeAvailability, policyFromConfig(cfg)),
     now: deps.now,
   };
 }
@@ -407,6 +414,8 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     writeRunRecord: (targetId, record) => writeRunRecord(targetId, record, storeRoot),
     removeRunRecord: (targetId) => removeRunRecord(targetId, storeRoot),
     jobs: { startJob, getJob },
+    agentRunner: claudeRunner,
+    claudeAvailability,
     now: () => new Date(),
   };
 }

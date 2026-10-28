@@ -1,0 +1,44 @@
+import {
+  DEFAULT_REQUIRED_FIELDS,
+  DEFAULT_STALE_AFTER_HOURS,
+  type ExternalIntegrationsConfig,
+} from "@/lib/components/external-integrations/config";
+import type { Decision } from "@/lib/components/types";
+
+/** The decisions behind a bounded external fact, in the order to make them. */
+export function decisions(): readonly Decision[] {
+  return [
+    {
+      question: "Which question can the local checkout not answer?",
+      why:
+        "Every record starts with its question. If the checkout can answer it, the agent " +
+        "should read files instead of asking GitHub.",
+    },
+    {
+      question: "Which repo is the answer about?",
+      why:
+        "Identity first: the response's full_name must equal the slug before any field counts. " +
+        "Pin the slug when the origin remote is not the repo you mean.",
+      default: "derived from git remote get-url origin",
+    },
+    {
+      question: "Which response fields must be present?",
+      why: "A missing field is a blocked record, not a partial pass.",
+      default: DEFAULT_REQUIRED_FIELDS.join(", "),
+    },
+    {
+      question: "How old may an answer be before it is stale?",
+      why: "A fact fetched last week is not current. The record carries its retrieval time.",
+      default: `${DEFAULT_STALE_AFTER_HOURS} hours`,
+    },
+  ];
+}
+
+/** A complete example entry. */
+export function exampleSettings(): ExternalIntegrationsConfig {
+  return {
+    question: "Which branch does GitHub treat as default, and when was it last pushed?",
+    requiredFields: [...DEFAULT_REQUIRED_FIELDS],
+    staleAfterHours: DEFAULT_STALE_AFTER_HOURS,
+  };
+}
