@@ -15,6 +15,7 @@ const FACTS: DetectedFacts = {
   packageScripts: { test: "vitest", build: "tsc", lint: "oxlint" },
   packageManager: "pnpm",
   languages: ["TypeScript"],
+  languageDirs: { TypeScript: "src" },
   runMethod: "no-runtime",
   instructionFile: { path: "CLAUDE.md", existed: false },
   tools: { semgrep: false, just: false },
@@ -24,13 +25,22 @@ const FACTS: DetectedFacts = {
 
 describe("factsSentence", () => {
   test("names languages, package manager, run method and scripts", () => {
-    expect(factsSentence(FACTS)).toBe(
+    expect(factsSentence(FACTS, "no-runtime")).toBe(
       "TypeScript, pnpm, no compose file, package scripts: test, build, lint",
     );
   });
 
+  test("says the run method is not confirmed when the adapter disagrees", () => {
+    const facts = { ...FACTS, runMethod: "compose" as const };
+    const sentence = factsSentence(facts, "no-runtime");
+    expect(sentence).toContain("run method not confirmed");
+    expect(sentence).not.toContain("compose file");
+  });
+
   test("says to re-detect when nothing is stored", () => {
-    expect(factsSentence(undefined)).toBe("nothing detected yet; re-detect from the Targets page");
+    expect(factsSentence(undefined, "no-runtime")).toBe(
+      "nothing detected yet; re-detect from the Targets page",
+    );
   });
 });
 
@@ -72,7 +82,7 @@ describe("buildView", () => {
     const view = await buildView(deps, "demo");
     expect(view.components.map((c) => c.recommendation.component)).toEqual(buildOrder());
     expect(view.components).toHaveLength(11);
-    expect(view.facts).toBe(factsSentence(FACTS));
+    expect(view.facts).toBe(factsSentence(FACTS, "no-runtime"));
     const hooks = view.components.find((c) => c.recommendation.component === "hooks");
     const schema = hooks?.schema as { oneOf: { properties: { job: { const: string } } }[] };
     expect(schema.oneOf.map((branch) => branch.properties.job.const)).toEqual([

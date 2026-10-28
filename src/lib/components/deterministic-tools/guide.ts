@@ -1,6 +1,3 @@
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
-
 import {
   EXAMPLE_CONFIG,
   type DeterministicToolsConfig,
@@ -44,31 +41,16 @@ function defaultSettings(): DeterministicToolsConfig {
   return structuredClone(EXAMPLE_CONFIG);
 }
 
-const SOURCE_DIRECTORIES = ["src", "lib", "app"] as const;
-
-function isRealDirectory(path: string): boolean {
-  try {
-    return lstatSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/** The first of `src`, `lib` and `app` that is a directory in the repo, if any. */
-function sourceDirectory(repoPath: string): string | undefined {
-  return SOURCE_DIRECTORIES.find((name) => isRealDirectory(join(repoPath, name)));
-}
-
 /**
  * Proposes the rule library's template for the first detected language that has one, scanning
- * the first of `src`, `lib` and `app` that exists (else the whole repo). The language, the
- * extensions and a found directory are tagged `detected`. Without a template the C# example
+ * the top-level directory detection found most of that language in (else the whole repo).
+ * The language, the extensions and a directory from detection are tagged `detected`. Without a template the C# example
  * is proposed, all `default`.
  */
 export function proposeSettings(cfg: TargetConfig): Proposal {
   const template = templateFor(cfg.detected?.languages ?? []);
   if (template === undefined) return allDefault(defaultSettings());
-  const directory = sourceDirectory(cfg.repoPath);
+  const directory = cfg.detected?.languageDirs[template.language];
   const path = directory ?? ".";
   const proposal = allDefault({
     question: template.question.replace("{path}", path === "." ? "the repo" : `${path}/`),

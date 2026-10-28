@@ -41,11 +41,12 @@ Stored in the app-owned target config under `components["operational-interfaces"
 
 Proposed settings: when detection found `test`, `lint`, `typecheck` or `build` scripts in
 `package.json`, each becomes a recipe run with the detected package manager (`pnpm`, `npm` or
-`yarn`; `npm` when there is no lockfile). Only `test`, `lint` and `typecheck` are marked safe.
+`yarn`, from a root lock file). Only `test`, `lint` and `typecheck` are marked safe.
 The recipe's name and command are tagged `detected`; its description and `safe` flag are
 `default`. Other scripts, such as `dev`, are not proposed. With the `compose` adapter a `logs`
 recipe that tails container logs is added before `build`; with `no-runtime` there are no
-containers, so it is not. Without detected scripts the proposal is `test` and `build` (plus
+containers, so it is not. Without detected scripts, or when no package manager was detected (no root lock file, or the
+file listing failed), the proposal is `test` and `build` (plus
 `logs` on `compose`), all `default`. Local Validation's `status`, `readiness` and `stop` recipes
 are generated either way.
 

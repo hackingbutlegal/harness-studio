@@ -6,6 +6,7 @@ export function factsWith(overrides: Partial<DetectedFacts> = {}): DetectedFacts
     packageScripts: {},
     packageManager: "none",
     languages: [],
+    languageDirs: {},
     runMethod: "no-runtime",
     instructionFile: { path: "CLAUDE.md", existed: false },
     tools: { semgrep: false, just: false },

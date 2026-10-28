@@ -67,16 +67,17 @@ The onboard draft carries a `detected` object, and confirm stores it in the targ
 (`~/.harness-studio/targets/<id>.json`). Detection records it once; nothing reads the repo for
 these facts later, and re-detecting replaces it. It does not change which commands run.
 
-| Field             | Meaning                                                                        |
-| ----------------- | ------------------------------------------------------------------------------ |
-| `packageScripts`  | The string `scripts` of the root `package.json`; empty when there is none      |
-| `packageManager`  | `pnpm`, `npm` or `yarn` from a tracked root lock file, else `none`             |
-| `languages`       | Up to five languages by tracked file count, from file extensions               |
-| `runMethod`       | `compose` for a sole compose file, else the kind of the first run-method found |
-| `instructionFile` | The instruction file path and whether it existed at detect time                |
-| `tools`           | `semgrep` and `just`: whether `<tool> --version` exited 0                      |
-| `originRemote`    | The `origin` remote URL, or `null` when there is none                          |
-| `detectedAt`      | ISO timestamp of the detection                                                 |
+| Field             | Meaning                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| `packageScripts`  | The string `scripts` of the root `package.json`; empty when there is none             |
+| `packageManager`  | `pnpm`, `npm` or `yarn` from a root lock file, else `none`                            |
+| `languages`       | Up to five languages by tracked file count, from file extensions                      |
+| `languageDirs`    | Per language, the top-level directory with most of its tracked files; `.` is the root |
+| `runMethod`       | The chosen orchestration's adapter; if none was chosen, the first run method found    |
+| `instructionFile` | The instruction file path and whether it existed at detect time                       |
+| `tools`           | `semgrep` and `just`: whether `<tool> --version` exited 0                             |
+| `originRemote`    | The `origin` remote URL, or `null` when there is none                                 |
+| `detectedAt`      | ISO timestamp of the detection                                                        |
 
 ## Response mapping
 

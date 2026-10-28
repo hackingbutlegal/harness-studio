@@ -1,11 +1,11 @@
 import type { Stats } from "node:fs";
-import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { BadRequestError } from "@/lib/api/errors";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
-import { detectFacts } from "@/lib/onboarding/facts";
+import { detectFacts, probeRemote, probeTools } from "@/lib/onboarding/facts";
 import {
   type CandidateKind,
   type RawCandidate,
@@ -324,11 +324,15 @@ export async function detectTarget(
     throw new BadRequestError(`repoPath ${repoPath} does not exist or is not a directory`);
   }
   const repo: RepoRoot = { path, real: await realpath(path) };
-  const [found, instructions, containerEngine] = await Promise.all([
-    detectCandidates(path, run),
-    detectInstructions(repo),
-    detectEngine(run),
-  ]);
+  const [found, instructions, containerEngine, tools, originRemote, rootEntries] =
+    await Promise.all([
+      detectCandidates(path, run),
+      detectInstructions(repo),
+      detectEngine(run),
+      probeTools(run),
+      probeRemote(path, run),
+      readdir(path).catch(() => []),
+    ]);
   const { notes: instructionNotes, existed, ...instructionFields } = instructions;
   const { orchestration, notes: orchestrationNotes } = chooseOrchestration(path, found.candidates);
   const ambiguities = [...found.notes, ...orchestrationNotes, ...instructionNotes];
@@ -337,13 +341,16 @@ export async function detectTarget(
   }
   const detected = await detectFacts({
     repoPath: path,
+    rootEntries,
     tracked: found.tracked,
     candidates: found.candidates,
+    orchestration,
     instructionFile: {
       path: instructionFields.agentInstructionFile ?? NEW_INSTRUCTION_FILE,
       existed,
     },
-    run,
+    tools,
+    originRemote,
     now,
   });
   return {
