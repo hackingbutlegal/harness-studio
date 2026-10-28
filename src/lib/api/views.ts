@@ -93,7 +93,7 @@ export interface TargetView {
   baseline: BaselineView;
   /** Whether the local Claude Code answers, from `claude --version`. */
   claude: ClaudeAvailability;
-  /** The GitNexus index under `.gitnexus/`: missing, stale or current against HEAD. */
+  /** The GitNexus index in the studio clone: missing, stale or current against HEAD. */
   codeGraph: CodeGraphView;
   /** Models the automated build may use, cheapest first, and the one it starts with. */
   autoBuild: { models: ModelAlias[]; defaultModel: ModelAlias };

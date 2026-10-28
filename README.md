@@ -1,8 +1,7 @@
 # Harness Studio
 
-A local web app that generates Claude harness components for a target repo, into a studio
-folder next to it, and then checks each component with a live probe that reports what it
-observed, not a claim of completion. The repo itself is only read.
+A local web app that generates Claude harness components into a target repo and then checks
+each component with a live probe that reports what it observed, not a claim of completion.
 
 **Status:** pre-release, local-only. The component framework, all eleven components, the
 preserved baseline and a desktop browser UI are implemented. The six agent-dependent checks
@@ -22,9 +21,9 @@ telemetry you keep, and which model handles which task. Most of it is edited by 
 checked by feel. You add a rule to `CLAUDE.md` or a deny hook and assume it holds.
 
 Harness Studio treats the harness as something to generate and then prove. It writes eleven
-harness components as reviewable file changes into a studio folder next to the target repo
-(`<repo-dir>_studio`; the repo is never written), then runs a live check for each one against
-your own Claude Code and records what it observed, kept apart from what it concluded. A hook is established when a real `PreToolUse` call was denied, not when the JSON
+harness components into a target repo as reviewable file changes, then runs a live check for
+each one against your own Claude Code and records what it observed, kept apart from what it
+concluded. A hook is established when a real `PreToolUse` call was denied, not when the JSON
 looks right. A skill is established when `claude plugin eval` shows the Skill tool firing on
 the request it should and staying quiet on one it should not. Memory is established when a
 fresh session's stream shows it reading the evidence file.
@@ -38,18 +37,14 @@ chain), and an app that answers while the normal operation fails is `blocked`, n
 How a session goes:
 
 1. Point it at a repo. Detection reads the run method, package scripts, languages, instruction
-   file and installed tools, and drafts a target config you confirm. You also choose how the
-   harness will be used: run Claude Code from the studio folder with the repo added (the
-   default), or copy the files you approve into the repo yourself.
+   file and installed tools, and drafts a target config you confirm.
 2. Capture a baseline: one read-only survey of the repo by Claude Code with no harness loaded,
    kept so a later harnessed run has something to be compared against.
 3. Open Build. It recommends components for this repo in dependency order with a cited reason,
    proposes each one's settings from what it detected, and shows them as forms. Accept the
    proposals or edit them, preview every file change as one diff, then write.
-4. Run the checks. Every check runs from the studio folder with the repo added, the same setup
-   as `cd <studio> && claude --add-dir <repo>`. The six that need an agent run your installed
-   Claude Code headlessly with a model band, a spend cap and the full transcript kept under
-   `<studio>/.work/`.
+4. Run the checks. The six that need an agent run your installed Claude Code headlessly with
+   a model band, a spend cap and the full transcript kept under `.work/`.
 5. Read each result: `established`, `blocked` with the reason and the next permitted action, or
    `not-established` with what is missing. Each result says what it cannot prove.
 
@@ -122,7 +117,7 @@ in this version.
 | ---------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Node.js          | 22.x (`engines.node`, enforced by `engine-strict`) | Runs the app; also used by `scripts/readiness.sh`.                                                       |
 | pnpm             | 10.16 or later (developed with 11.x)               | Package manager. Not pinned by the repo; `minimumReleaseAge` needs 10.16+.                               |
-| git              | any recent                                         | Tracked-file detection, `target_revision`, and the code graph's shared clone.                            |
+| git              | any recent                                         | Tracked-file detection, `target_revision`, and the shared clone the code graph is built from.            |
 | curl             | any recent                                         | URL readiness probes, in the app and in `readiness.sh`.                                                  |
 | Docker or Podman | with the `compose` subcommand                      | Only for targets using the `compose` adapter.                                                            |
 | Claude Code      | 2.1.312 or later, logged in                        | The baseline and the six agent-dependent checks (`claude -p`). Without it they report `not-established`. |
@@ -136,10 +131,11 @@ meant to be deployed to a host.
 `pnpm install` also brings in [GitNexus](https://www.npmjs.com/package/gitnexus) (pinned,
 about 1.3 GB on disk with its native modules: two onnxruntime builds, LadybugDB and the
 tree-sitter grammars), which the app spawns to build a code graph of a target repo for
-settings proposals. It is licensed under PolyForm Noncommercial 1.0, so a checkout of this app
-with that dependency installed is for noncommercial use; the app's own code stays MIT. The
-dashboard's "Index code graph" button and what the index writes are described in
-[safety.md](docs/safety.md#code-graph).
+settings proposals. The graph is built in a shared git clone under the studio folder
+(`<repo>_studio/.code-graph/src`), never in the repo itself. It is licensed under PolyForm
+Noncommercial 1.0, so a checkout of this app with that dependency installed is for
+noncommercial use; the app's own code stays MIT. The dashboard's "Index code graph" button and
+what the index writes are described in [safety.md](docs/safety.md#code-graph).
 
 ## Install and run
 
@@ -195,13 +191,9 @@ is read only; paste the token into the field at the top to generate or run check
    **Task** (one sentence on what an AI agent should do in the repo; pick one of the examples
    or write your own; it drives the baseline survey and Memory's first thread), choose **How
    the studio runs this repo** (a detected compose file, or **No managed runtime** when you
-   run it yourself or there is nothing to run), and under **Where the harness lives** read the
-   studio folder path (`<repo-dir>_studio`, next to the repo; it cannot be changed) and choose
-   how you will use the harness: **Run Claude Code from the studio folder** (the default) or
-   **Copy approved files into the repo yourself**. Each option lists what it implies. Review the
-   other settings and choose **Save target**. The form lists the decisions Local Validation
-   will ask for. Readiness probes are optional to save; Local Validation stays
-   `not-established` until it has all three.
+   run it yourself or there is nothing to run), review the other settings, and choose **Save
+   target**. The form lists the decisions Local Validation will ask for. Readiness probes are
+   optional to save; Local Validation stays `not-established` until it has all three.
 2. **Build.** Open Build from the dashboard's "Build the harness" line, a component's "Not
    built. Open Build." link, or a component's Generate tab. It lists every component in build
    order with a recommendation (`yes`, `optional` or `no`) and the reason, a form for each
@@ -215,12 +207,8 @@ is read only; paste the token into the field at the top to generate or run check
    recommended component is proposed in build order with the decisions saved so far in its
    prompt, valid proposals are saved, and the files are written, with a live log; you then
    tweak on this page. Saving a target lands here. See [Guided build](docs/build.md).
-3. **Dashboard.** A target's page opens with **How to use this harness**: the studio folder,
-   the usage mode, and the one next step, which is a copyable `cd <studio> && claude --add-dir
-   <repo>` line in run-from-studio mode or an `rsync` line with a warning that the copied files
-   are not verified in copy-into-repo mode. A select under it switches the mode and saves it.
-   Then comes the single gap to fix first, then every component's state, its gap and its last
-   check. **Evaluate all** runs the live check of
+3. **Dashboard.** A target's page opens with the single gap to fix first, then every
+   component's state, its gap and its last check. **Evaluate all** runs the live check of
    every built component in dependency order and writes `.work/evaluation-YYYY-MM-DD.md`.
    **Baseline** shows whether Claude Code answers, captures the baseline survey (pick a model
    from the allowed band and a budget), and compares a harnessed re-run against it; the
@@ -234,8 +222,8 @@ is read only; paste the token into the field at the top to generate or run check
    **Evidence** opens the files the check wrote under `.work/`, including the raw stream of
    any agent run.
 
-Everything the UI shows is read from the app-owned config and the studio folder's `.work/`
-files, so the same facts are available without the app.
+Everything the UI shows is read from the app-owned config and the target's `.work/` files, so
+the same facts are available without the app.
 
 ## Components
 
@@ -265,9 +253,8 @@ proposal, never saved on its own.
 
 The six agent-dependent checks run your installed Claude Code with `claude -p`, inline
 app-owned settings, no MCP servers, a model chosen from the target's routing policy and a
-spend cap of at most $0.50 per check ($2 for a Skills eval). They start in the studio folder
-with the repo passed as `--add-dir`. The raw stream of every run is kept under
-`<studio>/.work/agent-runs/` and a summary line in `<studio>/.work/telemetry/ledger.jsonl`. See
+spend cap of at most $0.50 per check ($2 for a Skills eval). The raw stream of every run is
+kept under `.work/agent-runs/` and a summary line in `.work/telemetry/ledger.jsonl`. See
 [agent runner](docs/agent-runner.md) and [baseline](docs/baseline.md).
 
 ## Quick start: a first evaluate in four calls
@@ -289,8 +276,7 @@ Back in the first terminal, confirm a config, plan, apply and evaluate:
 ```bash
 curl -s "$HS/api/onboard" -H 'content-type: application/json' -H "x-harness-token: $TOKEN" \
   -d '{"confirm": {
-    "id": "demo", "repoPath": "/tmp/hs-demo", "studioPath": "/tmp/hs-demo_studio",
-    "usage": "run-from-studio", "label": "demo", "task": "quick start",
+    "id": "demo", "repoPath": "/tmp/hs-demo", "label": "demo", "task": "quick start",
     "agentInstructionFile": "CLAUDE.md", "hooksFile": ".claude/settings.local.json",
     "orchestration": {"adapter": "no-runtime", "handle": {}},
     "containerEngine": "docker", "commandAllowlist": ["curl"],
@@ -321,9 +307,8 @@ mv /tmp/hs-demo/data/item.json /tmp/hs-demo/data/item.json.off
 
 Run the evaluate call again. It prints `"blocked"`: the reach probe passes and the
 normal-operation probe fails. The full record is in
-`/tmp/hs-demo_studio/.work/results/local-validation.json` and
-`/tmp/hs-demo_studio/.work/setup-record.md`; `/tmp/hs-demo` itself has not changed. You can
-also run the generated check by hand with `bash /tmp/hs-demo_studio/scripts/readiness.sh`.
+`/tmp/hs-demo/.work/results/local-validation.json` and `/tmp/hs-demo/.work/setup-record.md`. You can also run the generated check by hand with
+`bash /tmp/hs-demo/scripts/readiness.sh`.
 
 ## Using it with your own target
 
@@ -354,18 +339,14 @@ curl -s "$HS/api/onboard" -H 'content-type: application/json' \
   -d '{"repoPath": "/absolute/path/to/example-app"}'
 ```
 
-**2. Confirm the config.** Fill in `id`, `task` and `readiness`, resolve the ambiguities, set
-`studioPath` to the sibling `<repo-dir>_studio` (confirm refuses any other value) and `usage`
-to `run-from-studio` or `copy-into-repo`, and save the full config under `confirm` as
-`example-app-confirm.json`:
+**2. Confirm the config.** Fill in `id`, `task` and `readiness`, resolve the ambiguities, and
+save the full config under `confirm` as `example-app-confirm.json`:
 
 ```json
 {
   "confirm": {
     "id": "example-app",
     "repoPath": "/absolute/path/to/example-app",
-    "studioPath": "/absolute/path/to/example-app_studio",
-    "usage": "run-from-studio",
     "label": "Example app",
     "task": "Vulnerability research against a locally run, isolated instance",
     "agentInstructionFile": "CLAUDE.md",
@@ -436,7 +417,7 @@ JOB=$(curl -s "$HS/api/lab" -H 'content-type: application/json' \
 ```
 
 **6. Evaluate.** The call runs the check inline and returns the result record, also written to
-`.work/results/local-validation.json` in the studio folder.
+`.work/results/local-validation.json` in the target repo.
 
 ```bash
 curl -s "$HS/api/evaluate" -H 'content-type: application/json' -H "x-harness-token: $TOKEN" \
@@ -452,15 +433,14 @@ curl -N "$HS/api/jobs/$JOB"
 
 ## What gets generated
 
-In the studio folder (`<repo-dir>_studio`, next to the repo), through plan and apply; the repo
-is never written. Every component adds one marker block to `<agentInstructionFile>`, replaced
-in place on later runs, plus its own files:
+In the target repo, through plan and apply. Every component adds one marker block to
+`<agentInstructionFile>`, replaced in place on later runs, plus its own files:
 
 | Component              | Files                                                                                              |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
 | Local Validation       | `scripts/lab-up.sh`, `scripts/readiness.sh`, `scripts/stop.sh`, `.work/setup-record.md`            |
 | External Integrations  | `scripts/gh-fact.sh`                                                                               |
-| Operational Interfaces | `scripts/<name>.sh` per command, `scripts/status.sh`, a `justfile`                                 |
+| Operational Interfaces | `scripts/<name>.sh` per command, `scripts/status.sh`, a `justfile` when none exists                |
 | Context Management     | `filters/<name>.<jq\|grep>`, `scripts/filter-<name>.sh`                                            |
 | Deterministic Tools    | `.semgrep/<id>.yml`, `.semgrep/tests/<id>/`, `scripts/scan-<id>.sh`                                |
 | Memory                 | `threads/index.md`, `threads/thr-001/index.md`, `threads/thr-001/evidence/E-001.md`                |
@@ -471,44 +451,18 @@ in place on later runs, plus its own files:
 | Security Boundaries    | `scripts/hooks/roe-deny.sh`, `scripts/hooks/roe-rules.json`, one `PreToolUse` entry                |
 
 Hook entries are merged into `<hooksFile>` by identity (event, matcher, command) without
-touching other keys. Generated scripts start with `REPO_ROOT="<repoPath>"` and change into the
-repo, so they work from the studio folder; hooks use `$CLAUDE_PROJECT_DIR`, which is the studio
-folder when Claude Code starts there. The [generated files](docs/generated-files.md) page
-describes each file, and lists what is written under `<studio>/.work/` (evidence, agent-run
-streams, the ledger, the baseline), `<studio>/.code-graph/` and `~/.harness-studio/targets/`.
-
-How you use the studio folder is the target's `usage`, chosen at onboarding and switchable on
-the dashboard:
-
-- **`run-from-studio`** (default). Start Claude Code in the studio folder with the repo added:
-
-  ```bash
-  cd <repo>_studio && claude --add-dir <repo>
-  ```
-
-  `CLAUDE.md`, the hooks and the skills load from the studio folder, the agent reads and edits
-  the repo through `--add-dir`, and the repo keeps no harness files. Live checks run in exactly
-  this setup, so what they prove is what you run.
-
-- **`copy-into-repo`.** The studio folder is a reviewed bundle you copy into the repo yourself,
-  for example with `rsync -a --exclude .work --exclude .code-graph <repo>_studio/ <repo>/`. The
-  app never writes into the repo and never verifies the copy: live checks still prove the
-  studio copy, every result's `limit` says the copy in the repo is unverified, and you copy
-  again after every change.
-
-In both modes every live check starts in the studio folder with the repo passed as
-`--add-dir`.
+touching other keys. The [generated files](docs/generated-files.md) page describes each file,
+and lists what is written under `<repo>/.work/` (evidence, agent-run streams, the ledger, the
+baseline) and `~/.harness-studio/targets/`.
 
 ## Safety model
 
-The target repo is treated as untrusted and read only: everything the app writes (generated
-files, `.work/` evidence and state, the code graph clone) goes to the sibling studio folder,
-and no path under the repo is ever written. Every control is enforced on the server: loopback
+The target repo is treated as untrusted and every control is enforced on the server: loopback
 bind, a per-launch token with read / write / run tiers, `Host` and `Origin` checks, a JSON
-content-type gate, app-owned execution config (the mirror under the studio folder is never
-read back), content-addressed two-phase apply, studio path containment with symlink refusal,
-label-scoped teardown (adopt vs own), a no-shell process runner with timeouts, and untrusted
-output treated as text. Agent runs add their own bounds: inline app-owned settings the run cannot edit, no
+content-type gate, app-owned execution config (the in-repo mirror is never read back),
+content-addressed two-phase apply, repo path containment with symlink refusal, label-scoped
+teardown (adopt vs own), a no-shell process runner with timeouts, and untrusted output treated
+as text. Agent runs add their own bounds: inline app-owned settings the run cannot edit, no
 MCP servers, a tool list, a permission mode that denies anything needing approval, a model
 band, a spend cap and a timeout; the baseline also runs read-only with every customization
 off. Each control is described with its limits in [docs/safety.md](docs/safety.md).
@@ -563,10 +517,7 @@ adding a component or an adapter, and the project layout.
 - **An agent check ended with `budget-exceeded` before doing anything.** The user-level MCP
   servers are excluded (`--strict-mcp-config`), so a check costs well under a cent on haiku;
   a budget error on the first turn means the model's first request alone exceeded the cap.
-  Raise the component's budget setting or check the stream under `<studio>/.work/agent-runs/`.
-- **A target is listed as "Config unreadable" with a missing `studioPath` or `usage`.** The
-  config was stored by an earlier version that wrote into the repo. Onboard the repo again;
-  files that version wrote under `<repo>/.work` are yours to remove.
+  Raise the component's budget setting or check the stream under `.work/agent-runs/`.
 - **Every `start` is refused after a failed start.** The run record from the failed job is
   still there. Call `stop` to clear it.
 

@@ -124,25 +124,29 @@ knowledge graph of the target repo. The rules:
   `node_modules` is spawned with the app's Node (`process.execPath`), never a `gitnexus` found
   on `PATH`, through the same no-shell runner as every other process. Two argv shapes exist,
   frozen in code and asserted by tests: `analyze --index-only` (10 minute timeout) and
-  `query <concept> -r <repo path> -l 5 -c <task>` (15 seconds each, at most two per prompt).
-  Nothing builds `--force`, `context`, `impact`, `serve` or `mcp`. The repo is named by its
-  absolute path, so two repos with the same directory name cannot be confused.
-- **`analyze` runs only when needed.** The index record (`.gitnexus/gitnexus.json`, or the
-  older `meta.json`) is read through the repo-confined reader; when its `lastCommit` is HEAD
-  nothing is spawned. The record is data: a malformed one is reported and reindexed, never
-  trusted for anything but the commit and the counts.
-- **What `analyze` writes, and what the app undoes.** gitnexus writes `.gitnexus/` in the
-  repo (an embedded database plus caches; a few MB for a small repo, tens of MB for a large
-  one) and registers the repo in `~/.gitnexus/registry.json` in your home directory, outside
-  the app store. gitnexus 1.6 with `--index-only` touches nothing else and adds `.gitnexus/` to
-  `.git/info/exclude` itself; earlier versions also appended to `.gitignore` and wrote a
-  marked section into `AGENTS.md` and `CLAUDE.md`. The app does not rely on the version: it
-  reads `AGENTS.md`, `CLAUDE.md` and `.gitignore` before the run (refusing a symlink), and
-  after the run, whatever its outcome, writes back the prior content of any file that changed
-  and removes one that did not exist, then adds `.gitnexus/` to `.git/info/exclude` with the
-  same symlink and containment checks as the `.work/` entry. `git status` is clean after an
-  index run; the tests assert the restore and fail without it. The restore round-trips UTF-8
-  text; the three files are text.
+  `query <concept> -r <clone path> -l 5 -c <task>` (15 seconds each, at most two per prompt).
+  Nothing builds `--force`, `context`, `impact`, `serve` or `mcp`. The clone is named by its
+  absolute path, so two targets with the same directory name cannot be confused.
+- **Everything runs in an app-owned clone, nothing in the repo.** `gitnexus analyze` can only
+  write its index into the directory it indexes, and the repo is read only, so the app indexes
+  a clone at `<repo>_studio/.code-graph/src`. The clone is made with
+  `git clone -q --shared --no-checkout <repo> <clone>` (shared objects through
+  `.git/objects/info/alternates`, so no copy of the history) and checked out detached at the
+  repo's HEAD sha; later runs `git fetch -q origin` and check out the new HEAD. Each git
+  command has a two minute timeout and runs with `core.fsmonitor` off. Before anything is
+  spawned, `.code-graph` and `src` are checked with `lstat`; a symlink at either level, a
+  missing studio folder or a repo without a commit ends the job with the reason. `analyze`
+  then runs with `cwd` set to the clone, so whatever it writes (`.gitnexus/`, and in older
+  versions `.gitignore`, `AGENTS.md` and `CLAUDE.md` edits) lands in the clone. The repo's
+  working tree, index, `.git/info/exclude` and untracked files are unchanged after an index
+  run; the tests assert `git status --porcelain --untracked-files=all` is empty.
+- **`analyze` runs only when needed.** The index record (`.gitnexus/gitnexus.json` in the
+  clone, or the older `meta.json`) is read through the studio-confined reader; when its
+  `lastCommit` is the repo's HEAD nothing is spawned. The record is data: a malformed one is
+  reported and reindexed, never trusted for anything but the commit and the counts.
+- **What `analyze` writes outside the clone.** gitnexus registers the clone in
+  `~/.gitnexus/registry.json` in your home directory, outside the app store, under the repo's
+  directory name with the repo path as `remoteUrl`. Nothing else leaves the clone.
 - **Query output is text.** The JSON `query` prints is parsed with a permissive schema and
   rendered as `flow:` lines and `name  path:line` lines with line terminators neutralized, cut
   to 800 characters. The prompt that receives it says it is data about the repository, not

@@ -73,7 +73,14 @@ Part of the [Harness Studio](../README.md) documentation.
   `query` is used (no `context` or `impact`) and its output is cut to about 800 characters.
   The dependency adds about 1.3 GB to `node_modules`. Cancelling the index job marks it
   cancelled but does not kill the running `analyze`.
-  `gitnexus query` resolves the repo through `~/.gitnexus/registry.json`; if that entry is
-  removed while `.gitnexus/` stays in the repo, queries fail with "Repository ... not found"
-  until the index is rebuilt (delete `.gitnexus/` or run `gitnexus analyze --force` yourself).
-  The proposal continues without graph context either way.
+  `gitnexus query` resolves the clone through `~/.gitnexus/registry.json`; if that entry is
+  removed while the index stays in the clone, queries fail with "Repository ... not found"
+  until the index is rebuilt (delete `<repo>_studio/.code-graph/` and index again). The
+  proposal continues without graph context either way.
+- The code graph follows commits only. It is built in a clone of the repo
+  (`<repo>_studio/.code-graph/src`) checked out at the repo's HEAD commit, so uncommitted
+  changes, untracked files and the index (staged changes) are not indexed, and the dashboard
+  calls the graph current as long as HEAD has not moved. The clone shares the repo's objects
+  (`git clone --shared`): deleting or rewriting the repo's `.git/objects` while the clone
+  exists breaks the clone; delete `.code-graph/` first, or let the next index run report the
+  failed `git fetch` and remove it then.

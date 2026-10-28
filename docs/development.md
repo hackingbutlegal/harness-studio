@@ -18,8 +18,9 @@ README's [Scripts](../README.md#scripts) table.
 
 Tests check behavior through the public functions. Fakes sit at the process and filesystem
 boundary: a fake `Runner` stands in for `docker`, `podman`, `curl` and `gitnexus`
-(`src/lib/settings-proposal/code-graph/fake-gitnexus.ts` plays `analyze` with the most
-intrusive side effects the tool has had, so the restore step is exercised), and real files are
+(`src/lib/settings-proposal/code-graph/fake-gitnexus.ts` plays `analyze` by writing the index
+record into its `cwd` and failing outside a git checkout, while real `git` makes the shared
+clone, so a wrong `cwd` or an unrefreshed clone shows up in the record), and real files are
 written into `mkdtemp` directories. No test needs Docker or a running target. A production
 wiring test drives confirm, plan, apply and evaluate against a temporary git repo and a
 temporary store root, faking only container and network calls.

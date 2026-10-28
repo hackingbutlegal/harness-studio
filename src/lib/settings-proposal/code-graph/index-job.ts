@@ -1,24 +1,22 @@
 /**
  * Builds or refreshes the target's GitNexus index with the app's pinned `gitnexus analyze`,
- * then undoes everything the tool wrote outside `.gitnexus/`.
+ * run inside the app-owned clone under the studio folder.
  *
- * `analyze` is run with `--index-only`, which keeps gitnexus 1.6 from editing `AGENTS.md`
- * and `CLAUDE.md` or installing skill files. Older and future versions are not trusted to
- * behave the same, so the three files it has been seen to touch (`AGENTS.md`, `CLAUDE.md`,
- * `.gitignore`) are snapshotted first and restored to their prior content, or removed when
- * they did not exist, whatever the run's outcome. `.gitnexus/` is then added to
- * `.git/info/exclude` with the app's own symlink checks.
+ * `analyze` is run with `--index-only` and `cwd` set to the clone (`ensureClone`), so
+ * whatever the tool writes (`.gitnexus/`, and in older versions `AGENTS.md`, `CLAUDE.md` and
+ * `.gitignore` edits) lands in the clone, never in the target repo. The clone is checked out
+ * at the repo's HEAD commit before every run, so the record's `lastCommit` matches HEAD.
  */
-import { excludeGitEntry } from "@/lib/api/git-exclude";
 import type { HandlerDeps } from "@/lib/api/handlers";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision, type RunResult } from "@/lib/evidence/git";
 import type { JobFn } from "@/lib/jobs/job-runner";
 import { gitnexusBin } from "@/lib/settings-proposal/code-graph/bin";
+import { cloneDir, ensureClone } from "@/lib/settings-proposal/code-graph/clone";
 import {
-  GRAPH_DIR,
   graphStatus,
   readGraphMeta,
+  readGraphMetaOrReason,
   shortSha,
   type GraphMeta,
   type GraphMetaRead,
@@ -30,30 +28,15 @@ export const ANALYZE_TIMEOUT_MS = 10 * 60 * 1000;
 /** The only `analyze` argv the app builds: index only, no file injection, never `--force`. */
 export const ANALYZE_ARGV: readonly string[] = Object.freeze(["analyze", "--index-only"]);
 
-/** Repo files gitnexus has been seen to edit or create; restored after every run. */
-export const GUARDED_FILES: readonly string[] = Object.freeze([
-  "AGENTS.md",
-  "CLAUDE.md",
-  ".gitignore",
-]);
-
-export const GRAPH_EXCLUDE_ENTRY = `${GRAPH_DIR}/`;
-
 const TIMEOUT_CODE = 124;
 
-export type GraphIo = Pick<
-  HandlerDeps,
-  "run" | "readRepoFile" | "writeRepoFile" | "removeRepoFile" | "assertNoSymlinkParts"
->;
+export type GraphIo = Pick<HandlerDeps, "run" | "readRepoFile" | "assertNoSymlinkParts">;
 
 export type Emit = (message: string) => void;
 
 export type EnsureResult =
   | { ok: true; meta: GraphMeta; indexed: boolean }
   | { ok: false; reason: string };
-
-/** Prior content per guarded file; null when the file did not exist. */
-type Snapshot = Map<string, string | null>;
 
 /** `N symbols, M flows` from the record's stats; a missing count reads `?`. */
 export function countsOf(meta: GraphMeta): string {
@@ -71,35 +54,6 @@ function indexingMessage(before: GraphMetaRead, head: string): string {
     return `indexing the code graph (the existing index record is unusable: ${before.reason})`;
   }
   return "indexing the code graph (first time)";
-}
-
-async function snapshotGuarded(io: GraphIo, cfg: TargetConfig): Promise<Snapshot> {
-  const files: Snapshot = new Map();
-  for (const rel of GUARDED_FILES) {
-    await io.assertNoSymlinkParts(cfg.repoPath, rel);
-    files.set(rel, await io.readRepoFile(cfg.repoPath, rel));
-  }
-  return files;
-}
-
-/** Puts every guarded file back as it was; a file that did not exist is removed. */
-async function restoreGuarded(
-  io: GraphIo,
-  cfg: TargetConfig,
-  prior: Snapshot,
-  emit: Emit,
-): Promise<void> {
-  for (const [rel, content] of prior) {
-    await io.assertNoSymlinkParts(cfg.repoPath, rel);
-    const now = await io.readRepoFile(cfg.repoPath, rel);
-    if (now === content) continue;
-    if (content === null) {
-      await io.removeRepoFile(cfg.repoPath, rel);
-    } else {
-      await io.writeRepoFile(cfg.repoPath, rel, content);
-    }
-    emit(`restored ${rel}`);
-  }
 }
 
 function nonEmptyLines(text: string): string[] {
@@ -120,48 +74,12 @@ function failureReason(result: RunResult): string {
   return `gitnexus analyze exited ${result.code}${detail === undefined ? "" : `: ${detail}`}`;
 }
 
-/**
- * Makes sure the index matches HEAD, running `analyze` only when it is missing or stale.
- *
- * Args:
- *   io: Process runner and repo-confined file access.
- *   cfg: The target; `analyze` runs with `cwd: cfg.repoPath`.
- *   emit: Receives one line per phase for the job log.
- *
- * Returns:
- *   `{ ok: true, meta, indexed }` with the record now on disk (`indexed` false when it was
- *   already current), or `{ ok: false, reason }` naming the first error line. The guarded
- *   files are restored and `.gitnexus/` excluded in both cases.
- *
- * Throws:
- *   Error when a guarded file or the exclude file cannot be handled safely (a symlink), in
- *   which case the restore of the remaining files is not attempted.
- */
-export async function ensureCodeGraph(
-  io: GraphIo,
-  cfg: TargetConfig,
-  emit: Emit,
-): Promise<EnsureResult> {
-  const head = await targetRevision(cfg.repoPath, io.run);
-  const before = await readGraphMeta(io, cfg);
-  if (before.meta !== null && graphStatus(before.meta, head) === "current") {
-    return { ok: true, meta: before.meta, indexed: false };
-  }
-  emit(indexingMessage(before, head));
-  const prior = await snapshotGuarded(io, cfg);
+async function analyzeInClone(io: GraphIo, cfg: TargetConfig, emit: Emit): Promise<EnsureResult> {
   const started = Date.now();
-  let result: RunResult;
-  try {
-    result = await io.run(process.execPath, [gitnexusBin(), ...ANALYZE_ARGV], {
-      cwd: cfg.repoPath,
-      timeoutMs: ANALYZE_TIMEOUT_MS,
-    });
-  } finally {
-    await restoreGuarded(io, cfg, prior, emit);
-  }
-  for (const note of await excludeGitEntry(cfg.repoPath, GRAPH_EXCLUDE_ENTRY, io.run)) {
-    emit(note);
-  }
+  const result = await io.run(process.execPath, [gitnexusBin(), ...ANALYZE_ARGV], {
+    cwd: cloneDir(cfg),
+    timeoutMs: ANALYZE_TIMEOUT_MS,
+  });
   if (result.code !== 0) {
     const reason = failureReason(result);
     emit(reason);
@@ -177,6 +95,40 @@ export async function ensureCodeGraph(
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   emit(`indexed: ${countsOf(after.meta)} in ${seconds}s`);
   return { ok: true, meta: after.meta, indexed: true };
+}
+
+/**
+ * Makes sure the index matches the repo's HEAD, running `analyze` only when it is missing
+ * or stale.
+ *
+ * Args:
+ *   io: Process runner and studio-confined file access.
+ *   cfg: The target; the clone and the index live under `cfg.studioPath`.
+ *   emit: Receives one line per phase for the job log.
+ *
+ * Returns:
+ *   `{ ok: true, meta, indexed }` with the record now on disk (`indexed` false when it was
+ *   already current), or `{ ok: false, reason }` when the clone cannot be made or updated
+ *   (a symlinked `.code-graph/`, a repo without commits, a failed git command) or `analyze`
+ *   fails; the reason is also emitted. Nothing is spawned when the clone path is refused.
+ */
+export async function ensureCodeGraph(
+  io: GraphIo,
+  cfg: TargetConfig,
+  emit: Emit,
+): Promise<EnsureResult> {
+  const head = await targetRevision(cfg.repoPath, io.run);
+  const before = await readGraphMetaOrReason(io, cfg);
+  if (before.meta !== null && graphStatus(before.meta, head) === "current") {
+    return { ok: true, meta: before.meta, indexed: false };
+  }
+  emit(indexingMessage(before, head));
+  const clone = await ensureClone(io, cfg, head, emit);
+  if (!clone.ok) {
+    emit(clone.reason);
+    return clone;
+  }
+  return analyzeInClone(io, cfg, emit);
 }
 
 /**
