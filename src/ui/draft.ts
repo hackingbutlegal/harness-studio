@@ -1,12 +1,10 @@
 import { exampleSettings } from "@/lib/components/local-validation/guide";
-import { studioPathFor } from "@/lib/config/studio";
+import { studioPathFor, type UsageMode } from "@/lib/config/studio";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 
 const CONFIG_KEYS = [
   "id",
   "repoPath",
-  "studioPath",
-  "usage",
   "label",
   "agentInstructionFile",
   "hooksFile",
@@ -42,15 +40,14 @@ export function idFromRepoPath(repoPath: string): string {
 /**
  * Turns a detected draft into the JSON the user edits before saving: only config fields, plus
  * an id from the folder name and empty `readiness` and `commandAllowlist` where detection left
- * them out. `task` and `orchestration` are left to the form (see `run-method.ts`). Nothing is
- * guessed beyond what detection reported.
+ * them out. `task` and `orchestration` are left to the form (see `run-method.ts`), and so are
+ * `studioPath` and `usage` (see `withStudio`). Nothing is guessed beyond what detection
+ * reported.
  */
 export function draftToConfig(draft: DraftConfig, repoPath: string): Record<string, unknown> {
   const filled: Record<string, unknown> = {
     id: idFromRepoPath(repoPath),
     repoPath,
-    studioPath: studioPathFor(repoPath),
-    usage: "run-from-studio",
     commandAllowlist: [],
     readiness: [],
   };
@@ -59,6 +56,19 @@ export function draftToConfig(draft: DraftConfig, repoPath: string): Record<stri
     if (value !== undefined) filled[key] = value;
   }
   return Object.fromEntries(CONFIG_KEYS.filter((k) => k in filled).map((k) => [k, filled[k]]));
+}
+
+/**
+ * Lays the studio folder and the chosen usage mode over the edited config. The studio path is
+ * always the sibling `<repo-dir>_studio`, which confirm enforces, so the form shows it and
+ * never asks for it.
+ */
+export function withStudio(
+  config: Record<string, unknown>,
+  repoPath: string,
+  usage: UsageMode,
+): Record<string, unknown> {
+  return { ...config, studioPath: studioPathFor(repoPath), usage };
 }
 
 /**

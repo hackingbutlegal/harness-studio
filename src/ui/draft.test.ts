@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 
 import type { DraftConfig } from "@/lib/onboarding/detect";
-import { draftToConfig, idFromRepoPath, readinessExample, storedIdIn } from "@/ui/draft";
+import {
+  draftToConfig,
+  idFromRepoPath,
+  readinessExample,
+  storedIdIn,
+  withStudio,
+} from "@/ui/draft";
 
 describe("idFromRepoPath", () => {
   test.each([
@@ -15,7 +21,7 @@ describe("idFromRepoPath", () => {
 });
 
 describe("draftToConfig", () => {
-  test("keeps detected fields, fills the rest empty and leaves out task and orchestration", () => {
+  test("keeps detected fields, fills the rest empty and leaves the form's fields out", () => {
     const draft = {
       repoPath: "/work/app",
       studioPath: "/work/app_studio",
@@ -30,8 +36,6 @@ describe("draftToConfig", () => {
     expect(draftToConfig(draft, "/work/app")).toEqual({
       id: "app",
       repoPath: "/work/app",
-      studioPath: "/work/app_studio",
-      usage: "run-from-studio",
       label: "app",
       agentInstructionFile: "CLAUDE.md",
       commandAllowlist: [],
@@ -52,15 +56,37 @@ describe("draftToConfig", () => {
     expect(config).not.toHaveProperty("orchestration");
   });
 
+  test("leaves studioPath and usage to the form even when detection proposed them", () => {
+    const draft = {
+      studioPath: "/work/app_studio",
+      usage: "copy-into-repo",
+      candidates: [],
+      ambiguities: [],
+    } as unknown as DraftConfig;
+    const config = draftToConfig(draft, "/work/app");
+    expect(config).not.toHaveProperty("studioPath");
+    expect(config).not.toHaveProperty("usage");
+  });
+
   test("a draft with no proposals still gets an id, empty allowlist and empty readiness", () => {
     const draft: DraftConfig = { candidates: [], ambiguities: [] };
     expect(draftToConfig(draft, "/work/rust-projects")).toEqual({
       id: "rust-projects",
       repoPath: "/work/rust-projects",
-      studioPath: "/work/rust-projects_studio",
-      usage: "run-from-studio",
       commandAllowlist: [],
       readiness: [],
+    });
+  });
+});
+
+describe("withStudio", () => {
+  test("adds the sibling studio folder and the chosen mode, replacing edited values", () => {
+    const edited = { id: "app", repoPath: "/work/app", studioPath: "/elsewhere", usage: "x" };
+    expect(withStudio(edited, "/work/app", "copy-into-repo")).toEqual({
+      id: "app",
+      repoPath: "/work/app",
+      studioPath: "/work/app_studio",
+      usage: "copy-into-repo",
     });
   });
 });

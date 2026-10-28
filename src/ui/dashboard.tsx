@@ -13,6 +13,7 @@ import { LabControls } from "@/ui/lab";
 import { shortTime } from "@/ui/settings";
 import { Skeleton } from "@/ui/skeleton";
 import { StateMark, stateLabel } from "@/ui/state-mark";
+import { StudioUsageSheet } from "@/ui/studio-usage";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
 
@@ -175,6 +176,10 @@ function TargetHeader({ view, onSettled }: { view: TargetView; onSettled: () => 
           <dd className="mono">{config.repoPath}</dd>
         </div>
         <div>
+          <dt>Studio folder</dt>
+          <dd className="mono">{config.studioPath}</dd>
+        </div>
+        <div>
           <dt>Task</dt>
           <dd>{config.task}</dd>
         </div>
@@ -205,6 +210,7 @@ export function Dashboard({ targetId }: { targetId: string }) {
   return (
     <>
       <TargetHeader view={view.data} onSettled={reload} />
+      <StudioUsageSheet config={view.data.config} onSaved={reload} />
       <FixFirst summary={summary} view={view.data} />
       <section className="sheet" aria-labelledby="components-heading">
         <h2 id="components-heading">Components</h2>

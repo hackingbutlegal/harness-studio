@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { BuildPlanResult } from "@/lib/api/handlers";
 import type { BuildComponentView, BuildView } from "@/lib/build/view";
 import { agentProposal } from "@/lib/components/proposal";
+import { studioPathFor } from "@/lib/config/studio";
 import type { Proposal } from "@/lib/components/types";
 import type { EnvelopeNotes } from "@/lib/settings-proposal/envelope";
 import { api, errorText } from "@/ui/api";
@@ -209,7 +210,7 @@ function RowBody({
         <SettingsEditor row={row} targetId={targetId} repoPath={repoPath} onSaved={onSaved} />
       )}
       {row.missing.length > 0 && (
-        <p className="hint">Files not yet in the repo: {row.missing.join(", ")}</p>
+        <p className="hint">Files not yet in the studio folder: {row.missing.join(", ")}</p>
       )}
     </div>
   );
@@ -268,11 +269,13 @@ function BuildRow({
 
 function PlanReview({
   targetId,
+  studioPath,
   plan,
   titles,
   onWritten,
 }: {
   targetId: string;
+  studioPath: string;
   plan: Plan;
   titles: Record<string, string>;
   onWritten: () => void;
@@ -294,7 +297,7 @@ function PlanReview({
   return (
     <section className="sheet" aria-label="Preview">
       <h2>Preview</h2>
-      {changed.length === 0 && <p>Nothing to change: the repo already matches.</p>}
+      {changed.length === 0 && <p>Nothing to change: the studio folder already matches.</p>}
       {groups.map((group) => (
         <div key={group.component} className="field">
           <h3>{titles[group.component] ?? group.component}</h3>
@@ -327,6 +330,9 @@ function PlanReview({
       )}
       {result !== null && (
         <div className="field">
+          <p className="hint">
+            Paths are relative to <code className="mono">{studioPath}</code>; the repo is unchanged.
+          </p>
           <ul className="list-plain mono">
             {result.map((line) => (
               <li key={line}>{line}</li>
@@ -452,6 +458,10 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
     <>
       <section className="field hero">
         <h1>Build the harness for {view.label}</h1>
+        <p className="hint">
+          Files are written to <code className="mono">{studioPathFor(view.repoPath)}</code>; the
+          repo is never changed.
+        </p>
         <p>{view.task}</p>
         <p className="hint">Detected: {view.facts}</p>
         <p className="hint">
@@ -489,6 +499,7 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
       {actions.plan !== null && (
         <PlanReview
           targetId={view.targetId}
+          studioPath={studioPathFor(view.repoPath)}
           plan={actions.plan}
           titles={titles}
           onWritten={reloadView}

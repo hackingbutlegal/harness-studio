@@ -7,7 +7,20 @@ import type { TargetListItem } from "@/lib/api/views";
 import { api } from "@/ui/api";
 import { Onboard } from "@/ui/onboard";
 import { Skeleton } from "@/ui/skeleton";
+import { configErrorText } from "@/ui/target-list";
 import { useLoad } from "@/ui/use-load";
+
+/** Why a stored config cannot be used, and what to do about it. */
+function ConfigError({ id, error }: { id: string; error: string }) {
+  const text = configErrorText(id, error);
+  return (
+    <>
+      <strong>Config unreadable:</strong> {text.summary}
+      <br />
+      <span className="hint">{text.hint}</span>
+    </>
+  );
+}
 
 function TargetRow({ item }: { item: TargetListItem }) {
   return (
@@ -15,8 +28,22 @@ function TargetRow({ item }: { item: TargetListItem }) {
       <td>
         <Link href={`/targets/${encodeURIComponent(item.id)}`}>{item.label ?? item.id}</Link>
       </td>
-      <td className="mono">{item.repoPath ?? "-"}</td>
-      <td>{item.error === undefined ? (item.task ?? "-") : `Config unreadable: ${item.error}`}</td>
+      <td className="mono">
+        {item.repoPath ?? "-"}
+        {item.studioPath !== undefined && (
+          <>
+            <br />
+            <span className="hint">studio: {item.studioPath}</span>
+          </>
+        )}
+      </td>
+      <td>
+        {item.error === undefined ? (
+          (item.task ?? "-")
+        ) : (
+          <ConfigError id={item.id} error={item.error} />
+        )}
+      </td>
     </tr>
   );
 }
@@ -54,8 +81,9 @@ export function Home() {
       <section className="field hero">
         <h1>Targets</h1>
         <p>
-          Generate harness files into a target repo, review every change as a diff before it is
-          written, then run live checks that report what they observed.
+          Generate harness files for a target repo into a studio folder next to it, review every
+          change as a diff before it is written, then run live checks that report what they
+          observed. The repo itself is only read.
         </p>
       </section>
       <section className="sheet" aria-label="Stored targets">

@@ -123,7 +123,7 @@ describe("listTargets", () => {
     expect(await listTargets(deps)).toEqual([]);
     await onboardAndBuildValidation();
     expect(await listTargets(deps)).toEqual([
-      { id: "demo", label: "Demo", repoPath: repo, task: "validate locally" },
+      { id: "demo", label: "Demo", repoPath: repo, studioPath: studio, task: "validate locally" },
     ]);
   });
 

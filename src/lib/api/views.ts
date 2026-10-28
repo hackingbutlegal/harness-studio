@@ -42,6 +42,8 @@ export interface TargetListItem {
   id: string;
   label?: string;
   repoPath?: string;
+  /** The sibling folder that holds everything the app wrote for this target. */
+  studioPath?: string;
   task?: string;
   /** Set when the stored config cannot be read or is invalid. */
   error?: string;
@@ -255,8 +257,8 @@ export async function listTargets(deps: HandlerDeps): Promise<TargetListItem[]> 
   const items: TargetListItem[] = [];
   for (const id of await deps.listTargetIds()) {
     try {
-      const { label, repoPath, task } = await deps.readConfig(id);
-      items.push({ id, label, repoPath, task });
+      const { label, repoPath, studioPath, task } = await deps.readConfig(id);
+      items.push({ id, label, repoPath, studioPath, task });
     } catch (error) {
       items.push({ id, error: message(error) });
     }
