@@ -244,6 +244,20 @@ describe("baseline delta", () => {
     ]);
   });
 
+  test("does not compare survey fields when the harnessed re-run gave no answer", () => {
+    const errored: ComparisonRecord = {
+      ...comparison,
+      harnessed_run: { ...comparison.harnessed_run, outcome: "error", structured_output: null },
+    };
+    const s = summarize(entries(), { baseline, comparison: errored, currentRevision: null });
+    const lines = s.baseline.split("\n");
+    expect(lines[3]).toContain("harnessed re-run 2026-10-27 (error,");
+    expect(lines[4]).toBe(
+      "survey fields: not compared (the harnessed re-run ended with error and gave no " +
+        "structured answer)",
+    );
+  });
+
   test("names an incomplete baseline and an unchecked or unknown revision", () => {
     const incomplete = { ...baseline, complete: false, outcome: "timeout" as const, models: [] };
     const unchecked = summarize(entries(), {

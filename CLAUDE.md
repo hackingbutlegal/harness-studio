@@ -58,8 +58,9 @@ also formats Markdown. No new dependencies without a stated reason; everything i
 - Claude Code facts that cost real runs to learn (2.1.312): use `--strict-mcp-config` or the
   user's MCP tools make one haiku turn cost about 25 cents; `--bare` refuses an OAuth login,
   so the baseline uses `--safe-mode`; structured output arrives as `structured_output` on the
-  result line and must be kept short, since a long answer is cut off and retried until the
-  run errors; built-in plugin hooks fire even with `--setting-sources ""`, so match generated
+  result line and the CLI cuts a StructuredOutput call's input at about 4 KiB (4088 characters
+  passed, 3967 to 4056 were cut), after which it is retried until the run errors, so a schema's
+  caps must bound the whole answer well under that; built-in plugin hooks fire even with `--setting-sources ""`, so match generated
   hook names rather than counting hooks.
 
 ## Local testing

@@ -48,21 +48,29 @@ function componentLine(row: SummaryRow, built: readonly string[]): string {
   return `${oneLine(row.title)}: at baseline ${then}; now ${now}`;
 }
 
+function fieldsLine(c: ComparisonRecord): string {
+  if (c.harnessed_run.structured_output === null) {
+    return (
+      `survey fields: not compared (the harnessed re-run ended with ${c.harnessed_run.outcome} ` +
+      "and gave no structured answer)"
+    );
+  }
+  const differing = c.field_diff.filter((d) => !d.same).map((d) => d.field);
+  return differing.length === 0
+    ? "survey fields: all identical to the baseline"
+    : `survey fields that differ from the baseline: ${differing.join(", ")}`;
+}
+
 function comparisonLines(c: ComparisonRecord): string[] {
   const h = c.harnessed_run;
   const b = c.baseline_run;
-  const differing = c.field_diff.filter((d) => !d.same).map((d) => d.field);
-  const fields =
-    differing.length === 0
-      ? "survey fields: all identical to the baseline"
-      : `survey fields that differ from the baseline: ${differing.join(", ")}`;
   return [
     `harnessed re-run ${c.compared_at.slice(0, 10)} (${h.outcome}, settings: ${oneLine(c.settings_used)}): ` +
       `${h.tool_calls.length} tool calls vs ${b.tool_calls.length}, ` +
       `${cost(h.cost_usd)} vs ${cost(b.cost_usd)}, ${h.hooks.length} hooks fired, ` +
       `read threads/index.md: ${c.read_threads_index ? "yes" : "no"}, ` +
       `read scripts/: ${c.read_scripts.length > 0 ? c.read_scripts.join(", ") : "no"}`,
-    fields,
+    fieldsLine(c),
   ];
 }
 

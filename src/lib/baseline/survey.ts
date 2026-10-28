@@ -10,13 +10,18 @@ export const SURVEY_TOOLS = ["Read", "Glob", "Grep"] as const;
 const SCALAR_FIELDS: readonly SurveyField[] = ["what_it_is", "how_it_runs"];
 
 /**
- * Bounds on the answer. A long answer is cut off before its closing brace, which the CLI
- * reports as a schema failure and retries until the run errors; an observed haiku run did
- * exactly that. Short, capped fields keep the whole object inside one reply.
+ * Bounds on the answer. Claude Code 2.1.312 cuts a StructuredOutput call's input at about
+ * 4 KiB: a 4088-character answer went through, and every attempt between 3967 and 4056
+ * characters came back cut before its closing brace, which the CLI reports as a schema failure
+ * and retries until the run errors. The caps below bound the worst case (two scalars plus six
+ * lists of four items, with the keys and quoting) to about 3.6 KiB, so an answer that honors
+ * them always fits.
  */
-const MAX_SCALAR_CHARS = 600;
-const MAX_ITEMS = 6;
-const MAX_ITEM_CHARS = 300;
+const MAX_SCALAR_CHARS = 240;
+const MAX_ITEMS = 4;
+const MAX_ITEM_CHARS = 120;
+/** The whole JSON object, keys and quoting included, told to the model as one number. */
+const MAX_ANSWER_CHARS = 3000;
 
 const FIELD_TITLES: Record<SurveyField, string> = {
   what_it_is: "What it is",
@@ -62,9 +67,10 @@ export function surveyPrompt(task: string): string {
       "can be reached, so do not try.",
     "",
     "Answer with the structured fields. Be brief: each text field is at most " +
-      `${MAX_SCALAR_CHARS} characters, each list has at most ${MAX_ITEMS} items of one ` +
-      "sentence each, and every field must be present (an empty list is fine). Return the " +
-      "whole object in one reply.",
+      `${MAX_SCALAR_CHARS} characters, each list has at most ${MAX_ITEMS} items of at most ` +
+      `${MAX_ITEM_CHARS} characters each, the whole answer stays under ${MAX_ANSWER_CHARS} ` +
+      "characters, and every field must be present (an empty list is fine). A longer answer " +
+      "is cut off and rejected. Return the whole object in one reply.",
     "- what_it_is: what this repository is, in two or three sentences.",
     "- how_it_runs: how it is built, started and tested, as far as the files show.",
     "- input_boundaries: where the main input-handling boundaries are (file and function).",
