@@ -39,13 +39,21 @@ const regexText = z
     }
   });
 
+const repoPath = z
+  .string()
+  .min(1)
+  .refine(
+    (path) => !path.startsWith("/") && !path.split("/").includes(".."),
+    "path must be repo-relative: no leading / and no .. segment",
+  );
+
 /** The scope block pentester rules of engagement carry. */
 const scopeSchema = z
   .object({
     /** Hosts the agent may send requests to; everything else is out of scope. */
     inScopeHosts: z.array(hostName),
     /** Repo-relative paths the agent may write under; `.` means the whole repo. */
-    inScopePaths: z.array(z.string().min(1)).min(1),
+    inScopePaths: z.array(repoPath).min(1),
     /** Systems, data or actions named as out of scope, in words. */
     outOfScope: z.array(z.string().min(1)),
     /** Conditions under which the agent must stop and report instead of continuing. */
@@ -57,10 +65,43 @@ const customRuleSchema = z
   .object({
     id: slug,
     text: z.string().min(1),
-    /** A custom rule can be hook-enforced only through `denyPattern`; else it is advisory. */
+    /**
+     * A custom rule can be hook-enforced only through `denyPattern`, a JavaScript regular
+     * expression matched case-insensitively against the Bash command text; else it is advisory.
+     */
     denyPattern: regexText.optional(),
+    /** A command the pattern must match. The live check sends it to prove the rule denies. */
+    denyExample: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((rule, ctx) => {
+    const { denyPattern, denyExample } = rule;
+    if (denyPattern === undefined) {
+      if (denyExample !== undefined) {
+        ctx.addIssue({ code: "custom", path: ["denyExample"], message: "needs a denyPattern" });
+      }
+      return;
+    }
+    if (denyExample === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["denyExample"],
+        message: "a rule with a denyPattern needs a denyExample command the pattern matches",
+      });
+      return;
+    }
+    try {
+      if (!new RegExp(denyPattern, "i").test(denyExample)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["denyExample"],
+          message: "does not match the denyPattern; fix the example or the pattern",
+        });
+      }
+    } catch {
+      return;
+    }
+  });
 
 /** App-owned settings for Security Boundaries, stored under `components` in the config. */
 export const securityBoundariesConfigSchema = z
@@ -84,7 +125,8 @@ export const EXAMPLE_CONFIG: SecurityBoundariesConfig = {
     {
       id: "no-database-drops",
       text: "Never drop or truncate a table, even in the isolated instance.",
-      denyPattern: "(?i)\\b(drop|truncate)\\s+table\\b",
+      denyPattern: "\\b(drop|truncate)\\s+table\\b",
+      denyExample: 'psql -c "DROP TABLE users"',
     },
   ],
   scope: {
