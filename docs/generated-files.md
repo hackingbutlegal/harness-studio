@@ -2,7 +2,12 @@
 
 Part of the [Harness Studio](../README.md) documentation.
 
-## In the target repo (through plan and apply)
+## In the studio folder (through plan and apply)
+
+Everything plan and apply write goes into the studio folder, the sibling `<repo-dir>_studio`
+of the target repo. The repo itself is only read. Claude Code is started in the studio folder
+with the repo added through `--add-dir`, so the instruction file, the hooks file and the
+scripts load from there.
 
 | Path                     | Content                                                                           |
 | ------------------------ | --------------------------------------------------------------------------------- |
@@ -12,7 +17,11 @@ Part of the [Harness Studio](../README.md) documentation.
 | `scripts/stop.sh`        | `<engine> compose ... stop` for the stack you started.                            |
 | `.work/setup-record.md`  | See the `.work/` table.                                                           |
 
-The instruction file gets a block between `<!-- harness-studio:local-validation -->` and
+The instruction file is created when absent and is app-owned. When the repo has its own
+`<agentInstructionFile>`, the Local Validation block starts with the import line
+`@<repoPath>/<agentInstructionFile>` and one sentence saying why, so the repo's own rules
+still load in a session started from the studio folder. The block sits between
+`<!-- harness-studio:local-validation -->` and
 `<!-- /harness-studio:local-validation -->` with these sections: Runtime, Tools, Expected
 readiness result, Boundary, Credentials, Owned resources, Stop conditions. The readiness section
 also describes the configured normal-operation probe in words: its method and URL or its
@@ -37,11 +46,18 @@ Every generated shell script directly under `scripts/` and the justfile carry th
 the shebang (first line for a justfile); the hook scripts under `scripts/hooks/` do not. Onboarding detection skips any dev script whose first
 lines hold that marker, so a repo with these files detects the same as a fresh one.
 
-The scripts then set `set -euo pipefail`. `readiness.sh` and the compose versions of
-`lab-up.sh` and `stop.sh` then run `cd "$(dirname "$0")/.."`. Every config value is
-single-quoted so it is passed as data. They are not marked executable; run them as
-`bash scripts/<name>.sh`, as the instruction block says. Containers you start with `lab-up.sh`
-are adopted, not owned (see [label-scoped teardown](safety.md)).
+The scripts then set `set -euo pipefail`. A script that runs something in the repo
+(`readiness.sh`, the compose versions of `lab-up.sh` and `stop.sh`, a command recipe, a
+context filter, a scan) continues with two lines, `REPO_ROOT='<repoPath>'` and
+`cd "$REPO_ROOT"`: the repo's absolute path from the target config, single-quoted, since
+nothing about the script's own location leads to the repo. A script that needs a file beside
+itself as well (a filter file, a Semgrep rule, `.work/`) records
+`STUDIO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"` first. A script that only reads or writes
+under `.work/` (the status view, the GitHub fact fetcher, the telemetry ledger writer) stays in
+its own folder and says so in a comment. Every config value is single-quoted so it is passed
+as data. They are not marked executable; run them as `bash scripts/<name>.sh`, as the
+instruction block says. Containers you start with `lab-up.sh` are adopted, not owned (see
+[label-scoped teardown](safety.md)).
 
 The other components document their own files:
 [External Integrations](components/external-integrations.md),
@@ -59,7 +75,7 @@ The other components document their own files:
 and Hooks, Telemetry and Security Boundaries merge entries into the hooks file by identity
 `(event, matcher, command)`.
 
-## Under `<repo>/.work/` (evidence and state, excluded from git)
+## Under `<studio>/.work/` (evidence and state)
 
 | Path                                   | Written by                                                                                                                                 |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |

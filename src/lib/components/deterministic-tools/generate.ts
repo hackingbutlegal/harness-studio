@@ -3,6 +3,7 @@ import type { DeterministicToolsConfig } from "@/lib/components/deterministic-to
 import { scanArgs } from "@/lib/components/deterministic-tools/semgrep";
 import { GIT_GUARD_ENV } from "@/lib/evidence/git";
 import { generatedMarker } from "@/lib/generation/header";
+import { repoRootLines, STUDIO_ROOT_LINE } from "@/lib/generation/repo-root";
 import { shellQuote } from "@/lib/components/local-validation/scripts";
 
 export const NAME = "deterministic-tools";
@@ -10,6 +11,8 @@ export const NAME = "deterministic-tools";
 const MARKER_PATTERN = /<!-- \/?harness-studio/;
 const LINE_TERMINATORS = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
 const YAML_LINE_BREAKS = /[\u0085\u2028\u2029]/g;
+/** Position of the rule file in `semgrep scan --config <rule> ...`. */
+const RULE_ARGV_INDEX = 3;
 
 /** Repo-relative paths of everything this component generates or saves, for one rule. */
 export type ArtifactPaths = {
@@ -72,36 +75,50 @@ export function testCase(snippet: string): string {
 }
 
 /**
- * Builds `scripts/scan-<id>.sh`, which runs the same scan the live check runs. It refuses a
- * symlink at `.work`, `.work/scans` or the output, which a commit could point outside the
- * repo, and writes through a temp file in the same directory that is then renamed into place.
+ * Builds `scripts/scan-<id>.sh`, which runs the same scan the live check runs: Semgrep runs
+ * in the repo with the rule file that sits beside the script, and the raw JSON goes under
+ * `.work/` beside the script too. It refuses a symlink at `.work`, `.work/scans` or the
+ * output, which could point outside the studio folder, and writes through a temp file in the
+ * same directory that is then renamed into place.
+ *
+ * Args:
+ *   repoPath: The absolute path of the target repo, where the scan roots are.
+ *   settings: The component config; every value is single-quoted as data.
  */
-export function scanScript(settings: DeterministicToolsConfig): string {
+export function scanScript(repoPath: string, settings: DeterministicToolsConfig): string {
   const paths = artifactPaths(settings);
-  const command = ["semgrep", ...scanArgs(paths.rule, settings.paths)].map(shellQuote).join(" ");
+  const argv = ["semgrep", ...scanArgs(paths.rule, settings.paths)];
+  const command = argv
+    .map((word, at) =>
+      at === RULE_ARGV_INDEX ? `"$STUDIO_ROOT"/${shellQuote(word)}` : shellQuote(word),
+    )
+    .join(" ");
   return [
     "#!/usr/bin/env bash",
     generatedMarker("deterministic-tools"),
     "set -euo pipefail",
     `# Runs Semgrep rule ${settings.rule.id} over the configured scan roots and saves the raw JSON.`,
     "# Semgrep exits 0 with or without matches. A match is not a finding.",
+    "# The rule and .work/ sit beside this script's folder (the studio folder); the scan roots",
+    "# are in the repo.",
+    STUDIO_ROOT_LINE,
+    ...repoRootLines(repoPath),
     "# core.fsmonitor is forced off for the git calls Semgrep makes in this repo.",
-    `cd "$(dirname "$0")/.."`,
     `export ${GIT_GUARD_ENV.join(" ")}`,
-    `raw=${shellQuote(`.work/${paths.rawWork}`)}`,
-    "# A committed symlink on the output path could point outside the repo.",
-    `for path in .work .work/scans "$raw"; do`,
+    `raw="$STUDIO_ROOT"/${shellQuote(`.work/${paths.rawWork}`)}`,
+    "# A symlink on the output path could point outside the studio folder.",
+    `for path in "$STUDIO_ROOT"/.work "$STUDIO_ROOT"/.work/scans "$raw"; do`,
     `  if [ -L "$path" ]; then`,
-    `    echo "refusing to write through the symlink $path; remove it and re-run" >&2`,
+    `    echo "refusing to write through the symlink \${path#"$STUDIO_ROOT"/}; remove it and re-run" >&2`,
     "    exit 1",
     "  fi",
     "done",
-    "mkdir -p .work/scans",
+    `mkdir -p "$STUDIO_ROOT"/.work/scans`,
     `tmp="$(mktemp "$raw.XXXXXX")"`,
     `trap 'rm -f "$tmp"' EXIT`,
     `${command} >"$tmp"`,
     `mv -f "$tmp" "$raw"`,
-    `echo "wrote $raw"`,
+    `echo "wrote \${raw#"$STUDIO_ROOT"/}"`,
     "",
   ].join("\n");
 }
@@ -192,12 +209,15 @@ export function instructionBody(settings: DeterministicToolsConfig): string {
 }
 
 /** The generated files other than the instruction file, as `[path, content]` pairs. */
-export function generatedFiles(settings: DeterministicToolsConfig): [string, string][] {
+export function generatedFiles(
+  repoPath: string,
+  settings: DeterministicToolsConfig,
+): [string, string][] {
   const paths = artifactPaths(settings);
   return [
     [paths.rule, ruleYaml(settings)],
     [paths.shouldMatch, testCase(settings.shouldMatch)],
     [paths.shouldNotMatch, testCase(settings.shouldNotMatch)],
-    [paths.script, scanScript(settings)],
+    [paths.script, scanScript(repoPath, settings)],
   ];
 }

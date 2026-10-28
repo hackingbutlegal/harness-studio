@@ -1,9 +1,10 @@
-import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { buildRules, renderRules } from "@/lib/components/security-boundaries/rules";
 import {
   bashPayload,
   builtWorld,
@@ -339,6 +340,64 @@ describe("in-scope-paths-only", () => {
       ];
       expect(results.map((r) => r.code)).toEqual([0, 0, 2, 2]);
       expect(results[2]?.stderr).toContain("src, docs");
+    });
+  });
+});
+
+describe("in-scope-paths-only when the repo is a separate folder", () => {
+  const rule = "in-scope-paths-only";
+  const narrow = { ...SETTINGS, scope: { ...SETTINGS.scope, inScopePaths: ["src"] } };
+
+  /** A studio world whose rules name `repo` as the repo root, as `--add-dir` sessions see it. */
+  async function withRepo(body: (studio: World, repo: string) => Promise<void>): Promise<void> {
+    const repo = await realpath(await mkdtemp(join(tmpdir(), "roe-repo-")));
+    try {
+      await withSettings(narrow, async (studio) => {
+        const cfg = { ...studio.cfg, repoPath: repo };
+        const rules = renderRules(buildRules(cfg, narrow));
+        await writeRepoFile(studio.dir, "scripts/hooks/roe-rules.json", rules);
+        await body(studio, repo);
+      });
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  }
+
+  test("allows absolute paths under <repo>/<inScopePath> and denies the rest of the repo", async () => {
+    await withRepo(async (studio, repo) => {
+      const write = (path: string) => runHook(studio.dir, writePayload(path));
+      expect((await write(join(repo, "src", "a.ts"))).code).toBe(0);
+      expect((await write(join(repo, "src", "deep", "b.ts"))).code).toBe(0);
+      const denied = await write(join(repo, "README.md"));
+      expect([denied.code, denied.stderr]).toEqual([
+        2,
+        expect.stringMatching(new RegExp(`^denied by rules of engagement: ${rule}: `)),
+      ]);
+      expect((await write(join(repo, "srcs", "a.ts"))).code).toBe(2);
+      expect((await write(join(repo, ".git", "config"))).stderr).toContain(".git");
+    });
+  });
+
+  test("keeps the studio folder's .work/ and threads/ writable, and nothing else outside scope", async () => {
+    await withRepo(async (studio, repo) => {
+      const write = (path: string) => runHook(studio.dir, writePayload(path));
+      expect((await write(join(studio.dir, ".work", "notes.txt"))).code).toBe(0);
+      expect((await write(".work/roe/x.json")).code).toBe(0);
+      expect((await write(join(studio.dir, "threads", "thr-002", "index.md"))).code).toBe(0);
+      expect((await write(join(studio.dir, "src", "relative.ts"))).code).toBe(0);
+      expect((await write(join(studio.dir, "README.md"))).code).toBe(2);
+      expect((await write(join(repo, ".work", "x.json"))).code).toBe(2);
+      expect((await write(join(repo, "threads", "index.md"))).code).toBe(2);
+    });
+  });
+
+  test("a rules file without the repo root fails closed", async () => {
+    await withSettings(narrow, async (old) => {
+      const rules = { version: 1, rules: [{ id: rule, kind: "scope-paths", inScopePaths: ["."] }] };
+      await writeRepoFile(old.dir, "scripts/hooks/roe-rules.json", JSON.stringify(rules));
+      const { code, stderr } = await runHook(old.dir, writePayload("src/a.ts"));
+      expect(code).toBe(2);
+      expect(stderr).toBe(`roe hook error: repoRoot of rule ${rule} is missing or not a string`);
     });
   });
 });

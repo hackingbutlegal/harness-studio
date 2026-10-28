@@ -281,7 +281,7 @@ async function fetchOutcome(
 
 async function evaluateConfigured(ctx: EvalCtx, settings: Settings): Promise<Outcome> {
   const onDisk = await ctx.readFile(SCRIPT_PATH);
-  const expected = ghFactScript(settings);
+  const expected = ghFactScript(ctx.cfg.repoPath, settings);
   if (onDisk !== expected) return drifted(onDisk, expected);
   const resolved = await resolveSlug(ctx, settings);
   if ("reason" in resolved) {

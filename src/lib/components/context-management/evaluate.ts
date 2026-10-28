@@ -41,7 +41,7 @@ type FilterOutcome = Classification & {
 
 async function driftedPaths(ctx: EvalCtx, filter: ContextFilter): Promise<string[]> {
   const drifted: string[] = [];
-  for (const file of filterFiles(filter)) {
+  for (const file of filterFiles(ctx.cfg.repoPath, filter)) {
     if ((await ctx.readFile(file.path)) !== file.content) {
       drifted.push(file.path);
     }

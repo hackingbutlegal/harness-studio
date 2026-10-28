@@ -69,6 +69,11 @@ of 8, `shouldMatch` at most 240 and `shouldNotMatch` at most 160.
 | `.semgrep/tests/<id>/should-not-match<ext>` | The `shouldNotMatch` snippet.                             |
 | `scripts/scan-<id>.sh`                      | The same scan the live check runs; writes the raw JSON.   |
 
+The scan script records its own parent folder as `STUDIO_ROOT`, then runs
+`REPO_ROOT='<repoPath>'` and `cd "$REPO_ROOT"`: Semgrep runs in the target repo over the
+configured scan roots with the rule file `"$STUDIO_ROOT"/.semgrep/<id>.yml`, and the raw JSON
+goes to `"$STUDIO_ROOT"/.work/scans/<id>.raw.json`.
+
 The regression cases sit under a `tests/` directory, which Semgrep's default ignore list
 skips, so a normal scan does not pick them up; the check names them explicitly, and Semgrep
 scans files named on the command line whatever the ignore rules say. They are also excluded

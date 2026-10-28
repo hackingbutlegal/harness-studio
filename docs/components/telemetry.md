@@ -85,7 +85,7 @@ the refusal and left unchanged.
 ### The ledger writer
 
 Claude Code runs the hook with the repo as its working directory and the hook payload on stdin.
-The writer appends one JSON line to `.work/telemetry/ledger.jsonl` under the repo that holds the
+The writer appends one JSON line to `.work/telemetry/ledger.jsonl` under the studio folder that holds the
 script. An optional first argument names another ledger file, which the live check uses for its
 probe. The writer always exits 0 and prints nothing to stdout, because a `SessionStart` hook's
 stdout is added to the agent's context. Every problem is one `telemetry:` line on stderr and no
