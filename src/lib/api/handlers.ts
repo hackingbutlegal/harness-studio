@@ -63,6 +63,7 @@ import { detectTarget, type DraftConfig } from "@/lib/onboarding/detect";
 import type { AuthResult } from "@/lib/safety/auth";
 import { runCodeGraphIndex, type CodeGraphResult } from "@/lib/settings-proposal/code-graph/run";
 import { runSettingsProposal, type SettingsProposalResult } from "@/lib/settings-proposal/run";
+import { runAutoBuild, type AutoBuildResult } from "@/lib/auto-build/run";
 
 /** Everything the handlers touch outside themselves; tests inject fakes. */
 export interface HandlerDeps {
@@ -110,7 +111,7 @@ export type BuildPlanResult =
   | Refused;
 export type LabResult = (StatusResult & { jobId?: string }) | Refused;
 export type EvaluateResult = ResultRecord | Refused;
-export type { BaselineResult, CodeGraphResult, SettingsProposalResult };
+export type { AutoBuildResult, BaselineResult, CodeGraphResult, SettingsProposalResult };
 
 const MIRROR_FILE = ".work/harness-studio.json";
 const PLANS_KEY = Symbol.for("harness-studio.plans");
@@ -143,6 +144,7 @@ const baselineBody = z.object({
   maxBudgetUsd: z.number().positive().optional(),
 });
 const codeGraphBody = z.object({ targetId });
+const autoBuildBody = z.object({ targetId, model: z.enum(MODEL_ALIASES).optional() });
 
 function unauthorized(auth: AuthResult): Refused | undefined {
   return auth.ok ? undefined : { refused: "unauthorized", reason: auth.reason };
@@ -336,6 +338,8 @@ async function applyStored(
  *     `runCodeGraphIndex`.
  *   `handleSettingsProposal` (run tier): `{ targetId, component }` starts a job that asks
  *     Claude Code to propose that component's settings, see `runSettingsProposal`.
+ *   `handleAutoBuild` (run tier): `{ targetId, model? }` starts the automated build, see
+ *     `runAutoBuild`.
  *   Every handler throws a `BadRequestError` naming the route on an invalid body.
  */
 export function createHandlers(deps: HandlerDeps) {
@@ -427,6 +431,13 @@ export function createHandlers(deps: HandlerDeps) {
       if (refusal !== undefined) return refusal;
       const { targetId, component } = parseBody(componentBody, body, "settings-proposal");
       return runSettingsProposal(deps, await configFor(deps, targetId), component);
+    },
+
+    async handleAutoBuild(body: unknown, auth: AuthResult): Promise<AutoBuildResult> {
+      const refusal = unauthorized(auth);
+      if (refusal !== undefined) return refusal;
+      const { targetId, model } = parseBody(autoBuildBody, body, "auto-build");
+      return runAutoBuild(deps, await configFor(deps, targetId), { model });
     },
   };
 }

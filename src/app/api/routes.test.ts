@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { POST as applyPost } from "@/app/api/apply/route";
+import { POST as autoBuildPost } from "@/app/api/auto-build/route";
 import { POST as buildApplyPost } from "@/app/api/build/apply/route";
 import { POST as buildPlanPost } from "@/app/api/build/plan/route";
 import { POST as codeGraphPost } from "@/app/api/code-graph/route";
@@ -58,6 +59,7 @@ describe("write and run routes without the token", () => {
     ["evaluate", () => evaluatePost(post({ targetId: "t", component: "local-validation" }))],
     ["evaluate-all", () => evaluateAllPost(post({ targetId: "t" }))],
     ["baseline", () => baselinePost(post({ targetId: "t", action: "capture" }))],
+    ["auto-build", () => autoBuildPost(post({ targetId: "t" }))],
     ["settings-proposal", () => settingsProposalPost(post({ targetId: "t", component: "hooks" }))],
     ["code-graph", () => codeGraphPost(post({ targetId: "t" }))],
     ["jobs cancel", () => jobPost(post({ action: "cancel" }), ctx("j"))],

@@ -454,6 +454,13 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
         <h1>Build the harness for {view.label}</h1>
         <p>{view.task}</p>
         <p className="hint">Detected: {view.facts}</p>
+        <p className="hint">
+          Prefer one run?{" "}
+          <Link href={`/targets/${encodeURIComponent(view.targetId)}/auto`}>
+            Build the harness with Claude
+          </Link>{" "}
+          proposes, saves and writes every component with a live log.
+        </p>
       </section>
       <section className="sheet" aria-labelledby="build-heading">
         <h2 id="build-heading">Components</h2>

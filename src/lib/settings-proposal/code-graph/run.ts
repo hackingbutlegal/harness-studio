@@ -5,6 +5,7 @@ import type { HandlerDeps, Refused } from "@/lib/api/handlers";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { busyMap, runningJob, startTracked } from "@/lib/jobs/tracked";
 import { indexJob } from "@/lib/settings-proposal/code-graph/index-job";
+import { autoBuildBusy } from "@/lib/auto-build/busy";
 import { proposalBusy } from "@/lib/settings-proposal/run";
 
 export const CODE_GRAPH_JOB_KIND = "code-graph-index";
@@ -36,6 +37,13 @@ export async function runCodeGraphIndex(
     return {
       refused: cfg.id,
       reason: `code graph job ${running} is still running; wait for it to finish`,
+    };
+  }
+  const auto = autoBuildBusy(deps, cfg.id);
+  if (auto !== undefined) {
+    return {
+      refused: cfg.id,
+      reason: `automated build ${auto} is still running; wait for it to finish`,
     };
   }
   const proposal = proposalBusy(deps, cfg.id);
