@@ -203,6 +203,14 @@ describe("handleOnboard", () => {
     expect(calls).toEqual([{ method: "detect", args: ["/somewhere"] }]);
   });
 
+  test("refuses a relative path before detecting anything", async () => {
+    await expect(h().handleOnboard({ repoPath: "rust-projects" })).rejects.toThrow(
+      /"rust-projects" is relative; use an absolute path/,
+    );
+    await expect(h().handleOnboard({ repoPath: "./app" })).rejects.toThrow(BadRequestError);
+    expect(calls).toEqual([]);
+  });
+
   test("throws on an invalid body", async () => {
     await expect(h().handleOnboard({ repoPath: 7 })).rejects.toThrow("repoPath");
     await expect(h().handleOnboard(null)).rejects.toThrow(BadRequestError);
