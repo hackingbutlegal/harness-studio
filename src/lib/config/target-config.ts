@@ -60,6 +60,26 @@ const componentsSchema = z
 
 export const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
+export const detectedSchema = z.object({
+  packageScripts: z.record(z.string(), z.string()),
+  packageManager: z.enum(["pnpm", "npm", "yarn", "none"]),
+  languages: z.array(z.string()).max(5),
+  runMethod: z.enum([
+    "compose",
+    "no-runtime",
+    "dev-script",
+    "package-task",
+    "makefile-task",
+    "dockerfile",
+  ]),
+  instructionFile: z.object({ path: z.string(), existed: z.boolean() }),
+  tools: z.object({ semgrep: z.boolean(), just: z.boolean() }),
+  originRemote: z.string().nullable(),
+  detectedAt: z.string(),
+});
+
+export type DetectedFacts = z.infer<typeof detectedSchema>;
+
 export const targetConfigSchema = z.object({
   id: z.string().regex(TARGET_ID_PATTERN, "id must be a slug: letters, digits, _ or -"),
   repoPath: z.string().refine(isAbsolute, "repoPath must be an absolute path"),
@@ -75,6 +95,7 @@ export const targetConfigSchema = z.object({
   commandAllowlist: z.array(z.string()),
   containerEngine: z.enum(["docker", "podman"]),
   components: componentsSchema.optional(),
+  detected: detectedSchema.optional(),
 });
 
 export type TargetConfig = z.infer<typeof targetConfigSchema>;
