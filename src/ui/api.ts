@@ -25,14 +25,19 @@ export class ApiError extends Error {
   }
 }
 
-const STALE_TOKEN =
-  "The token is from an earlier server launch. Open the new link from the terminal, or paste " +
-  "the new token at the top of the page.";
+const REJECTED_TOKEN =
+  "The server did not accept the token. Paste the token the running server printed, from the " +
+  "field at the top of the page; a token from an earlier launch no longer works.";
+
+/** Fired on `window` when the server rejects the tab's token, so the header can drop it. */
+export const TOKEN_REJECTED_EVENT = "harness-studio:token-rejected";
+
+function tokenRejected(status: number, body: unknown): boolean {
+  return status === 401 && (body as { reason?: unknown } | null)?.reason === "token mismatch";
+}
 
 function messageOf(status: number, body: unknown): string {
-  if (status === 401 && (body as { reason?: unknown } | null)?.reason === "token mismatch") {
-    return STALE_TOKEN;
-  }
+  if (tokenRejected(status, body)) return REJECTED_TOKEN;
   if (body !== null && typeof body === "object") {
     const record = body as { error?: unknown; reason?: unknown };
     if (typeof record.error === "string") return record.error;
@@ -48,7 +53,10 @@ async function parse<T>(res: Response): Promise<T> {
   } catch {
     throw new ApiError(`HTTP ${res.status}: the response was not JSON`, res.status);
   }
-  if (!res.ok) throw new ApiError(messageOf(res.status, body), res.status);
+  if (!res.ok) {
+    if (tokenRejected(res.status, body)) window.dispatchEvent(new Event(TOKEN_REJECTED_EVENT));
+    throw new ApiError(messageOf(res.status, body), res.status);
+  }
   return body as T;
 }
 

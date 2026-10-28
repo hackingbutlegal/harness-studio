@@ -63,8 +63,9 @@ function TaskField({ task, onChange }: { task: string; onChange: (task: string) 
         required
       />
       <p className="hint">
-        One sentence on what you want an AI agent to do in this repo. For now it is a label on the
-        start page and dashboard; nothing runs from it. Examples, choose one to use it:
+        One sentence on what you want an AI agent to do in this repo. The baseline survey is asked
+        about this task and Memory&apos;s first thread starts from it, so make it the real one.
+        Examples, choose one to use it:
       </p>
       <ul className="examples" aria-label="Example tasks">
         {TASK_EXAMPLES.map((example) => (
@@ -83,6 +84,19 @@ function TaskField({ task, onChange }: { task: string; onChange: (task: string) 
       <DecisionList decisions={localValidationDecisions()} compact />
     </div>
   );
+}
+
+/** The parse error for the settings text, or null when it is a JSON object. */
+function settingsProblem(text: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return "the settings must be one object";
+    }
+    return null;
+  } catch (error) {
+    return errorText(error);
+  }
 }
 
 /** Refuses to replace a stored target: confirm overwrites by id, and ids come from folders. */
@@ -151,7 +165,8 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
   const [form, setForm] = useState(() => initialRunForm(draft));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ id: string; notes: string[] } | null>(null);
-  const missing = missingFields(form);
+  const jsonProblem = settingsProblem(text);
+  const missing = [...missingFields(form), ...(jsonProblem === null ? [] : ["valid JSON"])];
   const save = async () => {
     setError(null);
     try {
@@ -179,7 +194,11 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
         value={text}
         onChange={(event) => setText(event.target.value)}
         spellCheck={false}
+        aria-invalid={jsonProblem !== null}
       />
+      {jsonProblem !== null && (
+        <p className="notice notice--error">Other settings must be valid JSON: {jsonProblem}</p>
+      )}
       <p className="hint">
         Readiness is optional to save. Local Validation stays "not established" until it has three
         probes: reach (the app answers), tool (a needed tool works) and normal-operation (a harmless

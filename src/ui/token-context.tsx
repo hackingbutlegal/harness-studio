@@ -2,18 +2,30 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
+import { TOKEN_REJECTED_EVENT } from "@/ui/api";
 import { isTokenShaped, loadToken, saveToken, tokenFromHash } from "@/ui/session-token";
 
-type TokenState = { token: string | null; setToken: (token: string | null) => void };
+type TokenState = {
+  token: string | null;
+  /** True after the server refused the last token; cleared when a new one is set. */
+  rejected: boolean;
+  setToken: (token: string | null) => void;
+};
 
-const TokenContext = createContext<TokenState>({ token: null, setToken: () => {} });
+const TokenContext = createContext<TokenState>({
+  token: null,
+  rejected: false,
+  setToken: () => {},
+});
 
 /**
  * Holds the session token for this tab. A `#token=` fragment (the link the server prints)
- * is read once, stored, and removed from the address bar.
+ * is read once, stored, and removed from the address bar. A token the server rejects is
+ * dropped, so the header asks for a new one instead of claiming the tab can write.
  */
 export function TokenProvider({ children }: { children: ReactNode }) {
   const [token, setTokenState] = useState<string | null>(null);
+  const [rejected, setRejected] = useState(false);
 
   useEffect(() => {
     const fromHash = tokenFromHash(window.location.hash);
@@ -24,11 +36,22 @@ export function TokenProvider({ children }: { children: ReactNode }) {
     setTokenState(fromHash ?? loadToken());
   }, []);
 
+  useEffect(() => {
+    const drop = () => {
+      saveToken(null);
+      setTokenState(null);
+      setRejected(true);
+    };
+    window.addEventListener(TOKEN_REJECTED_EVENT, drop);
+    return () => window.removeEventListener(TOKEN_REJECTED_EVENT, drop);
+  }, []);
+
   const setToken = (next: string | null) => {
     saveToken(next);
     setTokenState(next);
+    setRejected(false);
   };
-  return <TokenContext value={{ token, setToken }}>{children}</TokenContext>;
+  return <TokenContext value={{ token, rejected, setToken }}>{children}</TokenContext>;
 }
 
 export function useToken(): TokenState {
@@ -37,7 +60,7 @@ export function useToken(): TokenState {
 
 /** The header control: shows whether this tab can generate and run, and takes the token. */
 export function TokenControl() {
-  const { token, setToken } = useToken();
+  const { token, rejected, setToken } = useToken();
   const [draft, setDraft] = useState("");
   if (token !== null) {
     return (
@@ -59,7 +82,9 @@ export function TokenControl() {
       }}
     >
       <label htmlFor="token-input">
-        Read only. To generate or run checks, paste the token from the terminal
+        {rejected
+          ? "The server did not accept the token. Paste the one the running server printed"
+          : "Read only. To generate or run checks, paste the token from the terminal"}
       </label>
       <input
         id="token-input"

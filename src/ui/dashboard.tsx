@@ -166,7 +166,7 @@ export function Dashboard({ targetId }: { targetId: string }) {
   if (view.status === "error") {
     return (
       <p className="notice notice--error">
-        Could not load target {targetId}: {view.message}
+        Could not load target {targetId}: {view.message} <Link href="/">Back to targets</Link>
       </p>
     );
   }

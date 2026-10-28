@@ -177,6 +177,8 @@ export function BaselineSheet({ view, onSettled }: { view: TargetView; onSettled
   const [busy, setBusy] = useState(false);
   const events = useJobEvents(jobId, () => {
     setBusy(false);
+    // The server's detail line ends in "running" (see runBaseline); the log says how it ended.
+    setLine((current) => (current === null ? null : current.replace(/ running$/, " finished")));
     onSettled();
   });
   const start = (call: (token: string) => Promise<BaselineResult>) => {

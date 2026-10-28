@@ -8,11 +8,9 @@ import { api, errorText } from "@/ui/api";
 import { DecisionList } from "@/ui/decisions";
 import { GenerateTab } from "@/ui/generate-tab";
 import { RecordView } from "@/ui/record-view";
+import { TABS, tabAfterKey, type Tab } from "@/ui/tabs";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
-
-const TABS = ["Learn", "Generate", "Evaluate", "Evidence"] as const;
-type Tab = (typeof TABS)[number];
 
 function LearnTab({ component }: { component: ComponentView }) {
   return (
@@ -175,13 +173,27 @@ function Panel({
   reload: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("Learn");
+  const moveTo = (next: Tab) => {
+    setTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
   return (
     <>
       <section className="field">
         <Link href={`/targets/${encodeURIComponent(view.config.id)}`}>{view.config.label}</Link>
         <h1>{component.title}</h1>
       </section>
-      <div className="tabs" role="tablist" aria-label={`${component.title} sections`}>
+      <div
+        className="tabs"
+        role="tablist"
+        aria-label={`${component.title} sections`}
+        onKeyDown={(event) => {
+          const next = tabAfterKey(tab, event.key);
+          if (next === null) return;
+          event.preventDefault();
+          moveTo(next);
+        }}
+      >
         {TABS.map((name) => (
           <button
             key={name}
@@ -190,6 +202,7 @@ function Panel({
             id={`tab-${name}`}
             aria-selected={tab === name}
             aria-controls="tab-panel"
+            tabIndex={tab === name ? 0 : -1}
             className="tab"
             onClick={() => setTab(name)}
           >
@@ -212,7 +225,7 @@ export function ComponentPanel({ targetId, name }: { targetId: string; name: str
   if (view.status === "error") {
     return (
       <p className="notice notice--error">
-        Could not load target {targetId}: {view.message}
+        Could not load target {targetId}: {view.message} <Link href="/">Back to targets</Link>
       </p>
     );
   }
@@ -220,7 +233,8 @@ export function ComponentPanel({ targetId, name }: { targetId: string; name: str
   if (component === undefined) {
     return (
       <p className="notice notice--error">
-        Target {targetId} has no component named {name}.
+        Target {targetId} has no component named {name}.{" "}
+        <Link href={`/targets/${encodeURIComponent(targetId)}`}>Back to {targetId}</Link>
       </p>
     );
   }
