@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { componentConfigSchema } from "@/lib/config/target-config";
 import { contextManagementConfigSchema } from "@/lib/components/context-management/config";
 import {
   arrayToLines,
   emptyRow,
-  fieldErrors,
+  chooseVariant,
+  chosenOption,
   fieldKind,
   getAt,
   linesToArray,
   messageErrors,
+  rowKeys,
   setAt,
   sourceTag,
   variantsOf,
@@ -111,21 +114,20 @@ describe("emptyRow", () => {
   });
 });
 
-describe("fieldErrors", () => {
-  it("keys messages by pointer", () => {
-    expect(fieldErrors([{ path: ["commands", 1, "name"], message: "reserved" }])).toEqual({
-      "/commands/1/name": "reserved",
-    });
+describe("rowKeys", () => {
+  const counter = () => {
+    let n = 100;
+    return () => n++;
+  };
+
+  it("keeps existing keys when the count is unchanged", () => {
+    expect(rowKeys([1, 2, 3], 3, counter())).toEqual([1, 2, 3]);
   });
 
-  it("keeps the first message per path and uses empty pointer for the root", () => {
-    expect(
-      fieldErrors([
-        { path: [], message: "bad" },
-        { path: ["a"], message: "one" },
-        { path: ["a"], message: "two" },
-      ]),
-    ).toEqual({ "": "bad", "/a": "one" });
+  it("extends with fresh keys and cuts extra ones", () => {
+    expect(rowKeys([1, 2], 4, counter())).toEqual([1, 2, 100, 101]);
+    expect(rowKeys([1, 2, 3], 1, counter())).toEqual([1]);
+    expect(rowKeys([], 0, counter())).toEqual([]);
   });
 });
 
@@ -187,5 +189,56 @@ describe("messageErrors", () => {
 
   it("returns nothing for text with no paths", () => {
     expect(messageErrors("disk full", "hooks")).toEqual({});
+  });
+});
+
+describe("variants told apart by shape", () => {
+  const schema = z.toJSONSchema(componentConfigSchema("local-validation")!, {
+    target: "draft-2020-12",
+  }) as Record<string, unknown>;
+  const items = schema["items"] as Record<string, unknown>;
+  const run = (items["properties"] as Record<string, Record<string, unknown>>)["run"] ?? {};
+
+  it("gives the readiness probe run the kind variants with command and url", () => {
+    expect(fieldKind(run)).toBe("variants");
+    expect(variantsOf(run)?.options).toEqual(["command", "url"]);
+  });
+
+  it("reads the chosen option from the value", () => {
+    const variants = variantsOf(run)!;
+    expect(chosenOption(variants, { command: "x" })).toBe("command");
+    expect(chosenOption(variants, { url: "http://a" })).toBe("url");
+    expect(chosenOption(variants, {})).toBeUndefined();
+    expect(chosenOption(variants, undefined)).toBeUndefined();
+  });
+
+  it("switches to an empty row of the chosen branch", () => {
+    const variants = variantsOf(run)!;
+    expect(chooseVariant(variants, "url", { command: "x" })).toEqual({
+      url: "",
+      identityField: "",
+      identityEquals: "",
+    });
+    expect(chooseVariant(variants, "command", { url: "u", identityField: "f" })).toEqual({
+      command: "",
+    });
+  });
+
+  it("keeps properties both branches share", () => {
+    const text = { type: "string" };
+    const both = {
+      anyOf: [
+        { type: "object", properties: { a: text, x: text }, required: ["a"] },
+        { type: "object", properties: { b: text, x: text }, required: ["b"] },
+      ],
+    };
+    const variants = variantsOf(both)!;
+    expect(chooseVariant(variants, "b", { a: "1", x: "keep" })).toEqual({ b: "", x: "keep" });
+  });
+
+  it("sets the constant for discriminated branches", () => {
+    expect(chooseVariant(variantsOf(HOOKS_LIKE)!, "observe", { job: "control" })).toEqual({
+      job: "observe",
+    });
   });
 });

@@ -46,12 +46,17 @@ function typedKind(schema: JsonSchema): FieldKind {
  */
 export function fieldKind(schema: JsonSchema): FieldKind {
   if (Array.isArray(schema["enum"])) return "select";
-  if (Array.isArray(schema["oneOf"])) return variantsOf(schema) === undefined ? "json" : "variants";
+  if (Array.isArray(schema["oneOf"]) || Array.isArray(schema["anyOf"])) {
+    return variantsOf(schema) === undefined ? "json" : "variants";
+  }
   return typedKind(schema);
 }
 
 export type Variants = {
-  /** The property whose constant value names the branch, such as `job`. */
+  /**
+   * The property whose constant value names the branch, such as `job`. Empty when the branches
+   * share no constant and are told apart by their first required property.
+   */
   key: string;
   options: string[];
   /** Each branch's object schema, by its constant. */
@@ -64,7 +69,8 @@ function constOf(branch: JsonSchema, key: string): string | undefined {
 }
 
 function objectBranches(schema: JsonSchema): JsonSchema[] | undefined {
-  const raw: unknown[] = Array.isArray(schema["oneOf"]) ? schema["oneOf"] : [];
+  const union = schema["oneOf"] ?? schema["anyOf"];
+  const raw: unknown[] = Array.isArray(union) ? union : [];
   const branches: JsonSchema[] = [];
   for (const branch of raw) {
     const found = asSchema(branch);
@@ -85,9 +91,29 @@ function variantsFor(key: string, branches: JsonSchema[]): Variants | undefined 
   return { key, options, branches: byOption };
 }
 
+function firstRequired(branch: JsonSchema): string | undefined {
+  const required = branch["required"];
+  const first: unknown = Array.isArray(required) ? required[0] : undefined;
+  return typeof first === "string" ? first : undefined;
+}
+
+function variantsByShape(branches: JsonSchema[]): Variants | undefined {
+  const options: string[] = [];
+  const byOption: Record<string, JsonSchema> = {};
+  for (const branch of branches) {
+    const option = firstRequired(branch);
+    if (option === undefined || option in byOption) return undefined;
+    options.push(option);
+    byOption[option] = branch;
+  }
+  return { key: "", options, branches: byOption };
+}
+
 /**
- * Reads a `oneOf` of objects that share one property holding a string constant in every
- * branch (a zod discriminated union). Returns undefined for any other `oneOf`.
+ * Reads a `oneOf` or `anyOf` of objects. Branches that share one property holding a string
+ * constant (a zod discriminated union) are named by that constant. Other object branches are
+ * named by their first required property, such as `command` or `url`. Returns undefined for
+ * any other union.
  */
 export function variantsOf(schema: JsonSchema): Variants | undefined {
   const branches = objectBranches(schema);
@@ -97,7 +123,35 @@ export function variantsOf(schema: JsonSchema): Variants | undefined {
     const found = variantsFor(key, branches);
     if (found !== undefined) return found;
   }
-  return undefined;
+  return variantsByShape(branches);
+}
+
+/** The option whose branch the value is: its constant, or the branch's first required property. */
+export function chosenOption(variants: Variants, value: unknown): string | undefined {
+  const record = asSchema(value);
+  if (record === undefined) return undefined;
+  if (variants.key !== "") {
+    const chosen = record[variants.key];
+    return typeof chosen === "string" ? chosen : undefined;
+  }
+  return variants.options.find((option) => option in record);
+}
+
+/**
+ * The value after choosing an option: an empty row of that branch, with the constant set or,
+ * for branches told apart by shape, the properties both branches share carried over.
+ */
+export function chooseVariant(variants: Variants, option: string, current: unknown): unknown {
+  const branch = variants.branches[option];
+  const row = branch === undefined ? {} : emptyRow(branch);
+  if (variants.key !== "") return { ...row, [variants.key]: option };
+  const previous = asSchema(current) ?? {};
+  const shared = asSchema(branch?.["properties"]) ?? {};
+  const kept: Record<string, unknown> = {};
+  for (const name of Object.keys(previous)) {
+    if (name in shared) kept[name] = previous[name];
+  }
+  return { ...row, ...kept };
 }
 
 /** Splits text on newlines, trims each line and drops empty ones. */
@@ -186,16 +240,14 @@ export function emptyRow(schema: JsonSchema): Record<string, unknown> {
   return row;
 }
 
-/** Maps zod issues to messages keyed by JSON pointer; the first message per pointer wins. */
-export function fieldErrors(
-  issues: readonly { path: readonly (string | number)[]; message: string }[],
-): Record<string, string> {
-  const errors: Record<string, string> = {};
-  for (const issue of issues) {
-    const pointer = issue.path.map((part) => `/${escapeSegment(part)}`).join("");
-    if (!(pointer in errors)) errors[pointer] = issue.message;
-  }
-  return errors;
+/**
+ * Keeps one stable key per table row. Existing keys stay; when the count differs (rows changed
+ * from outside) the list is cut or extended with fresh keys.
+ */
+export function rowKeys(prev: readonly number[], count: number, next: () => number): number[] {
+  const keys = prev.slice(0, count);
+  while (keys.length < count) keys.push(next());
+  return keys;
 }
 
 /** The source of the value at a pointer: the exact entry, else the nearest ancestor's. */

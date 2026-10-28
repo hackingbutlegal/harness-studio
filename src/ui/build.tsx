@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { BuildPlanResult } from "@/lib/api/handlers";
 import type { BuildComponentView, BuildView } from "@/lib/build/view";
-import type { TargetConfig } from "@/lib/config/target-config";
 import { api, errorText } from "@/ui/api";
 import { needsSettings, withProposals } from "@/ui/build-proposals";
 import { DecisionList } from "@/ui/decisions";
@@ -13,7 +12,7 @@ import { messageErrors, type JsonSchema } from "@/ui/schema-form";
 import { SchemaForm } from "@/ui/schema-form-fields";
 import { diffLineKind, hasSavedSettings, parseSettingsText, withSettings } from "@/ui/settings";
 import { useToken } from "@/ui/token-context";
-import { useLoad, type Loaded } from "@/ui/use-load";
+import { useLoad } from "@/ui/use-load";
 
 type Plan = Exclude<BuildPlanResult, { refused: string }>;
 
@@ -48,11 +47,11 @@ const NO_SAVE_STATE: SaveState = { errors: {}, message: null, note: null };
 
 function SettingsEditor({
   row,
-  config,
+  targetId,
   onSaved,
 }: {
   row: BuildComponentView;
-  config: TargetConfig;
+  targetId: string;
   onSaved: () => void;
 }) {
   const { token } = useToken();
@@ -80,6 +79,7 @@ function SettingsEditor({
     const parsed = asJson ? parseSettingsText(text) : { ok: true as const, value: cleaned(value) };
     if (!parsed.ok) return setState({ ...NO_SAVE_STATE, message: parsed.message });
     try {
+      const { config } = await api.target(targetId);
       const result = await api.confirm(token ?? "", withSettings(config, name, parsed.value), true);
       if ("refused" in result) return setState({ ...NO_SAVE_STATE, message: result.reason });
       setState({ ...NO_SAVE_STATE, note: ["Settings saved.", ...result.notes].join(" ") });
@@ -127,11 +127,11 @@ function SettingsEditor({
 
 function RowBody({
   row,
-  config,
+  targetId,
   onSaved,
 }: {
   row: BuildComponentView;
-  config: TargetConfig;
+  targetId: string;
   onSaved: () => void;
 }) {
   return (
@@ -140,7 +140,7 @@ function RowBody({
       {row.schema === null ? (
         <p className="hint">This component has no settings to fill in.</p>
       ) : (
-        <SettingsEditor row={row} config={config} onSaved={onSaved} />
+        <SettingsEditor row={row} targetId={targetId} onSaved={onSaved} />
       )}
       {row.missing.length > 0 && (
         <p className="hint">Files not yet in the repo: {row.missing.join(", ")}</p>
@@ -152,14 +152,14 @@ function RowBody({
 function BuildRow({
   row,
   index,
-  config,
+  targetId,
   checked,
   onCheck,
   onSaved,
 }: {
   row: BuildComponentView;
   index: number;
-  config: TargetConfig;
+  targetId: string;
   checked: boolean;
   onCheck: (next: boolean) => void;
   onSaved: () => void;
@@ -193,7 +193,7 @@ function BuildRow({
           {open ? "Close" : "Open"}
         </button>
       </div>
-      {open && <RowBody row={row} config={config} onSaved={onSaved} />}
+      {open && <RowBody row={row} targetId={targetId} onSaved={onSaved} />}
     </li>
   );
 }
@@ -316,9 +316,7 @@ function BuildBar({
   );
 }
 
-type Reload = { reloadView: () => void; reloadTarget: () => void };
-
-function useBuildActions(view: BuildView, config: TargetConfig, reload: Reload) {
+function useBuildActions(view: BuildView, reloadView: () => void) {
   const { token } = useToken();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -328,13 +326,13 @@ function useBuildActions(view: BuildView, config: TargetConfig, reload: Reload) 
   };
   const useProposals = async (chosen: ReadonlySet<string>) => {
     reset();
-    const { config: proposed, applied } = withProposals(config, view.components, chosen);
     try {
+      const { config } = await api.target(view.targetId);
+      const { config: proposed, applied } = withProposals(config, view.components, chosen);
       const result = await api.confirm(token ?? "", proposed, true);
       if ("refused" in result) return setNote(`Refused: ${result.reason}`);
       setNote(`Saved the proposed settings for ${applied.join(", ")}.`);
-      reload.reloadView();
-      reload.reloadTarget();
+      reloadView();
     } catch (error) {
       setNote(errorText(error));
     }
@@ -352,14 +350,18 @@ function useBuildActions(view: BuildView, config: TargetConfig, reload: Reload) 
   return { plan, note, useProposals, preview, clearPlan: () => setPlan(null) };
 }
 
-function BuildBody({
-  view,
-  config,
-  reloadView,
-  reloadTarget,
-}: { view: BuildView; config: TargetConfig } & Reload) {
+function useScrollToHash(view: BuildView) {
+  useEffect(() => {
+    const component = window.location.hash.slice(1);
+    if (component === "") return;
+    document.getElementById(component)?.scrollIntoView();
+  }, [view]);
+}
+
+function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => void }) {
   const [selected, setSelected] = useState<Set<string> | null>(null);
-  const actions = useBuildActions(view, config, { reloadView, reloadTarget });
+  const actions = useBuildActions(view, reloadView);
+  useScrollToHash(view);
   const rows = view.components;
   const chosen = selected ?? initialSelection(rows);
   const ordered = rows.map((r) => r.recommendation.component).filter((c) => chosen.has(c));
@@ -377,7 +379,6 @@ function BuildBody({
   const onSaved = () => {
     actions.clearPlan();
     reloadView();
-    reloadTarget();
   };
   return (
     <>
@@ -394,7 +395,7 @@ function BuildBody({
               key={row.recommendation.component}
               row={row}
               index={index}
-              config={config}
+              targetId={view.targetId}
               checked={chosen.has(row.recommendation.component)}
               onCheck={(next) => toggle(row.recommendation.component, next)}
               onSaved={onSaved}
@@ -421,35 +422,20 @@ function BuildBody({
   );
 }
 
-function messageOf(...loads: Loaded<unknown>[]): string | null {
-  for (const load of loads) if (load.status === "error") return load.message;
-  return null;
-}
-
 /** The guided build page: pick components, fill in settings, preview every diff, write them. */
 export function BuildPage({ targetId }: { targetId: string }) {
   const fetchView = useCallback(() => api.buildView(targetId), [targetId]);
-  const fetchTarget = useCallback(() => api.target(targetId), [targetId]);
   const [view, reloadView] = useLoad(fetchView);
-  const [target, reloadTarget] = useLoad(fetchTarget);
-  const failure = messageOf(view, target);
-  if (failure !== null) {
+  if (view.status === "error") {
     return (
       <p className="notice notice--error">
-        Could not load the Build page for {targetId}: {failure}{" "}
+        Could not load the Build page for {targetId}: {view.message}{" "}
         <Link href="/">Back to targets</Link>
       </p>
     );
   }
-  if (view.status !== "ready" || target.status !== "ready") {
+  if (view.status !== "ready") {
     return <p className="hint">Loading the build plan</p>;
   }
-  return (
-    <BuildBody
-      view={view.data}
-      config={target.data.config}
-      reloadView={reloadView}
-      reloadTarget={reloadTarget}
-    />
-  );
+  return <BuildBody view={view.data} reloadView={reloadView} />;
 }

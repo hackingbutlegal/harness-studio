@@ -1,14 +1,17 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { ProposalSource } from "@/lib/components/types";
 import {
   arrayToLines,
+  chooseVariant,
+  chosenOption,
   emptyRow,
   fieldKind,
   getAt,
   linesToArray,
+  rowKeys,
   setAt,
   sourceTag,
   variantsOf,
@@ -51,11 +54,25 @@ function join(pointer: string, part: string | number): string {
   return `${pointer}/${String(part).replaceAll("~", "~0").replaceAll("/", "~1")}`;
 }
 
+function parsesTo(text: string, value: unknown): boolean {
+  if (text.trim() === "") return value === undefined;
+  try {
+    return JSON.stringify(JSON.parse(text)) === JSON.stringify(value);
+  } catch {
+    return false;
+  }
+}
+
 function JsonControl({ id, value, onChange }: ControlProps) {
   const [text, setText] = useState(() =>
     value === undefined ? "" : JSON.stringify(value, null, 2),
   );
   const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (parsesTo(text, value)) return;
+    setText(value === undefined ? "" : JSON.stringify(value, null, 2));
+    setProblem(null);
+  }, [value]);
   return (
     <>
       <textarea
@@ -196,6 +213,7 @@ function ObjectFields({ schema, pointer, ctx }: Omit<FieldProps, "required">) {
 }
 
 function withoutKey(branch: JsonSchema, key: string): JsonSchema {
+  if (key === "") return branch;
   return {
     ...branch,
     properties: Object.fromEntries(propertiesOf(branch).filter(([name]) => name !== key)),
@@ -215,7 +233,7 @@ function VariantSelect({
 }) {
   return (
     <>
-      <label htmlFor={id}>{variants.key}</label>
+      <label htmlFor={id}>{variants.key === "" ? "type" : variants.key}</label>
       <select
         id={id}
         className="input"
@@ -236,12 +254,10 @@ function VariantSelect({
 function VariantsField({ schema, pointer, ctx }: Omit<FieldProps, "required">) {
   const variants = variantsOf(schema);
   if (variants === undefined) return null;
-  const chosen = record(getAt(ctx.root, pointer))?.[variants.key];
-  const branch = typeof chosen === "string" ? variants.branches[chosen] : undefined;
-  const choose = (option: string) => {
-    const next = variants.branches[option];
-    ctx.set(pointer, { ...(next ? emptyRow(next) : {}), [variants.key]: option });
-  };
+  const current = getAt(ctx.root, pointer);
+  const chosen = chosenOption(variants, current);
+  const branch = chosen === undefined ? undefined : variants.branches[chosen];
+  const choose = (option: string) => ctx.set(pointer, chooseVariant(variants, option, current));
   return (
     <div className="field">
       <VariantSelect
@@ -263,6 +279,16 @@ function TableField({ schema, pointer, ctx }: Omit<FieldProps, "required">) {
   const required = requiredOf(items);
   const rows = getAt(ctx.root, pointer);
   const list = Array.isArray(rows) ? (rows as unknown[]) : [];
+  const counter = useRef(0);
+  const keys = useRef<number[]>([]);
+  keys.current = rowKeys(keys.current, list.length, () => counter.current++);
+  const remove = (index: number) => {
+    keys.current = keys.current.filter((_, at) => at !== index);
+    ctx.set(
+      pointer,
+      list.filter((_, at) => at !== index),
+    );
+  };
   return (
     <div className="scroll-x">
       <table className="register form-table">
@@ -278,7 +304,7 @@ function TableField({ schema, pointer, ctx }: Omit<FieldProps, "required">) {
           {list.map((_row, index) => {
             const rowPointer = join(pointer, index);
             return (
-              <tr key={index}>
+              <tr key={keys.current[index]}>
                 {columns.map(([name, child]) => (
                   <td key={name}>
                     <Field
@@ -294,12 +320,7 @@ function TableField({ schema, pointer, ctx }: Omit<FieldProps, "required">) {
                   <button
                     type="button"
                     className="button button--quiet"
-                    onClick={() =>
-                      ctx.set(
-                        pointer,
-                        list.filter((_, at) => at !== index),
-                      )
-                    }
+                    onClick={() => remove(index)}
                   >
                     Remove
                   </button>

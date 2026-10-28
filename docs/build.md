@@ -23,6 +23,8 @@ confirm, so a first harness takes one click before Preview; open a row to change
 afterwards. The proposal is the same one the row's form starts from, with each field tagged
 "detected in the repo" or "default".
 
+In Local Validation's readiness list, each probe's `run` is a choice between a command and a URL; picking one swaps in that kind's fields.
+
 ## Recommendation rules
 
 The Build page lists every component in build order, so a component always comes after the
