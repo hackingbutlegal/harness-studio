@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "diff": "9.0.0",
+    "gitnexus": "1.6.12",
     "next": "16.4.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",

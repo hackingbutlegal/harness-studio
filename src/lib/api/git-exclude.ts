@@ -1,6 +1,7 @@
 /**
- * Adds `.work/` to a target repo's `.git/info/exclude`, so the studio's working files are
- * never committed by accident and no tracked file in the repo has to change.
+ * Adds a directory entry (`.work/`, `.gitnexus/`) to a target repo's `.git/info/exclude`, so
+ * the studio's working files are never committed by accident and no tracked file in the repo
+ * has to change.
  */
 import type { Stats } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
@@ -9,10 +10,15 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Runner } from "@/lib/evidence/git";
 import { writeFileAtomic } from "@/lib/fs/atomic";
 
-export const NOT_A_GIT_REPO_NOTE = "not a git repository: add .work/ to your ignore rules by hand";
+/** Note returned when the repo is not under git; names the entry to add by hand. */
+export function notAGitRepoNote(entry: string): string {
+  return `not a git repository: add ${entry} to your ignore rules by hand`;
+}
 
-const WORK_ENTRIES = new Set([".work/", ".work", "/.work/"]);
+export const NOT_A_GIT_REPO_NOTE = notAGitRepoNote(".work/");
+
 const GIT_PATH_TIMEOUT_MS = 30_000;
+const ENTRY_PATTERN = /^[A-Za-z0-9._-]+\/$/;
 
 function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -74,49 +80,72 @@ async function checkExcludePath(repoPath: string, path: string): Promise<Stats |
   return file;
 }
 
-function hasWorkEntry(content: string): boolean {
-  return content.split("\n").some((line) => WORK_ENTRIES.has(line.trim()));
+/** The spellings of `entry` that already exclude the directory: `x/`, `x` and `/x/`. */
+function spellingsOf(entry: string): Set<string> {
+  const name = entry.slice(0, -1);
+  return new Set([entry, name, `/${entry}`]);
 }
 
-function withWorkEntry(content: string | null): string {
-  if (content === null || content === "") return ".work/\n";
+function hasEntry(content: string, entry: string): boolean {
+  const spellings = spellingsOf(entry);
+  return content.split("\n").some((line) => spellings.has(line.trim()));
+}
+
+function withEntry(content: string | null, entry: string): string {
+  if (content === null || content === "") return `${entry}\n`;
   const separator = content.endsWith("\n") ? "" : "\n";
-  return `${content}${separator}.work/\n`;
+  return `${content}${separator}${entry}\n`;
 }
 
 /**
- * Ensures `.work/` is listed in the repo's git exclude file.
+ * Ensures a directory entry is listed in the repo's git exclude file.
  *
  * Asks git where the exclude file is (`rev-parse --git-path info/exclude`, with fsmonitor
- * off so no repo-configured program runs), then appends a `.work/` line unless a line
- * already reads `.work/`, `.work` or `/.work/`. The file is replaced atomically and keeps
- * its permission bits.
+ * off so no repo-configured program runs), then appends the entry unless a line already
+ * reads `<name>/`, `<name>` or `/<name>/`. The file is replaced atomically and keeps its
+ * permission bits.
  *
  * Args:
  *   repoPath: The target repo's root.
+ *   entry: A top-level directory with a trailing slash, for example `.work/`.
  *   run: Process runner used for the git query.
  *
  * Returns:
- *   Notes for the user: empty on success, or one line saying to add `.work/` by hand
+ *   Notes for the user: empty on success, or one line saying to add the entry by hand
  *   when the directory is not a git repository.
  *
  * Throws:
- *   Error naming the exclude path when `info/` or the file is a symlink or resolves
- *   outside the repo.
+ *   Error naming the entry when it is not `<name>/`; Error naming the exclude path when
+ *   `info/` or the file is a symlink or resolves outside the repo.
  */
-export async function excludeWorkDir(repoPath: string, run: Runner): Promise<string[]> {
+export async function excludeGitEntry(
+  repoPath: string,
+  entry: string,
+  run: Runner,
+): Promise<string[]> {
+  if (!ENTRY_PATTERN.test(entry)) {
+    throw new Error(
+      `Invalid git exclude entry ${JSON.stringify(entry)}: expected a top-level directory ` +
+        "name with a trailing slash, for example .work/",
+    );
+  }
   const args = ["-C", repoPath, "-c", "core.fsmonitor=false", "rev-parse"];
   const result = await run("git", [...args, "--git-path", "info/exclude"], {
     cwd: repoPath,
     timeoutMs: GIT_PATH_TIMEOUT_MS,
   });
   const reported = result.stdout.trim();
-  if (result.code !== 0 || reported === "") return [NOT_A_GIT_REPO_NOTE];
+  if (result.code !== 0 || reported === "") return [notAGitRepoNote(entry)];
   const path = resolve(repoPath, reported);
   const existing = await checkExcludePath(repoPath, path);
   const content = await readOrNull(path);
-  if (content !== null && hasWorkEntry(content)) return [];
+  if (content !== null && hasEntry(content, entry)) return [];
   const options = existing === undefined ? {} : { mode: existing.mode & 0o7777 };
-  await writeFileAtomic(path, withWorkEntry(content), options);
+  await writeFileAtomic(path, withEntry(content, entry), options);
   return [];
+}
+
+/** Ensures `.work/` is listed in the repo's git exclude file; see `excludeGitEntry`. */
+export function excludeWorkDir(repoPath: string, run: Runner): Promise<string[]> {
+  return excludeGitEntry(repoPath, ".work/", run);
 }

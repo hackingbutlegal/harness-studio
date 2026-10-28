@@ -2,8 +2,6 @@
  * Entry point for `POST /api/baseline`: checks the request against the model policy, the
  * budget limit and Claude Code's availability, then starts a capture or compare job.
  */
-import { join } from "node:path";
-
 import type { HandlerDeps, Refused } from "@/lib/api/handlers";
 import {
   APP_TASK_TYPES,
@@ -20,6 +18,7 @@ import { compareJob } from "@/lib/baseline/compare";
 import { readStoredBaseline } from "@/lib/baseline/read";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { JobFn } from "@/lib/jobs/job-runner";
+import { busyMap, runningJob, startTracked } from "@/lib/jobs/tracked";
 
 export const BASELINE_ACTIONS = ["capture", "compare"] as const;
 export type BaselineAction = (typeof BASELINE_ACTIONS)[number];
@@ -40,16 +39,8 @@ export interface BaselineRequest {
 
 export type BaselineResult = { jobId: string; detail: string } | Refused;
 
-const BUSY_KEY = Symbol.for("harness-studio.baseline-jobs");
-
-type GlobalWithBusy = typeof globalThis & { [BUSY_KEY]?: Map<string, string> };
-
 /** The running baseline job per target, on `globalThis` so it survives `next dev` reloads. */
-function busyJobs(): Map<string, string> {
-  const holder = globalThis as GlobalWithBusy;
-  holder[BUSY_KEY] ??= new Map();
-  return holder[BUSY_KEY];
-}
+const BUSY_KEY = Symbol.for("harness-studio.baseline-jobs");
 
 function refuse(cfg: TargetConfig, reason: string): Refused {
   return { refused: cfg.id, reason };
@@ -102,19 +93,6 @@ async function compareFn(
   return modelRefusal(cfg, baseline.model_requested) ?? compareJob(deps, cfg, host, baseline);
 }
 
-function startTracked(deps: HandlerDeps, cfg: TargetConfig, kind: string, fn: JobFn): string {
-  const busy = busyJobs();
-  const job = deps.jobs.startJob(join(cfg.repoPath, ".work"), kind, async (emit, signal) => {
-    try {
-      await fn(emit, signal);
-    } finally {
-      if (busy.get(cfg.id) === job.id) busy.delete(cfg.id);
-    }
-  });
-  busy.set(cfg.id, job.id);
-  return job.id;
-}
-
 /**
  * Starts a baseline capture or a comparison against the preserved baseline.
  *
@@ -136,8 +114,8 @@ export async function runBaseline(
   cfg: TargetConfig,
   req: BaselineRequest,
 ): Promise<BaselineResult> {
-  const running = busyJobs().get(cfg.id);
-  if (running !== undefined && deps.jobs.getJob(running)?.state === "running") {
+  const running = runningJob(deps.jobs, busyMap(BUSY_KEY), cfg.id);
+  if (running !== undefined) {
     return refuse(cfg, `baseline job ${running} is still running; wait for it to finish`);
   }
   const availability = await deps.claudeAvailability();
@@ -152,6 +130,6 @@ export async function runBaseline(
   if ("refused" in fn) return fn;
   await deps.ensureRepoDir(cfg.repoPath, ".work/jobs");
   const kind = BASELINE_JOB_KINDS[req.action];
-  const jobId = startTracked(deps, cfg, kind, fn);
+  const jobId = startTracked(deps.jobs, cfg, kind, fn, busyMap(BUSY_KEY));
   return { jobId, detail: `${kind} job ${jobId} running` };
 }

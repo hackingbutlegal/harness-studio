@@ -4,23 +4,24 @@ Part of the [Harness Studio](../README.md) documentation.
 
 ## Routes
 
-| Route                                      | Tier       | Body or query                                 | Returns                                                     |
-| ------------------------------------------ | ---------- | --------------------------------------------- | ----------------------------------------------------------- |
-| `POST /api/onboard`                        | read       | `{ repoPath }`                                | The detected draft config                                   |
-| `POST /api/onboard`                        | write      | `{ confirm, replace? }`                       | `{ stored, notes }`, or a refusal when the id is stored     |
-| `POST /api/plan`                           | write      | `{ targetId, component }`                     | The plan with a unified diff per changed path               |
-| `POST /api/apply`                          | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal                                  |
-| `POST /api/build/plan`                     | write      | `{ targetId, components }`                    | One plan for those components, with a diff per changed path |
-| `POST /api/build/apply`                    | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal for the whole build              |
-| `POST /api/lab`                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`               |
-| `POST /api/evaluate`                       | run        | `{ targetId, component }`                     | The result record                                           |
-| `POST /api/evaluate-all`                   | run        | `{ targetId }`                                | The summary, `ranAt`, `targetRevision` and `reportPath`     |
-| `POST /api/baseline`                       | run        | `{ targetId, action, model?, maxBudgetUsd? }` | `{ jobId, detail }` or a refusal                            |
-| `GET /api/jobs/:id`, `POST /api/jobs/:id`  | read / run | `{ action: "cancel" }` for POST               | Server-sent events; cancel result                           |
-| `GET /api/targets`                         | read       |                                               | `[{ id, label, repoPath, task }]`, or `{ id, error }` items |
-| `GET /api/targets/:id`                     | read       |                                               | `{ config, components, summary, baseline, claude }`         |
-| `GET /api/targets/:id/file?path=.work/...` | read       | `path` must start with `.work/`               | `{ path, content, truncated }`, at most 256 KiB of text     |
-| `GET /api/targets/:id/build`               | read       |                                               | `{ targetId, label, task, facts, components }`              |
+| Route                                      | Tier       | Body or query                                 | Returns                                                        |
+| ------------------------------------------ | ---------- | --------------------------------------------- | -------------------------------------------------------------- |
+| `POST /api/onboard`                        | read       | `{ repoPath }`                                | The detected draft config                                      |
+| `POST /api/onboard`                        | write      | `{ confirm, replace? }`                       | `{ stored, notes }`, or a refusal when the id is stored        |
+| `POST /api/plan`                           | write      | `{ targetId, component }`                     | The plan with a unified diff per changed path                  |
+| `POST /api/apply`                          | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal                                     |
+| `POST /api/build/plan`                     | write      | `{ targetId, components }`                    | One plan for those components, with a diff per changed path    |
+| `POST /api/build/apply`                    | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal for the whole build                 |
+| `POST /api/lab`                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`                  |
+| `POST /api/evaluate`                       | run        | `{ targetId, component }`                     | The result record                                              |
+| `POST /api/evaluate-all`                   | run        | `{ targetId }`                                | The summary, `ranAt`, `targetRevision` and `reportPath`        |
+| `POST /api/baseline`                       | run        | `{ targetId, action, model?, maxBudgetUsd? }` | `{ jobId, detail }` or a refusal                               |
+| `POST /api/code-graph`                     | run        | `{ targetId }`                                | `{ jobId, detail }` or a refusal                               |
+| `GET /api/jobs/:id`, `POST /api/jobs/:id`  | read / run | `{ action: "cancel" }` for POST               | Server-sent events; cancel result                              |
+| `GET /api/targets`                         | read       |                                               | `[{ id, label, repoPath, task }]`, or `{ id, error }` items    |
+| `GET /api/targets/:id`                     | read       |                                               | `{ config, components, summary, baseline, claude, codeGraph }` |
+| `GET /api/targets/:id/file?path=.work/...` | read       | `path` must start with `.work/`               | `{ path, content, truncated }`, at most 256 KiB of text        |
+| `GET /api/targets/:id/build`               | read       |                                               | `{ targetId, label, task, facts, components }`                 |
 
 `component` is one of `local-validation`, `external-integrations`, `operational-interfaces`,
 `context-management`, `deterministic-tools`, `memory`, `hooks`, `telemetry`, `skills`,
@@ -55,11 +56,23 @@ unavailable, a model outside the `baseline-survey` band, a budget over $5, a bas
 already running for the target, and for compare no complete verified baseline or a model or
 budget in the body. See [baseline.md](baseline.md).
 
+**Code graph** starts the `code-graph-index` job: when `.gitnexus/` holds no index record or
+its `lastCommit` is not the repo's HEAD, the app runs its pinned `gitnexus analyze
+--index-only` in the repo, restores `AGENTS.md`, `CLAUDE.md` and `.gitignore` to their prior
+content, and adds `.gitnexus/` to `.git/info/exclude`; when the record already names HEAD the
+job only reports that. Progress streams from `/api/jobs/:id`; a failed `analyze` ends the job
+in the `error` state with its first error line. The one refusal is an index job already
+running for the target. Cancelling the job does not stop a running `analyze`. See
+[safety.md](safety.md#code-graph).
+
 **Target view** reads each component's `.work/results/<component>.json`; a result that is not
 valid JSON or not a valid record is shown as `resultError`, never trusted. `baseline` holds
 the verified baseline and comparison (or `error` when a file is untrusted), the models a
-capture may use and the files to open; `claude` is `{ available, version, reason }`. The only
-process the view runs is the Claude Code availability check.
+capture may use and the files to open; `claude` is `{ available, version, reason }`;
+`codeGraph` is `{ status, indexedCommit, indexedAt, nodes, processes, headCommit, reason }`
+with `status` one of `missing`, `stale` or `current` (the index record's `lastCommit`
+against HEAD) and `reason` set when a record exists but cannot be read. The only processes the
+view runs are the Claude Code availability check and `git rev-parse HEAD`.
 
 ## Detected facts
 
