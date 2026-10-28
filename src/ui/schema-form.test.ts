@@ -8,8 +8,10 @@ import {
   fieldKind,
   getAt,
   linesToArray,
+  messageErrors,
   setAt,
   sourceTag,
+  variantsOf,
 } from "@/ui/schema-form";
 
 describe("fieldKind", () => {
@@ -34,13 +36,13 @@ describe("fieldKind", () => {
     expect(fieldKind({ type: "array" })).toBe("json");
   });
 
-  it("returns json for the context management filter and predicate", () => {
+  it("returns variants for the context management filter and predicate", () => {
     const schema = z.toJSONSchema(contextManagementConfigSchema) as Record<string, unknown>;
     const filters = (schema["properties"] as Record<string, Record<string, unknown>>)["filters"];
     const items = (filters ?? {})["items"] as Record<string, unknown>;
     const row = items["properties"] as Record<string, Record<string, unknown>>;
-    expect(fieldKind(row["filter"] ?? {})).toBe("json");
-    expect(fieldKind(row["predicate"] ?? {})).toBe("json");
+    expect(fieldKind(row["filter"] ?? {})).toBe("variants");
+    expect(fieldKind(row["predicate"] ?? {})).toBe("variants");
   });
 });
 
@@ -135,5 +137,55 @@ describe("sourceTag", () => {
     expect(sourceTag(sources, "/a/b/c/d")).toBe("default");
     expect(sourceTag(sources, "/a/x")).toBe("detected");
     expect(sourceTag(sources, "/z")).toBeUndefined();
+  });
+});
+
+const HOOKS_LIKE = {
+  oneOf: [
+    {
+      type: "object",
+      properties: { job: { const: "control" }, deny: { type: "string" } },
+      required: ["job"],
+    },
+    {
+      type: "object",
+      properties: { job: { const: "observe" }, logFile: { type: "string" } },
+      required: ["job"],
+    },
+  ],
+};
+
+describe("variants", () => {
+  it("treats a oneOf root as variants", () => {
+    expect(fieldKind(HOOKS_LIKE)).toBe("variants");
+  });
+
+  it("finds the discriminator and the choices", () => {
+    const variants = variantsOf(HOOKS_LIKE);
+    expect(variants?.key).toBe("job");
+    expect(variants?.options).toEqual(["control", "observe"]);
+    expect(variants?.branches["observe"]?.["properties"]).toHaveProperty("logFile");
+  });
+
+  it("returns undefined when no property is a constant in every branch", () => {
+    expect(variantsOf({ oneOf: [{ type: "string" }, { type: "number" }] })).toBeUndefined();
+  });
+
+  it("falls back to json for a oneOf it cannot lay out", () => {
+    expect(fieldKind({ oneOf: [{ type: "string" }, { type: "number" }] })).toBe("json");
+  });
+});
+
+describe("messageErrors", () => {
+  it("maps a prettified zod message to pointers relative to the settings", () => {
+    const message =
+      "Invalid onboard confirm config: ✖ reserved\n  → at components.hooks.commands[1].name\n" +
+      "✖ Too small\n  → at readiness[0].command";
+    expect(messageErrors(message, "hooks")).toEqual({ "/commands/1/name": "reserved" });
+    expect(messageErrors(message, "local-validation")).toEqual({ "/0/command": "Too small" });
+  });
+
+  it("returns nothing for text with no paths", () => {
+    expect(messageErrors("disk full", "hooks")).toEqual({});
   });
 });
