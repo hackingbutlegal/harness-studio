@@ -14,6 +14,7 @@ import { GET as jobGet, POST as jobPost } from "@/app/api/jobs/[id]/route";
 import { POST as labPost } from "@/app/api/lab/route";
 import { POST as onboardPost } from "@/app/api/onboard/route";
 import { POST as planPost } from "@/app/api/plan/route";
+import { GET as buildGet } from "@/app/api/targets/[id]/build/route";
 import { GET as fileGet } from "@/app/api/targets/[id]/file/route";
 import { GET as targetGet } from "@/app/api/targets/[id]/route";
 import { GET as targetsGet } from "@/app/api/targets/route";
@@ -108,6 +109,7 @@ describe("read routes without the token", () => {
     });
     expect((await targetGet(req, ctx(id))).status).toBe(404);
     expect((await fileGet(req, ctx(id))).status).toBe(404);
+    expect((await buildGet(req, ctx(id))).status).toBe(404);
   });
 
   test.each([

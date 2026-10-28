@@ -20,10 +20,16 @@ Part of the [Harness Studio](../README.md) documentation.
 | `GET /api/targets`                         | read       |                                               | `[{ id, label, repoPath, task }]`, or `{ id, error }` items |
 | `GET /api/targets/:id`                     | read       |                                               | `{ config, components, summary, baseline, claude }`         |
 | `GET /api/targets/:id/file?path=.work/...` | read       | `path` must start with `.work/`               | `{ path, content, truncated }`, at most 256 KiB of text     |
+| `GET /api/targets/:id/build`               | read       |                                               | `{ targetId, label, task, facts, components }`              |
 
 `component` is one of `local-validation`, `external-integrations`, `operational-interfaces`,
 `context-management`, `deterministic-tools`, `memory`, `hooks`, `telemetry`, `skills`,
 `model-routing` or `security-boundaries`.
+
+**Build view.** `GET /api/targets/:id/build` returns `facts` (one sentence about what detection
+found) and `components`, one per component in build order. Each entry has `recommendation`,
+`decisions`, `schema` (JSON Schema of the settings, `null` for none), `saved` (stored settings,
+`null` when unset), `proposal` and `missing`.
 
 **Build.** `POST /api/build/plan` takes `components`, a non-empty list of component names, and
 returns the same shape as `/api/plan` plus `components`: for each requested component, in
