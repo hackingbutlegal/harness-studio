@@ -220,6 +220,27 @@ pre,
   font-weight: 700;
 }
 
+.choices {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices > legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: 700;
+}
+
+.choice {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
 .hint {
   color: var(--ink-soft);
   font-size: var(--text-small);

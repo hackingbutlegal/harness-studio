@@ -7,6 +7,16 @@ import { useState } from "react";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 import { api, errorText } from "@/ui/api";
 import { draftToConfig, READINESS_EXAMPLE } from "@/ui/draft";
+import {
+  composeFile,
+  initialRunForm,
+  mergeRunForm,
+  missingFields,
+  runMethodOptions,
+  selectMethod,
+  unsupportedLines,
+  type RunForm,
+} from "@/ui/run-method";
 import { useToken } from "@/ui/token-context";
 
 function DraftNotes({ draft }: { draft: DraftConfig }) {
@@ -39,16 +49,77 @@ async function takenIdMessage(config: Record<string, unknown>): Promise<string |
   );
 }
 
+function RunMethodFields({
+  draft,
+  form,
+  onChange,
+}: {
+  draft: DraftConfig;
+  form: RunForm;
+  onChange: (form: RunForm) => void;
+}) {
+  const unsupported = unsupportedLines(draft);
+  return (
+    <>
+      <div className="field">
+        <label htmlFor="draft-task">Task</label>
+        <input
+          id="draft-task"
+          className="input"
+          value={form.task}
+          onChange={(event) => onChange({ ...form, task: event.target.value })}
+          required
+        />
+        <p className="hint">The job the agent does in this repo, in one line.</p>
+      </div>
+      <fieldset className="choices">
+        <legend>How the studio runs this repo</legend>
+        {runMethodOptions(draft).map((option) => (
+          <label key={option.key} className="choice">
+            <input
+              type="radio"
+              name="run-method"
+              checked={form.method === option.key}
+              onChange={() => onChange(selectMethod(draft, form, option.key))}
+            />
+            <span>{option.label}</span>
+          </label>
+        ))}
+        {unsupported.map((line) => (
+          <p key={line} className="hint">
+            {line}
+          </p>
+        ))}
+      </fieldset>
+      {composeFile(form.method) !== null && (
+        <div className="field">
+          <label htmlFor="draft-project">Compose project name</label>
+          <input
+            id="draft-project"
+            className="input input--mono"
+            value={form.project}
+            onChange={(event) => onChange({ ...form, project: event.target.value })}
+            spellCheck={false}
+            required
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
 function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }) {
   const { token } = useToken();
   const router = useRouter();
   const [text, setText] = useState(() => JSON.stringify(draftToConfig(draft, repoPath), null, 2));
+  const [form, setForm] = useState(() => initialRunForm(draft));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ id: string; notes: string[] } | null>(null);
+  const missing = missingFields(form);
   const save = async () => {
     setError(null);
     try {
-      const config = JSON.parse(text) as Record<string, unknown>;
+      const config = mergeRunForm(JSON.parse(text) as Record<string, unknown>, form);
       const taken = await takenIdMessage(config);
       if (taken !== null) return setError(taken);
       const result = await api.confirm(token ?? "", config);
@@ -64,7 +135,8 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
   return (
     <div className="field">
       <DraftNotes draft={draft} />
-      <label htmlFor="draft-config">Settings to save</label>
+      <RunMethodFields draft={draft} form={form} onChange={setForm} />
+      <label htmlFor="draft-config">Other settings to save</label>
       <textarea
         id="draft-config"
         className="textarea"
@@ -73,17 +145,23 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
         spellCheck={false}
       />
       <p className="hint">
-        Fill in task and readiness. Readiness takes three probes: reach (the app answers), tool (a
-        needed tool works) and normal-operation (a harmless request that travels the dependency
-        chain). Example:
+        Readiness is optional to save. Local Validation stays "not established" until it has three
+        probes: reach (the app answers), tool (a needed tool works) and normal-operation (a harmless
+        request that travels the dependency chain). Example:
       </p>
       <pre className="file">{JSON.stringify(READINESS_EXAMPLE, null, 2)}</pre>
       {error !== null && <p className="notice notice--error">{error}</p>}
       <div className="actions">
-        <button type="button" className="button" onClick={save} disabled={token === null}>
+        <button
+          type="button"
+          className="button"
+          onClick={save}
+          disabled={token === null || missing.length > 0}
+        >
           Save target
         </button>
         {token === null && <span className="hint">Saving needs the token.</span>}
+        {missing.length > 0 && <span className="hint">Still needed: {missing.join(", ")}.</span>}
       </div>
     </div>
   );
