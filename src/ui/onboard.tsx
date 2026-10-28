@@ -206,7 +206,7 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
       if (taken !== null) return setError(taken);
       const result = await api.confirm(token ?? "", config);
       if ("refused" in result) return setError(result.reason);
-      const href = `/targets/${encodeURIComponent(result.stored.id)}`;
+      const href = `/targets/${encodeURIComponent(result.stored.id)}/build`;
       if (result.notes.length === 0) router.push(href);
       else setSaved({ id: result.stored.id, notes: result.notes });
     } catch (caught) {
@@ -262,7 +262,7 @@ function SavedNotes({ saved }: { saved: { id: string; notes: string[] } }) {
           <li key={note}>{note}</li>
         ))}
       </ul>
-      <Link href={`/targets/${encodeURIComponent(saved.id)}`}>Open the target</Link>
+      <Link href={`/targets/${encodeURIComponent(saved.id)}/build`}>Open the Build page</Link>
     </div>
   );
 }

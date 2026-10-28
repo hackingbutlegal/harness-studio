@@ -1,6 +1,7 @@
 /** Browser client for the Harness Studio JSON API. Types come from the server modules. */
 import type {
   BaselineResult,
+  BuildPlanResult,
   ConfirmResult,
   EvaluateResult,
   LabResult,
@@ -8,6 +9,7 @@ import type {
 } from "@/lib/api/handlers";
 import type { EvaluateAllResult, FileView, TargetListItem, TargetView } from "@/lib/api/views";
 import type { LabAction } from "@/lib/api/lab";
+import type { BuildView } from "@/lib/build/view";
 import type { ModelAlias } from "@/lib/agent/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { ApplyResult } from "@/lib/generation/apply";
@@ -77,6 +79,7 @@ function targetPath(id: string): string {
 export const api = {
   targets: () => get<TargetListItem[]>("/api/targets"),
   target: (id: string) => get<TargetView>(targetPath(id)),
+  buildView: (id: string) => get<BuildView>(`${targetPath(id)}/build`),
   file: (id: string, path: string) =>
     get<FileView>(`${targetPath(id)}/file?path=${encodeURIComponent(path)}`),
   detect: (repoPath: string) => post<DraftConfig>("/api/onboard", { repoPath }, null),
@@ -86,6 +89,10 @@ export const api = {
     post<PlanResult>("/api/plan", { targetId, component }, token),
   apply: (token: string, targetId: string, planId: string) =>
     post<ApplyResult>("/api/apply", { targetId, planId }, token),
+  buildPlan: (token: string, targetId: string, components: string[]) =>
+    post<BuildPlanResult>("/api/build/plan", { targetId, components }, token),
+  buildApply: (token: string, targetId: string, planId: string) =>
+    post<ApplyResult>("/api/build/apply", { targetId, planId }, token),
   evaluate: (token: string, targetId: string, component: string) =>
     post<EvaluateResult>("/api/evaluate", { targetId, component }, token),
   evaluateAll: (token: string, targetId: string) =>
