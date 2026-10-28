@@ -91,6 +91,8 @@ function evalCtx(probes: ProbeResult[]): EvalCtx {
     adapter: scriptedAdapter(probes),
     run: shaRunner,
     readFile: readFrom(BUILT),
+    writeWorkFile: async (rel) => `/repo/.work/${rel}`,
+    now: () => new Date("2026-10-27T12:00:00.000Z"),
   };
 }
 

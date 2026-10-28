@@ -4,6 +4,10 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 import { ADAPTER_NAMES } from "@/lib/adapters/types";
+import { contextManagementConfigSchema } from "@/lib/components/context-management/config";
+import { deterministicToolsConfigSchema } from "@/lib/components/deterministic-tools/config";
+import { externalIntegrationsConfigSchema } from "@/lib/components/external-integrations/config";
+import { operationalInterfacesConfigSchema } from "@/lib/components/operational-interfaces/config";
 
 const commandRun = z.object({ command: z.string().min(1) });
 const urlRun = z
@@ -32,6 +36,16 @@ const readinessProbeSchema = z.object({
 
 const nonEmpty = z.string().min(1);
 
+/** Per-component settings; each entry drives what that component generates and runs. */
+const componentsSchema = z
+  .object({
+    "external-integrations": externalIntegrationsConfigSchema.optional(),
+    "operational-interfaces": operationalInterfacesConfigSchema.optional(),
+    "context-management": contextManagementConfigSchema.optional(),
+    "deterministic-tools": deterministicToolsConfigSchema.optional(),
+  })
+  .strict();
+
 export const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 export const targetConfigSchema = z.object({
@@ -48,10 +62,12 @@ export const targetConfigSchema = z.object({
   readiness: z.array(readinessProbeSchema),
   commandAllowlist: z.array(z.string()),
   containerEngine: z.enum(["docker", "podman"]),
+  components: componentsSchema.optional(),
 });
 
 export type TargetConfig = z.infer<typeof targetConfigSchema>;
 export type ReadinessProbe = z.infer<typeof readinessProbeSchema>;
+export type ComponentsConfig = z.infer<typeof componentsSchema>;
 
 /**
  * Validates untrusted input as a target configuration.
@@ -91,15 +107,16 @@ function stableStringify(value: unknown): string {
  *
  * Returns:
  *   Hex sha256 over a key-sorted serialization of `orchestration`, `readiness`,
- *   `commandAllowlist` and `containerEngine`.
+ *   `commandAllowlist`, `containerEngine` and, when present, `components`.
  */
 export function executionFieldsHash(cfg: TargetConfig): string {
-  const { orchestration, readiness, commandAllowlist, containerEngine } = cfg;
+  const { orchestration, readiness, commandAllowlist, containerEngine, components } = cfg;
   const serialized = stableStringify({
     orchestration,
     readiness,
     commandAllowlist,
     containerEngine,
+    ...(components === undefined ? {} : { components }),
   });
   return createHash("sha256").update(serialized).digest("hex");
 }

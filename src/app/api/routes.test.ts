@@ -5,11 +5,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { POST as applyPost } from "@/app/api/apply/route";
+import { POST as evaluateAllPost } from "@/app/api/evaluate-all/route";
 import { POST as evaluatePost } from "@/app/api/evaluate/route";
 import { GET as jobGet, POST as jobPost } from "@/app/api/jobs/[id]/route";
 import { POST as labPost } from "@/app/api/lab/route";
 import { POST as onboardPost } from "@/app/api/onboard/route";
 import { POST as planPost } from "@/app/api/plan/route";
+import { GET as fileGet } from "@/app/api/targets/[id]/file/route";
+import { GET as targetGet } from "@/app/api/targets/[id]/route";
+import { GET as targetsGet } from "@/app/api/targets/route";
 import { startJob, waitForJob } from "@/lib/jobs/job-runner";
 import { getSessionToken } from "@/lib/safety/auth";
 
@@ -43,6 +47,7 @@ describe("write and run routes without the token", () => {
     ["apply", () => applyPost(post({ targetId: "t", planId: "p" }))],
     ["lab", () => labPost(post({ targetId: "t", action: "status" }))],
     ["evaluate", () => evaluatePost(post({ targetId: "t", component: "local-validation" }))],
+    ["evaluate-all", () => evaluateAllPost(post({ targetId: "t" }))],
     ["jobs cancel", () => jobPost(post({ action: "cancel" }), ctx("j"))],
     ["onboard confirm", () => onboardPost(post({ confirm: {} }))],
   ];
@@ -80,6 +85,32 @@ describe("read routes without the token", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     expect(await res.text()).toContain("job done");
+  });
+
+  test("targets GET proceeds past auth and answers JSON", async () => {
+    const res = await targetsGet(
+      new Request("http://127.0.0.1:3000/api/targets", { headers: LOOPBACK }),
+    );
+    expect(res.status).toBe(200);
+    expect(Array.isArray(await res.json())).toBe(true);
+  });
+
+  test("target and file GETs are 404 for an unknown target", async () => {
+    const id = "no-such-target-for-route-test";
+    const req = new Request("http://127.0.0.1:3000/api/targets/x?path=.work/a.md", {
+      headers: LOOPBACK,
+    });
+    expect((await targetGet(req, ctx(id))).status).toBe(404);
+    expect((await fileGet(req, ctx(id))).status).toBe(404);
+  });
+
+  test.each([
+    ["targets", () => targetsGet],
+    ["target", () => (req: Request) => targetGet(req, ctx("t"))],
+  ] as const)("%s GET with a foreign Origin is 401", async (_name, get) => {
+    const headers = { ...LOOPBACK, origin: "https://evil.example" };
+    const res = await get()(new Request("http://127.0.0.1:3000/api/targets", { headers }));
+    expect(res.status).toBe(401);
   });
 
   test("jobs GET with a foreign Origin is 401", async () => {

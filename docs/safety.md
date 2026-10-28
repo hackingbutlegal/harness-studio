@@ -14,6 +14,11 @@ UI:
   refused) and, if present, a loopback `Origin`. Read calls reject a non-loopback `Host` or
   `Origin` when either is sent, and allow a request with no `Host`. This blocks cross-site
   pages and DNS rebinding while plain `curl` still works.
+- **Token in the UI.** The startup link carries the token in the URL fragment (`#token=`),
+  which browsers do not send to the server. The page stores it in `sessionStorage` for that
+  tab only and removes it from the address bar. Read-tier views serve the target's config,
+  results and `.work/` files to any local caller that passes the `Host` and `Origin` checks,
+  the same files a local process could read directly.
 - **JSON content-type gate.** Every POST must be `application/json` (415 otherwise), so a
   cross-site page cannot send a body as a simple request without a preflight.
 - **App-owned execution config.** Everything that decides what runs (adapter, handle,
@@ -29,6 +34,21 @@ UI:
   through a symlink. These writes go to a fresh temp file (`<path>.<pid>.<uuid>.tmp`, opened
   exclusively) and are renamed into place. `.work/` is created component by component with
   `lstat`, refusing any symlinked part.
+- **Results the app wrote.** When the app writes `.work/results/<component>.json` it stores
+  the file's SHA-256 in `~/.harness-studio/targets/<id>.results.json`. The dashboard and the
+  panel show a result only when the file still has that hash and names its own component; a
+  file the target planted or edited is shown as not written by this app. An evaluation that
+  throws is recorded as `not-established` with the error, so an older result never stays
+  current.
+- **`.work/` paths refuse symlinks.** Evidence writes, the report, result reads and the
+  file view walk every part of the path under the repo with `lstat` and refuse a symlink at
+  any level, so a committed `.work/x -> ../.git` link is not followed even though it stays
+  inside the repo.
+- **Commands you configure run with the repo's tools.** Probe, recipe and filter commands
+  run in the target repo with `core.fsmonitor` forced off, but `git` still honors the rest
+  of the repo's config (for example `diff.external`), and a command naming a repo file (such
+  as `./gradlew` or `make`) runs that file. Configure only commands you would run by hand in
+  that checkout.
 - **Other `.work/` writes.** Job and result files are written atomically after the `.work/`
   directory has been checked. The compose override `.work/compose-override.<runId>.yml` is a
   plain write with no temp file or symlink check; its random run id in the file name is the

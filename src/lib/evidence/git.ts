@@ -14,6 +14,17 @@ export interface RunOptions {
 /** The single process boundary: runs a command without a shell and never throws. */
 export type Runner = (cmd: string, args: string[], opts?: RunOptions) => Promise<RunResult>;
 
+/**
+ * `env` assignments that force `core.fsmonitor` off for any git a child process runs in the
+ * target repo, the same guard the studio's own git calls use. Prefix an argv with
+ * `["env", ...GIT_GUARD_ENV]`, so no shell is involved.
+ */
+export const GIT_GUARD_ENV = [
+  "GIT_CONFIG_COUNT=1",
+  "GIT_CONFIG_KEY_0=core.fsmonitor",
+  "GIT_CONFIG_VALUE_0=false",
+];
+
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const SHA_PATTERN = /^[0-9a-f]{40}$/;

@@ -1,3 +1,5 @@
+import { Home } from "@/ui/home";
+
 export default function HomePage() {
-  return <main>Harness Studio</main>;
+  return <Home />;
 }

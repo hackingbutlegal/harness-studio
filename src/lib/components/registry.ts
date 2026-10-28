@@ -1,13 +1,30 @@
+import { contextManagement } from "@/lib/components/context-management";
+import { deterministicTools } from "@/lib/components/deterministic-tools";
+import { externalIntegrations } from "@/lib/components/external-integrations";
 import { localValidation } from "@/lib/components/local-validation";
+import { operationalInterfaces } from "@/lib/components/operational-interfaces";
 import type { Component } from "@/lib/components/types";
 
-export const COMPONENT_NAMES = ["local-validation"] as const;
+/** Registered component names, in the order the dashboard and the report list them. */
+export const COMPONENT_NAMES = [
+  "local-validation",
+  "external-integrations",
+  "operational-interfaces",
+  "context-management",
+  "deterministic-tools",
+] as const;
 
-const COMPONENTS: Record<(typeof COMPONENT_NAMES)[number], Component> = {
+export type ComponentName = (typeof COMPONENT_NAMES)[number];
+
+const COMPONENTS: Record<ComponentName, Component> = {
   "local-validation": localValidation,
+  "external-integrations": externalIntegrations,
+  "operational-interfaces": operationalInterfaces,
+  "context-management": contextManagement,
+  "deterministic-tools": deterministicTools,
 };
 
-function isComponentName(name: string): name is (typeof COMPONENT_NAMES)[number] {
+function isComponentName(name: string): name is ComponentName {
   return (COMPONENT_NAMES as readonly string[]).includes(name);
 }
 
@@ -28,4 +45,9 @@ export function getComponent(name: string): Component {
     throw new Error(`unknown component "${name}"; expected one of: ${COMPONENT_NAMES.join(", ")}`);
   }
   return COMPONENTS[name];
+}
+
+/** Returns every registered component in `COMPONENT_NAMES` order. */
+export function listComponents(): Component[] {
+  return COMPONENT_NAMES.map((name) => COMPONENTS[name]);
 }

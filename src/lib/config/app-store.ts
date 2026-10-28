@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -17,6 +17,8 @@ export interface AppStorePaths {
   allowlistPath: string;
   /** Record of the lab run this app started for the target. */
   labRunPath: string;
+  /** SHA-256 of each result file this app wrote, keyed by component. */
+  resultHashesPath: string;
 }
 
 /**
@@ -40,7 +42,31 @@ export function appStorePaths(targetId: string, root: string = homedir()): AppSt
     configPath: join(dir, `${targetId}.json`),
     allowlistPath: join(dir, `${targetId}.allowlist.json`),
     labRunPath: join(dir, `${targetId}.lab-run.json`),
+    resultHashesPath: join(dir, `${targetId}.results.json`),
   };
+}
+
+/**
+ * Lists the ids of every stored target config, sorted.
+ *
+ * Returns:
+ *   Ids whose `<id>.json` sits in the store; an absent store is an empty list.
+ */
+export async function listTargetIds(root: string = homedir()): Promise<string[]> {
+  const dir = join(root, ".harness-studio", "targets");
+  let names: string[];
+  try {
+    // The path is a per-user store chosen at runtime, not a project file to trace.
+    names = await readdir(/*turbopackIgnore: true*/ dir);
+  } catch (error) {
+    if (isMissing(error)) return [];
+    throw new Error(`Cannot list target configs in ${dir}`, { cause: error });
+  }
+  return names
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => name.slice(0, -".json".length))
+    .filter((id) => TARGET_ID_PATTERN.test(id))
+    .toSorted();
 }
 
 async function writeJson(path: string, value: unknown): Promise<void> {
@@ -156,4 +182,61 @@ export async function writeRunRecord(
 export async function removeRunRecord(targetId: string, root: string = homedir()): Promise<void> {
   const { labRunPath } = appStorePaths(targetId, root);
   await rm(labRunPath, { force: true });
+}
+
+const resultHashesSchema = z.record(
+  z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+  z.string().regex(/^[0-9a-f]{64}$/),
+);
+
+/**
+ * Reads the hashes of the result files this app wrote for a target.
+ *
+ * Returns:
+ *   Component name to SHA-256 hex; an absent file is an empty record.
+ *
+ * Throws:
+ *   Error naming the file if it is unreadable, not JSON, or malformed.
+ */
+export async function readResultHashes(
+  targetId: string,
+  root: string = homedir(),
+): Promise<Record<string, string>> {
+  const { resultHashesPath } = appStorePaths(targetId, root);
+  let text: string;
+  try {
+    // The path is a per-user store chosen at runtime, not a project file to trace.
+    text = await readFile(/*turbopackIgnore: true*/ resultHashesPath, "utf8");
+  } catch (error) {
+    if (isMissing(error)) return {};
+    throw new Error(`Cannot read result hashes at ${resultHashesPath}`, { cause: error });
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Invalid JSON in result hashes at ${resultHashesPath}; delete it to reset`, {
+      cause: error,
+    });
+  }
+  const parsed = resultHashesSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid result hashes at ${resultHashesPath}: ${z.prettifyError(parsed.error)}; ` +
+        "delete it to reset",
+    );
+  }
+  return parsed.data;
+}
+
+/** Records the hash of the result file just written for one component. */
+export async function writeResultHash(
+  targetId: string,
+  component: string,
+  hash: string,
+  root: string = homedir(),
+): Promise<void> {
+  const { resultHashesPath } = appStorePaths(targetId, root);
+  const hashes = await readResultHashes(targetId, root);
+  await writeJson(resultHashesPath, resultHashesSchema.parse({ ...hashes, [component]: hash }));
 }

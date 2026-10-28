@@ -7,23 +7,33 @@
  * than throwing. An invalid body throws `BadRequestError`; a library failure throws `Error`.
  */
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { z } from "zod";
 
 import { BadRequestError, parseBody } from "@/lib/api/errors";
 import { excludeWorkDir } from "@/lib/api/git-exclude";
 import { LAB_ACTIONS, runLab } from "@/lib/api/lab";
-import { ensureRepoDir, readRepoFile, writeRepoFile } from "@/lib/api/repo-fs";
+import {
+  assertNoSymlinkParts,
+  ensureRepoDir,
+  readRepoFile,
+  workRelPath,
+  writeRepoFile,
+} from "@/lib/api/repo-fs";
 import { composeHandle } from "@/lib/adapters/compose-adapter";
 import { getAdapter } from "@/lib/adapters/registry";
 import type { Adapter, StatusResult } from "@/lib/adapters/types";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
+import type { Component, EvalCtx } from "@/lib/components/types";
 import {
+  listTargetIds,
   readAuthoritativeConfig,
+  readResultHashes,
   readRunRecord,
   removeRunRecord,
   writeAuthoritativeConfig,
+  writeResultHash,
   writeRunRecord,
   type RunRecord,
 } from "@/lib/config/app-store";
@@ -32,9 +42,14 @@ import {
   targetConfigSchema,
   type TargetConfig,
 } from "@/lib/config/target-config";
-import { defaultRunner, type Runner } from "@/lib/evidence/git";
-import { renderEvidenceMarkdown, writeResult, type ResultRecord } from "@/lib/evidence/record";
-import { applyPlan, type ApplyResult, type GenerationPlan } from "@/lib/generation/apply";
+import { defaultRunner, targetRevision, type Runner } from "@/lib/evidence/git";
+import {
+  renderEvidenceMarkdown,
+  serializeResult,
+  writeResult,
+  type ResultRecord,
+} from "@/lib/evidence/record";
+import { applyPlan, sha256, type ApplyResult, type GenerationPlan } from "@/lib/generation/apply";
 import { buildDiff } from "@/lib/generation/diff";
 import { getJob, startJob } from "@/lib/jobs/job-runner";
 import { detectTarget, type DraftConfig } from "@/lib/onboarding/detect";
@@ -45,6 +60,7 @@ export interface HandlerDeps {
   run: Runner;
   getAdapter: (name: string) => Adapter;
   readConfig: (targetId: string) => Promise<TargetConfig>;
+  listTargetIds: () => Promise<string[]>;
   /**
    * Stores a confirmed config: the authoritative copy, its repo mirror and the `.work/`
    * exclude entry. Returns notes for the user (empty when nothing needs their attention).
@@ -55,7 +71,12 @@ export interface HandlerDeps {
   writeRepoFile: (repoPath: string, rel: string, content: string) => Promise<void>;
   /** Creates a repo directory without passing through a symlink; returns its path. */
   ensureRepoDir: (repoPath: string, rel: string) => Promise<string>;
+  /** Refuses a repo path any existing part of which is a symlink. */
+  assertNoSymlinkParts: (repoPath: string, rel: string) => Promise<void>;
   writeResult: (workDir: string, record: ResultRecord) => Promise<string>;
+  /** Hashes of the result files this app wrote, kept in the app store, keyed by component. */
+  readResultHashes: (targetId: string) => Promise<Record<string, string>>;
+  writeResultHash: (targetId: string, component: string, hash: string) => Promise<void>;
   readRunRecord: (targetId: string) => Promise<RunRecord | undefined>;
   writeRunRecord: (targetId: string, record: RunRecord) => Promise<void>;
   removeRunRecord: (targetId: string) => Promise<void>;
@@ -71,7 +92,6 @@ export type PlanResult =
 export type LabResult = (StatusResult & { jobId?: string }) | Refused;
 export type EvaluateResult = ResultRecord | Refused;
 
-const SETUP_RECORD_FILE = ".work/setup-record.md";
 const MIRROR_FILE = ".work/harness-studio.json";
 const PLANS_KEY = Symbol.for("harness-studio.plans");
 
@@ -143,19 +163,97 @@ function storedPlanFor(cfg: TargetConfig, planId: string): StoredPlan | Refused 
   return stored;
 }
 
+/** Builds the live-evaluation context for one target. */
+export function evalContext(deps: HandlerDeps, cfg: TargetConfig): EvalCtx {
+  const { repoPath } = cfg;
+  return {
+    cfg,
+    adapter: deps.getAdapter(cfg.orchestration.adapter),
+    run: deps.run,
+    readFile: (p) => deps.readRepoFile(repoPath, p),
+    writeWorkFile: async (rel, content) => {
+      const path = workRelPath(rel);
+      await deps.ensureRepoDir(repoPath, dirname(path));
+      await deps.writeRepoFile(repoPath, path, content);
+      return join(repoPath, path);
+    },
+    now: deps.now,
+  };
+}
+
+/**
+ * Records a result: the rendered evidence markdown at the component's `evidenceFile`, then
+ * `.work/results/<component>.json`, then that file's hash in the app store, which is how the
+ * dashboard tells a result this app wrote from one the target planted or edited.
+ *
+ * Returns:
+ *   The record; `evidencePaths` lists the result file, the component's own evidence and
+ *   the markdown file.
+ */
+export async function recordResult(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  evaluator: Component,
+  record: ResultRecord,
+): Promise<ResultRecord> {
+  await deps.ensureRepoDir(cfg.repoPath, ".work/results");
+  await deps.ensureRepoDir(cfg.repoPath, dirname(evaluator.evidenceFile));
+  const evidencePath = join(cfg.repoPath, evaluator.evidenceFile);
+  await deps.writeRepoFile(cfg.repoPath, evaluator.evidenceFile, renderEvidenceMarkdown(record));
+  const stored = { ...record, evidencePaths: [...record.evidencePaths, evidencePath] };
+  const resultPath = await deps.writeResult(join(cfg.repoPath, ".work"), stored);
+  await deps.writeResultHash(cfg.id, record.component, sha256(serializeResult(stored)));
+  return { ...stored, evidencePaths: [resultPath, ...stored.evidencePaths] };
+}
+
+/** The record kept when a component's evaluation throws, so no older result stays current. */
+async function errorRecord(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  component: string,
+  error: unknown,
+): Promise<ResultRecord> {
+  const text = error instanceof Error ? error.message : String(error);
+  return {
+    component,
+    state: "not-established",
+    observed: [],
+    interpreted: [`the live check stopped with an error inside the app: ${text}`],
+    openQuestions: ["fix the error above and run the check again"],
+    limit: "the check did not complete, so nothing was observed",
+    evidencePaths: [],
+    gap: `evaluation error: ${text}`,
+    ranAt: deps.now().toISOString(),
+    targetRevision: await targetRevision(cfg.repoPath, deps.run),
+  };
+}
+
+/**
+ * Evaluates one component live and records the result, see `recordResult`. An evaluation
+ * that throws is recorded as `not-established` with the error as its gap.
+ *
+ * Throws:
+ *   Error only when the record itself cannot be written.
+ */
+export async function evaluateAndRecord(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  evaluator: Component,
+): Promise<ResultRecord> {
+  await deps.ensureRepoDir(cfg.repoPath, ".work/results");
+  let record: ResultRecord;
+  try {
+    record = await evaluator.evaluate(evalContext(deps, cfg));
+  } catch (error) {
+    record = await errorRecord(deps, cfg, evaluator.name, error);
+  }
+  return recordResult(deps, cfg, evaluator, record);
+}
+
 async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord> {
   const { targetId, component } = parseBody(componentBody, body, "evaluate");
   const evaluator = getComponent(component);
-  const cfg = await deps.readConfig(targetId);
-  const adapter = deps.getAdapter(cfg.orchestration.adapter);
-  await deps.ensureRepoDir(cfg.repoPath, ".work/results");
-  const readFile = (p: string) => deps.readRepoFile(cfg.repoPath, p);
-  const record = await evaluator.evaluate({ cfg, adapter, run: deps.run, readFile });
-  const workDir = join(cfg.repoPath, ".work");
-  const setupPath = join(cfg.repoPath, SETUP_RECORD_FILE);
-  await deps.writeRepoFile(cfg.repoPath, SETUP_RECORD_FILE, renderEvidenceMarkdown(record));
-  const resultPath = await deps.writeResult(workDir, { ...record, evidencePaths: [setupPath] });
-  return { ...record, evidencePaths: [resultPath, setupPath] };
+  return evaluateAndRecord(deps, await deps.readConfig(targetId), evaluator);
 }
 
 /**
@@ -174,9 +272,8 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
  *     and repo path, refusing if any base file changed. A successful apply forgets the
  *     plan; a refused one keeps it.
  *   `handleLab` (run tier): `{ targetId, action }`, see `runLab`.
- *   `handleEvaluate` (run tier): `{ targetId, component }` evaluates live, writes
- *     `.work/results/<component>.json` and `.work/setup-record.md`, and returns the record
- *     with both paths as `evidencePaths`.
+ *   `handleEvaluate` (run tier): `{ targetId, component }` evaluates live and records it,
+ *     see `evaluateAndRecord`.
  *   Every handler throws a `BadRequestError` naming the route on an invalid body.
  */
 export function createHandlers(deps: HandlerDeps) {
@@ -289,12 +386,17 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     run: defaultRunner,
     getAdapter,
     readConfig: (targetId) => readAuthoritativeConfig(targetId, storeRoot),
+    listTargetIds: () => listTargetIds(storeRoot),
     writeConfig: (cfg, run) => writeConfirmedConfig(cfg, run, storeRoot),
     detect: detectTarget,
     readRepoFile,
     writeRepoFile,
     ensureRepoDir,
+    assertNoSymlinkParts,
     writeResult,
+    readResultHashes: (targetId) => readResultHashes(targetId, storeRoot),
+    writeResultHash: (targetId, component, hash) =>
+      writeResultHash(targetId, component, hash, storeRoot),
     readRunRecord: (targetId) => readRunRecord(targetId, storeRoot),
     writeRunRecord: (targetId, record) => writeRunRecord(targetId, record, storeRoot),
     removeRunRecord: (targetId) => removeRunRecord(targetId, storeRoot),
@@ -303,4 +405,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
   };
 }
 
-export const defaultHandlers: Handlers = createHandlers(createProductionDeps());
+/** The production dependencies, shared by the handlers and the read views. */
+export const defaultDeps: HandlerDeps = createProductionDeps();
+
+export const defaultHandlers: Handlers = createHandlers(defaultDeps);

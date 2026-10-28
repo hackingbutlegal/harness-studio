@@ -7,7 +7,7 @@
  */
 import type { Stats } from "node:fs";
 import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 import { writeFileAtomic } from "@/lib/fs/atomic";
 
@@ -145,4 +145,49 @@ export async function ensureRepoDir(repoPath: string, rel: string): Promise<stri
     throw refusal(repoPath, rel, `it resolves outside the repo (${real})`);
   }
   return path;
+}
+
+/**
+ * Maps a path relative to `.work/` onto its repo-relative form.
+ *
+ * Args:
+ *   rel: A path under `.work/`, for example `context/errors.raw.txt`.
+ *
+ * Returns:
+ *   The repo-relative path, for example `.work/context/errors.raw.txt`.
+ *
+ * Throws:
+ *   Error naming `rel` when it is empty, absolute, or leaves `.work/` with `..`.
+ */
+export function workRelPath(rel: string): string {
+  const normalized = posix.normalize(rel.replaceAll("\\", "/"));
+  const escapes = normalized === ".." || normalized.startsWith("../");
+  if (rel === "" || normalized === "." || isAbsolute(rel) || posix.isAbsolute(normalized)) {
+    throw new Error(`Refusing .work path ${JSON.stringify(rel)}: expected a relative file path`);
+  }
+  if (escapes) {
+    throw new Error(`Refusing .work path ${JSON.stringify(rel)}: it leaves .work/`);
+  }
+  return `.work/${normalized}`;
+}
+
+/**
+ * Refuses a repo-relative path if any existing part of it, from the repo root down, is a
+ * symlink. Missing parts are fine. Use it where a path must stay inside a directory, not
+ * just inside the repo (for example `.work/`).
+ *
+ * Throws:
+ *   Error naming `rel` when it is absolute, escapes the repo, or passes through a symlink.
+ */
+export async function assertNoSymlinkParts(repoPath: string, rel: string): Promise<void> {
+  const { root, path } = await confined(repoPath, rel);
+  let current = root;
+  for (const part of relative(root, path).split(sep)) {
+    current = join(current, part);
+    const stats = await lstatOrMissing(current);
+    if (stats === undefined) return;
+    if (stats.isSymbolicLink()) {
+      throw refusal(repoPath, rel, `${relative(root, current)} is a symlink`);
+    }
+  }
 }

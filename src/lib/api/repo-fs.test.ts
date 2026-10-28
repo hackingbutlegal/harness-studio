@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { ensureRepoDir, readRepoFile, writeRepoFile } from "@/lib/api/repo-fs";
+import { ensureRepoDir, readRepoFile, workRelPath, writeRepoFile } from "@/lib/api/repo-fs";
 
 let root: string;
 let repo: string;
@@ -133,4 +133,18 @@ describe("ensureRepoDir", () => {
   test("refuses a .. escape", async () => {
     await expect(ensureRepoDir(repo, "../outside/x")).rejects.toThrow("../outside/x");
   });
+});
+
+describe("workRelPath", () => {
+  test("prefixes a nested path with .work/ and normalizes it", () => {
+    expect(workRelPath("context/./errors.raw.txt")).toBe(".work/context/errors.raw.txt");
+    expect(workRelPath("a/b/../c.md")).toBe(".work/a/c.md");
+  });
+
+  test.each(["", ".", "/etc/passwd", "..", "../scripts/x.sh", "a/../../x", "..\\x"])(
+    "refuses %j",
+    (rel) => {
+      expect(() => workRelPath(rel)).toThrow(/Refusing \.work path/);
+    },
+  );
 });

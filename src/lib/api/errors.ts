@@ -5,6 +5,11 @@ export class BadRequestError extends Error {
   override name = "BadRequestError";
 }
 
+/** The named resource (a target id, a file) does not exist; routes answer it with 404. */
+export class NotFoundError extends Error {
+  override name = "NotFoundError";
+}
+
 /**
  * Validates a request body against a schema.
  *

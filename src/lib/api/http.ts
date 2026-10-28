@@ -1,4 +1,4 @@
-import { BadRequestError } from "@/lib/api/errors";
+import { BadRequestError, NotFoundError } from "@/lib/api/errors";
 import { authorizeRequest, type AuthResult, type AuthTier } from "@/lib/safety/auth";
 
 type TierFor = AuthTier | ((body: unknown) => AuthTier);
@@ -9,6 +9,9 @@ const JSON_CONTENT_TYPE = /^application\/json\s*(;|$)/i;
 function errorResponse(error: unknown): Response {
   if (error instanceof BadRequestError) {
     return Response.json({ error: error.message }, { status: 400 });
+  }
+  if (error instanceof NotFoundError) {
+    return Response.json({ error: error.message }, { status: 404 });
   }
   const message = error instanceof Error ? error.message : String(error);
   return Response.json({ error: message }, { status: 500 });
@@ -50,6 +53,26 @@ export async function handleJson(req: Request, tierFor: TierFor, handle: Handle)
   try {
     const result = await handle(body, auth);
     return result instanceof Response ? result : Response.json(result);
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+/**
+ * Runs one read-tier GET call: authorize, delegate, serialize.
+ *
+ * Returns:
+ *   401 `{ refused: "unauthorized", reason }` for a non-loopback `Host` or `Origin`; 400, 404
+ *   or 500 `{ error }` for a `BadRequestError`, `NotFoundError` or any other thrown error;
+ *   otherwise the handler's result as JSON with status 200.
+ */
+export async function handleRead(req: Request, handle: () => Promise<unknown>) {
+  const auth = authorizeRequest(req, "read");
+  if (!auth.ok) {
+    return Response.json({ refused: "unauthorized", reason: auth.reason }, { status: 401 });
+  }
+  try {
+    return Response.json(await handle());
   } catch (error) {
     return errorResponse(error);
   }

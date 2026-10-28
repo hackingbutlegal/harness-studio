@@ -1,0 +1,61 @@
+import type { DraftConfig } from "@/lib/onboarding/detect";
+
+const CONFIG_KEYS = [
+  "id",
+  "repoPath",
+  "label",
+  "task",
+  "agentInstructionFile",
+  "hooksFile",
+  "orchestration",
+  "containerEngine",
+  "commandAllowlist",
+  "readiness",
+] as const;
+
+/** An example readiness list shown beside the editor; the user replaces the URLs. */
+export const READINESS_EXAMPLE = [
+  {
+    kind: "reach",
+    run: { url: "http://127.0.0.1:8080/status", identityField: "service", identityEquals: "app" },
+  },
+  { kind: "tool", run: { command: "curl --version" } },
+  {
+    kind: "normal-operation",
+    run: { url: "http://127.0.0.1:8080/api/items", identityField: "status", identityEquals: "ok" },
+  },
+];
+
+/** Derives a target id slug from the repo folder name, for example `my-app`. */
+export function idFromRepoPath(repoPath: string): string {
+  const base =
+    repoPath
+      .replace(/[/\\]+$/, "")
+      .split(/[/\\]/)
+      .pop() ?? "";
+  const slug = base
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^[-_]+/, "")
+    .slice(0, 64);
+  return slug === "" ? "target" : slug;
+}
+
+/**
+ * Turns a detected draft into the config the user edits before saving: only config fields,
+ * plus an id from the folder name and empty `task`, `readiness` and `commandAllowlist` where
+ * detection left them out. Nothing is guessed beyond what detection reported.
+ */
+export function draftToConfig(draft: DraftConfig, repoPath: string): Record<string, unknown> {
+  const filled: Record<string, unknown> = {
+    id: idFromRepoPath(repoPath),
+    repoPath,
+    task: "",
+    commandAllowlist: [],
+    readiness: [],
+  };
+  for (const key of CONFIG_KEYS) {
+    const value = draft[key];
+    if (value !== undefined) filled[key] = value;
+  }
+  return Object.fromEntries(CONFIG_KEYS.filter((k) => k in filled).map((k) => [k, filled[k]]));
+}

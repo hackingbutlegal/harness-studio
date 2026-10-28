@@ -1,0 +1,154 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import type { DraftConfig } from "@/lib/onboarding/detect";
+import { api, errorText } from "@/ui/api";
+import { draftToConfig, READINESS_EXAMPLE } from "@/ui/draft";
+import { useToken } from "@/ui/token-context";
+
+function DraftNotes({ draft }: { draft: DraftConfig }) {
+  return (
+    <div className="field">
+      <h3>What detection found</h3>
+      {draft.ambiguities.length > 0 ? (
+        <ul>
+          {draft.ambiguities.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>Nothing uncertain. Still read the settings before saving.</p>
+      )}
+      <p className="hint">
+        Run methods seen: {draft.candidates.map((c) => c.kind).join(", ") || "none"}
+      </p>
+    </div>
+  );
+}
+
+/** Refuses to replace a stored target: confirm overwrites by id, and ids come from folders. */
+async function takenIdMessage(config: Record<string, unknown>): Promise<string | null> {
+  const existing = (await api.targets()).find((t) => t.id === config["id"]);
+  if (existing === undefined) return null;
+  return (
+    `Target id ${existing.id} is already used by ${existing.repoPath ?? "another target"}. ` +
+    "Change the id to save a new target, or edit that target from its own page."
+  );
+}
+
+function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }) {
+  const { token } = useToken();
+  const router = useRouter();
+  const [text, setText] = useState(() => JSON.stringify(draftToConfig(draft, repoPath), null, 2));
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ id: string; notes: string[] } | null>(null);
+  const save = async () => {
+    setError(null);
+    try {
+      const config = JSON.parse(text) as Record<string, unknown>;
+      const taken = await takenIdMessage(config);
+      if (taken !== null) return setError(taken);
+      const result = await api.confirm(token ?? "", config);
+      if ("refused" in result) return setError(result.reason);
+      const href = `/targets/${encodeURIComponent(result.stored.id)}`;
+      if (result.notes.length === 0) router.push(href);
+      else setSaved({ id: result.stored.id, notes: result.notes });
+    } catch (caught) {
+      setError(errorText(caught));
+    }
+  };
+  if (saved !== null) return <SavedNotes saved={saved} />;
+  return (
+    <div className="field">
+      <DraftNotes draft={draft} />
+      <label htmlFor="draft-config">Settings to save</label>
+      <textarea
+        id="draft-config"
+        className="textarea"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        spellCheck={false}
+      />
+      <p className="hint">
+        Fill in task and readiness. Readiness takes three probes: reach (the app answers), tool (a
+        needed tool works) and normal-operation (a harmless request that travels the dependency
+        chain). Example:
+      </p>
+      <pre className="file">{JSON.stringify(READINESS_EXAMPLE, null, 2)}</pre>
+      {error !== null && <p className="notice notice--error">{error}</p>}
+      <div className="actions">
+        <button type="button" className="button" onClick={save} disabled={token === null}>
+          Save target
+        </button>
+        {token === null && <span className="hint">Saving needs the token.</span>}
+      </div>
+    </div>
+  );
+}
+
+function SavedNotes({ saved }: { saved: { id: string; notes: string[] } }) {
+  return (
+    <div className="field">
+      <p>Target saved. Before you continue:</p>
+      <ul>
+        {saved.notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+      <Link href={`/targets/${encodeURIComponent(saved.id)}`}>Open the target</Link>
+    </div>
+  );
+}
+
+/** Points the studio at a repo: detect a draft, edit it, save it as a target. */
+export function Onboard() {
+  const [repoPath, setRepoPath] = useState("");
+  const [draft, setDraft] = useState<{ run: number; repoPath: string; draft: DraftConfig } | null>(
+    null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const detect = async () => {
+    setError(null);
+    try {
+      const detected = await api.detect(repoPath);
+      setDraft((prev) => ({ run: (prev?.run ?? 0) + 1, repoPath, draft: detected }));
+    } catch (caught) {
+      setError(errorText(caught));
+    }
+  };
+  return (
+    <section className="sheet" aria-labelledby="onboard-heading">
+      <h2 id="onboard-heading">Onboard a repo</h2>
+      <form
+        className="field"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void detect();
+        }}
+      >
+        <label htmlFor="repo-path">Absolute path to the target repo</label>
+        <div className="actions">
+          <input
+            id="repo-path"
+            className="input input--mono"
+            value={repoPath}
+            onChange={(event) => setRepoPath(event.target.value)}
+            placeholder="/Users/you/code/app"
+            size={48}
+          />
+          <button type="submit" className="button" disabled={repoPath.trim() === ""}>
+            Detect settings
+          </button>
+        </div>
+        <p className="hint">Detection only reads the repo. Nothing is written until you save.</p>
+      </form>
+      {error !== null && <p className="notice notice--error">{error}</p>}
+      {draft !== null && (
+        <SaveDraft key={draft.run} draft={draft.draft} repoPath={draft.repoPath} />
+      )}
+    </section>
+  );
+}
