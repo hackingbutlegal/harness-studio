@@ -5,6 +5,7 @@ import type { HandlerDeps, Refused } from "@/lib/api/handlers";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { busyMap, runningJob, startTracked } from "@/lib/jobs/tracked";
 import { indexJob } from "@/lib/settings-proposal/code-graph/index-job";
+import { proposalBusy } from "@/lib/settings-proposal/run";
 
 export const CODE_GRAPH_JOB_KIND = "code-graph-index";
 
@@ -35,6 +36,13 @@ export async function runCodeGraphIndex(
     return {
       refused: cfg.id,
       reason: `code graph job ${running} is still running; wait for it to finish`,
+    };
+  }
+  const proposal = proposalBusy(deps, cfg.id);
+  if (proposal !== undefined) {
+    return {
+      refused: cfg.id,
+      reason: `settings proposal job ${proposal} is still running; wait for it to finish`,
     };
   }
   await deps.ensureRepoDir(cfg.repoPath, ".work/jobs");

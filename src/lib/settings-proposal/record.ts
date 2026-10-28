@@ -22,7 +22,7 @@ export function recordFile(name: ComponentName): string {
 
 /** The key the record's hash is stored under in `<id>.results.json`. */
 export function hashKey(name: ComponentName): string {
-  return `settings-proposal/${name}`;
+  return `settings-proposal-${name}`;
 }
 
 const pointerMap = z.record(z.string(), z.string());

@@ -15,6 +15,8 @@ import { GET as jobGet, POST as jobPost } from "@/app/api/jobs/[id]/route";
 import { POST as labPost } from "@/app/api/lab/route";
 import { POST as onboardPost } from "@/app/api/onboard/route";
 import { POST as planPost } from "@/app/api/plan/route";
+import { POST as settingsProposalPost } from "@/app/api/settings-proposal/route";
+import { GET as proposalPromptGet } from "@/app/api/targets/[id]/settings-proposal-prompt/route";
 import { GET as buildGet } from "@/app/api/targets/[id]/build/route";
 import { GET as fileGet } from "@/app/api/targets/[id]/file/route";
 import { GET as targetGet } from "@/app/api/targets/[id]/route";
@@ -56,6 +58,7 @@ describe("write and run routes without the token", () => {
     ["evaluate", () => evaluatePost(post({ targetId: "t", component: "local-validation" }))],
     ["evaluate-all", () => evaluateAllPost(post({ targetId: "t" }))],
     ["baseline", () => baselinePost(post({ targetId: "t", action: "capture" }))],
+    ["settings-proposal", () => settingsProposalPost(post({ targetId: "t", component: "hooks" }))],
     ["code-graph", () => codeGraphPost(post({ targetId: "t" }))],
     ["jobs cancel", () => jobPost(post({ action: "cancel" }), ctx("j"))],
     ["onboard confirm", () => onboardPost(post({ confirm: {} }))],
@@ -112,6 +115,24 @@ describe("read routes without the token", () => {
     expect((await targetGet(req, ctx(id))).status).toBe(404);
     expect((await fileGet(req, ctx(id))).status).toBe(404);
     expect((await buildGet(req, ctx(id))).status).toBe(404);
+  });
+
+  test("the proposal prompt GET is 400 for an unknown component, 404 for an unknown target", async () => {
+    const id = "no-such-target-for-route-test";
+    const bad = new Request(
+      "http://127.0.0.1:3000/api/targets/x/settings-proposal-prompt?component=nope",
+      {
+        headers: LOOPBACK,
+      },
+    );
+    expect((await proposalPromptGet(bad, ctx(id))).status).toBe(400);
+    const ok = new Request(
+      "http://127.0.0.1:3000/api/targets/x/settings-proposal-prompt?component=hooks",
+      {
+        headers: LOOPBACK,
+      },
+    );
+    expect((await proposalPromptGet(ok, ctx(id))).status).toBe(404);
   });
 
   test.each([

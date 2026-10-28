@@ -24,7 +24,7 @@ export interface ProposalPromptInput {
 export const PROPOSAL_TOOLS = SURVEY_TOOLS;
 
 /** Longest code graph summary the prompt carries, in characters. */
-export const CODE_GRAPH_MAX_CHARS = 800;
+export { CODE_GRAPH_MAX_CHARS } from "@/lib/settings-proposal/code-graph/query";
 
 const UNTRUSTED_CONTENT =
   "You can only read files: Read, Glob and Grep. No command can be run and no network can " +

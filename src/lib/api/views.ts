@@ -16,7 +16,7 @@ import { readStoredBaseline, type StoredBaseline } from "@/lib/baseline/read";
 import { BASELINE_DIR, BASELINE_FILE } from "@/lib/baseline/record";
 import { DEFAULT_BASELINE_BUDGET_USD, MAX_BASELINE_BUDGET_USD } from "@/lib/baseline/run";
 import { recommend } from "@/lib/build/recommend";
-import { listComponents } from "@/lib/components/registry";
+import { listComponents, type ComponentName } from "@/lib/components/registry";
 import type { Component, Decision, GenCtx, Proposal } from "@/lib/components/types";
 import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
@@ -30,6 +30,8 @@ import {
   type SummaryEntry,
 } from "@/lib/report/summary";
 import { codeGraphView, type CodeGraphView } from "@/lib/settings-proposal/code-graph/status";
+import { readProposalRecord } from "@/lib/settings-proposal/read";
+import type { ProposalRecord } from "@/lib/settings-proposal/record";
 
 /** Largest `.work/` file the file view returns, in characters. */
 export const MAX_FILE_CHARS = 256 * 1024;
@@ -58,6 +60,10 @@ export interface ComponentView {
   decisions: Decision[];
   /** Proposed settings for this repo with the source of each value; none when `settings` is undefined. */
   proposal: Proposal;
+  /** The verified record of the last Claude settings proposal; null when none or untrusted. */
+  agentProposal: ProposalRecord | null;
+  /** Why a proposal file on disk is not shown. */
+  agentProposalError?: string;
 }
 
 /** The preserved baseline, its latest comparison, and what a new capture may use. */
@@ -126,6 +132,19 @@ export function decisionsOf(component: Component): Decision[] {
   } catch {
     return [];
   }
+}
+
+/** The verified Claude proposal record for a component, shaped for a view. */
+export async function agentProposalOf(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  name: ComponentName,
+): Promise<{ agentProposal: ProposalRecord | null; agentProposalError?: string }> {
+  const stored = await readProposalRecord(deps, cfg, name);
+  return {
+    agentProposal: stored.record,
+    ...(stored.error === undefined ? {} : { agentProposalError: stored.error }),
+  };
 }
 
 /** The component's proposed settings for `cfg`; empty when it has none or throws. */
@@ -261,6 +280,7 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
       evidenceFiles: evidenceFiles(cfg.repoPath, stored.result),
       decisions: decisionsOf(component),
       proposal: proposalOf(component, cfg),
+      ...(await agentProposalOf(deps, cfg, component.name as ComponentName)),
     });
   }
   const entries: SummaryEntry[] = components.map((c) => ({
