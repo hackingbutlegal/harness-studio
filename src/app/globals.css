@@ -220,6 +220,20 @@ pre,
   font-weight: 700;
 }
 
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.examples .button {
+  font-weight: 400;
+  text-align: left;
+}
+
 .choices {
   display: grid;
   gap: var(--space-2);
