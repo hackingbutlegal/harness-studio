@@ -18,6 +18,7 @@ Part of the [Harness Studio](../README.md) documentation.
 | `POST /api/baseline`                                       | run        | `{ targetId, action, model?, maxBudgetUsd? }` | `{ jobId, detail }` or a refusal                               |
 | `POST /api/code-graph`                                     | run        | `{ targetId }`                                | `{ jobId, detail }` or a refusal                               |
 | `POST /api/settings-proposal`                              | run        | `{ targetId, component }`                     | `{ jobId, detail }` or a refusal                               |
+| `POST /api/auto-build`                                     | run        | `{ targetId, model? }`                        | `{ jobId, detail }` or a refusal                               |
 | `GET /api/jobs/:id`, `POST /api/jobs/:id`                  | read / run | `{ action: "cancel" }` for POST               | Server-sent events; cancel result                              |
 | `GET /api/targets`                                         | read       |                                               | `[{ id, label, repoPath, task }]`, or `{ id, error }` items    |
 | `GET /api/targets/:id`                                     | read       |                                               | `{ config, components, summary, baseline, claude, codeGraph }` |
@@ -83,6 +84,18 @@ unavailable. A run that returns no usable settings still leaves a record with
 `settings: null` and `note`. The prompt route returns the copy variant of the same prompt
 for the user's own Claude Code session; it queries an existing index and never indexes.
 `component` other than a known name is a 400.
+
+**Automated build** starts the `auto-build` job: it brings the code graph up to date once,
+then for every recommended component (`include` is not `no`) in build order, skipping those
+with saved settings, runs a settings proposal whose prompt also carries a capped summary of
+the settings saved so far, saves a proposal that validates through the same config path as
+confirm, leaves an invalid one as a proposal, and finally plans the files of every component
+with settings together and writes them (each path with its added and removed line counts in
+the log). `model` must sit in the `settings-proposal` band; the default is opus, with a
+per-component budget of $1 (sonnet: $0.50). Refusals: another automated build, proposal or
+index job on the target, a model outside the band, Claude Code unavailable. Cancelling stops
+before the next component and skips the file write. The target view's `autoBuild` field
+lists the models in the band and the default.
 
 **Target view** reads each component's `.work/results/<component>.json`; a result that is not
 valid JSON or not a valid record is shown as `resultError`, never trusted. `baseline` holds

@@ -201,8 +201,11 @@ is read only; paste the token into the field at the top to generate or run check
    has **Propose with Claude**, a bounded read-only Claude Code run (sonnet, $0.50 cap) that
    fills the form with values tagged "proposed by Claude" and lists what it read, assumed and
    left open, and **Copy prompt** for your own Claude Code session; paste the reply back into
-   the JSON editor. Nothing is saved until you press Save settings. Saving a target lands
-   here. See [Guided build](docs/build.md).
+   the JSON editor. Nothing is saved until you press Save settings. **Build the harness with
+   Claude** (linked from the dashboard and this page) does all of it in one run: every
+   recommended component is proposed in build order with the decisions saved so far in its
+   prompt, valid proposals are saved, and the files are written, with a live log; you then
+   tweak on this page. Saving a target lands here. See [Guided build](docs/build.md).
 3. **Dashboard.** A target's page opens with the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of
    every built component in dependency order and writes `.work/evaluation-YYYY-MM-DD.md`.

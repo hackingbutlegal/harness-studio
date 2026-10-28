@@ -31,6 +31,13 @@ on the clipboard (or shows it) for your own Claude Code session in the repo; pas
 reply, fences included, into "Edit as JSON". Neither saves anything: Save settings does.
 "Use the proposed settings" applies only the app's own proposals, never Claude's.
 
+`/targets/<id>/auto` is the one-button version: **Build the harness with Claude** runs every
+recommended component's proposal in build order (each prompt sees the settings saved so far),
+saves what validates, keeps what you already saved, then plans and writes the files, with a
+live log of every step. Pick the model first (opus by default; sonnet is cheaper). Components
+left as proposals show their marked fields here afterwards; the dashboard and this page link
+to it.
+
 In Local Validation's readiness list, each probe's `run` is a choice between a command and a URL; picking one swaps in that kind's fields.
 
 ## Recommendation rules
