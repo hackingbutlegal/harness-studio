@@ -14,6 +14,12 @@ export const RESULT_COMPONENTS = [
   "operational-interfaces",
   "context-management",
   "deterministic-tools",
+  "memory",
+  "hooks",
+  "telemetry",
+  "skills",
+  "model-routing",
+  "security-boundaries",
 ] as const;
 
 /** What the view prints when `.work/results/` holds no `*.json` file. */

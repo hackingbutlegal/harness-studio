@@ -182,7 +182,12 @@ describe("evaluateAll", () => {
     expect(lv?.component).toBe("local-validation");
     expect(lv?.state).toBe("blocked");
     expect(report.rows.slice(1).every((r) => !r.built && r.state === "not-established")).toBe(true);
-    expect(report.topGap?.component).toBe("local-validation");
+    expect(report.topGap).toMatchObject({
+      component: "hooks",
+      state: "not-established",
+      dependents: ["telemetry", "model-routing", "security-boundaries"],
+    });
+    expect(report.topGap?.gap).toMatch(/^not built/);
     expect(report.reportPath).toBe(join(repo, ".work", "evaluation-2026-10-27.md"));
     const md = await readFile(report.reportPath, "utf8");
     expect(md).toContain("| Local Validation | blocked |");
