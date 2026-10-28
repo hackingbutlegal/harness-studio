@@ -1,5 +1,6 @@
 import { EXAMPLE_CONFIG, type MemoryConfig } from "@/lib/components/memory/config";
 import type { Decision } from "@/lib/components/types";
+import type { TargetConfig } from "@/lib/config/target-config";
 import { allDefault } from "@/lib/components/proposal";
 import type { Proposal } from "@/lib/components/types";
 
@@ -41,7 +42,11 @@ function defaultSettings(): MemoryConfig {
   return EXAMPLE_CONFIG;
 }
 
-/** Proposes the example settings, all from defaults. */
-export function proposeSettings(): Proposal {
-  return allDefault(defaultSettings());
+/** Proposes the example settings, with the target's task as the first thread's question. */
+export function proposeSettings(cfg: TargetConfig): Proposal {
+  const base = defaultSettings();
+  if (cfg.task === "") return allDefault(base);
+  const proposal = allDefault({ ...base, seed: { ...base.seed, question: cfg.task } });
+  proposal.sources["/seed/question"] = "detected";
+  return proposal;
 }
