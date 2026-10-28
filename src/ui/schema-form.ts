@@ -1,5 +1,4 @@
-/** Where a proposed value came from. Defined here until the shared type lands. */
-export type ProposalSource = "detected" | "default";
+import type { ProposalSource } from "@/lib/components/types";
 
 export type FieldKind =
   | "text"
