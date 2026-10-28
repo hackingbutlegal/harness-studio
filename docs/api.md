@@ -20,7 +20,8 @@ Part of the [Harness Studio](../README.md) documentation.
 | `GET /api/targets/:id/file?path=.work/...` | read       | `path` must start with `.work/`               | `{ path, content, truncated }`, at most 256 KiB of text     |
 
 `component` is one of `local-validation`, `external-integrations`, `operational-interfaces`,
-`context-management` or `deterministic-tools`.
+`context-management`, `deterministic-tools`, `memory`, `hooks`, `telemetry`, `skills`,
+`model-routing` or `security-boundaries`.
 
 **Evaluate all** evaluates every built component in dependency order, lists a component that
 is not built without running it, records a component whose evaluation throws as
