@@ -63,3 +63,7 @@ Part of the [Harness Studio](../README.md) documentation.
   `query` is used (no `context` or `impact`) and its output is cut to about 800 characters.
   The dependency adds about 1.3 GB to `node_modules`. Cancelling the index job marks it
   cancelled but does not kill the running `analyze`.
+  `gitnexus query` resolves the repo through `~/.gitnexus/registry.json`; if that entry is
+  removed while `.gitnexus/` stays in the repo, queries fail with "Repository ... not found"
+  until the index is rebuilt (delete `.gitnexus/` or run `gitnexus analyze --force` yourself).
+  The proposal continues without graph context either way.

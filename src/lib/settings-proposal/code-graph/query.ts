@@ -111,15 +111,17 @@ export function renderCodeGraph(json: unknown, maxChars: number): string {
   return cutText([...lines].join("\n"), maxChars);
 }
 
-function firstLine(text: string): string | undefined {
-  return text
+/** The line that says what went wrong: an `Error:` line when there is one, else the first. */
+function errorLine(text: string): string | undefined {
+  const lines = text
     .split("\n")
     .map((line) => line.trim())
-    .find((line) => line !== "");
+    .filter((line) => line !== "");
+  return lines.find((line) => /^error\b/i.test(line)) ?? lines[0];
 }
 
 function queryFailure(concept: string, result: RunResult): string {
-  const detail = firstLine(result.stderr) ?? firstLine(result.stdout);
+  const detail = errorLine(result.stderr) ?? errorLine(result.stdout);
   const what = `gitnexus query ${JSON.stringify(concept)} exited ${result.code}`;
   return detail === undefined ? what : `${what}: ${detail}`;
 }
