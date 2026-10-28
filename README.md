@@ -184,8 +184,9 @@ is read only; paste the token into the field at the top to generate or run check
 2. **Build.** Open Build from the dashboard's "Build the harness" line, a component's "Not
    built. Open Build." link, or a component's Generate tab. It lists every component in build
    order with a recommendation (`yes`, `optional` or `no`) and the reason, a form for each
-   component's settings, and one preview and one write for the chosen components. See
-   [Guided build](docs/build.md).
+   component's settings, a one-click "Use the proposed settings" for every checked
+   component, and one preview and one write for the chosen components. Saving a target lands
+   here. See [Guided build](docs/build.md).
 3. **Dashboard.** A target's page opens with the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of
    every built component in dependency order and writes `.work/evaluation-YYYY-MM-DD.md`.

@@ -17,6 +17,12 @@ On the page you read the facts detection found, see each component with its reco
 and reason, answer its decisions in a form, then preview the chosen components together and
 write them. It uses the routes under [The combined plan](#the-combined-plan).
 
+Every checked component needs saved settings before Preview is enabled. "Use the proposed
+settings for N components" saves each checked component's proposal as its settings in one
+confirm, so a first harness takes one click before Preview; open a row to change a value
+afterwards. The proposal is the same one the row's form starts from, with each field tagged
+"detected in the repo" or "default".
+
 ## Recommendation rules
 
 The Build page lists every component in build order, so a component always comes after the
