@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
+import { DEFAULT_DENY_PATTERNS } from "@/lib/components/hooks/config";
 import { hookScript, scriptPath, shellQuote } from "@/lib/components/hooks/script";
 import type { Settings } from "@/lib/components/hooks/settings";
 
@@ -30,6 +31,33 @@ const bashCall = (command: string) =>
 function control(denyPatterns: string[]): Settings {
   return { job: "control", denyPatterns, probeCommand: "sudo true" };
 }
+
+describe("control script with the default deny patterns", () => {
+  const settings = control([...DEFAULT_DENY_PATTERNS]);
+
+  test.each([
+    "rm -rf d",
+    "rm -fr d",
+    "rm -Rf d",
+    "rm -r -f d",
+    "rm -f -r d",
+    "rm --recursive --force d",
+    "rm --force --recursive d",
+    "git push origin main",
+    "git -C . push",
+    "git --no-pager push",
+    "cd x && git push",
+  ])("denies %s", async (command) => {
+    expect((await runScript(settings, await tmp(), bashCall(command))).code).toBe(2);
+  });
+
+  test.each(["echo rm", "rmdir d", "rm -r d", "rm -f d", "git pull", "git commit -m 'fix push'"])(
+    "allows %s",
+    async (command) => {
+      expect((await runScript(settings, await tmp(), bashCall(command))).code).toBe(0);
+    },
+  );
+});
 
 describe("control script", () => {
   const settings = control([String.raw`\bsudo\b`, String.raw`\bgit\s+push\b`]);

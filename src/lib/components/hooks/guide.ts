@@ -24,7 +24,9 @@ export function decisions(): readonly Decision[] {
       question: "Control: which Bash commands are denied?",
       why:
         "Each pattern is a regular expression tested against the whole command. A deny list is " +
-        "a floor, not a sandbox: it misses what it does not name.",
+        "a floor, not a sandbox: it misses what it does not name, and it reads only the command " +
+        "text, so an encoded command or one wrapped in an interpreter (base64 piped to sh, " +
+        "python -c, a script file) gets through.",
       default: DEFAULT_DENY_PATTERNS.join("  "),
     },
     {
