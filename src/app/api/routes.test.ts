@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { POST as applyPost } from "@/app/api/apply/route";
+import { POST as buildApplyPost } from "@/app/api/build/apply/route";
+import { POST as buildPlanPost } from "@/app/api/build/plan/route";
 import { POST as baselinePost } from "@/app/api/baseline/route";
 import { POST as evaluateAllPost } from "@/app/api/evaluate-all/route";
 import { POST as evaluatePost } from "@/app/api/evaluate/route";
@@ -46,6 +48,8 @@ describe("write and run routes without the token", () => {
   const cases: [string, () => Promise<Response>][] = [
     ["plan", () => planPost(post({ targetId: "t", component: "local-validation" }))],
     ["apply", () => applyPost(post({ targetId: "t", planId: "p" }))],
+    ["build plan", () => buildPlanPost(post({ targetId: "t", components: ["hooks"] }))],
+    ["build apply", () => buildApplyPost(post({ targetId: "t", planId: "p" }))],
     ["lab", () => labPost(post({ targetId: "t", action: "status" }))],
     ["evaluate", () => evaluatePost(post({ targetId: "t", component: "local-validation" }))],
     ["evaluate-all", () => evaluateAllPost(post({ targetId: "t" }))],

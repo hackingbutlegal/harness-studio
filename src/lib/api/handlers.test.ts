@@ -8,7 +8,9 @@ import { BadRequestError, NotFoundError } from "@/lib/api/errors";
 import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
 import { assertNoSymlinkParts, ensureRepoDir } from "@/lib/api/repo-fs";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
+import { EXAMPLE_CONFIG as HOOKS_EXAMPLE } from "@/lib/components/hooks/config";
 import { localValidation } from "@/lib/components/local-validation";
+import { EXAMPLE_CONFIG as TELEMETRY_EXAMPLE } from "@/lib/components/telemetry/config";
 import type { RunRecord } from "@/lib/config/app-store";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
@@ -800,5 +802,60 @@ describe("production writeConfig: .work/ git exclude refusals", () => {
     expect(await readFile(join(store, ".harness-studio", "targets", "t.json"), "utf8")).toContain(
       '"id": "t"',
     );
+  });
+});
+
+describe("handleBuildPlan and handleBuildApply", () => {
+  const buildComponents = { hooks: HOOKS_EXAMPLE, telemetry: TELEMETRY_EXAMPLE };
+  const buildBody = { targetId: "t", components: ["hooks", "telemetry"] };
+
+  beforeEach(() => {
+    configs.set("t", { ...cfgFor("t"), components: buildComponents });
+  });
+
+  async function plannedBuild(handlers: Handlers) {
+    const res = await handlers.handleBuildPlan(buildBody, OK);
+    if ("refused" in res) throw new Error(`build plan refused: ${res.reason}`);
+    return res;
+  }
+
+  test("plans both components, then applies them in one write", async () => {
+    const handlers = h();
+    const plan = await plannedBuild(handlers);
+    expect(plan.components.map((c) => c.component)).toEqual(["hooks", "telemetry"]);
+    expect(plan.diffs["CLAUDE.md"]).toContain("harness-studio:telemetry");
+    expect(repoFile("t", "CLAUDE.md")).toBeUndefined();
+
+    const res = await handlers.handleBuildApply({ targetId: "t", planId: plan.id }, OK);
+    expect(res).toEqual({ applied: expect.arrayContaining(["CLAUDE.md"]) });
+    expect(repoFile("t", "CLAUDE.md")).toContain("harness-studio:hooks");
+  });
+
+  test("a file edited after the preview refuses the whole build and writes nothing", async () => {
+    setRepoFile("t", "CLAUDE.md", "# Base\n");
+    const handlers = h();
+    const plan = await plannedBuild(handlers);
+    setRepoFile("t", "CLAUDE.md", "# Edited meanwhile\n");
+    const res = await handlers.handleBuildApply({ targetId: "t", planId: plan.id }, OK);
+    expect(res).toEqual({ refused: "CLAUDE.md", reason: expect.stringContaining("CLAUDE.md") });
+    expect(repoFile("t", "CLAUDE.md")).toBe("# Edited meanwhile\n");
+    expect(repoFile("t", ".claude/settings.json")).toBeUndefined();
+  });
+
+  test("unauthorized plan and apply are refused", async () => {
+    const handlers = h();
+    const expected = { refused: "unauthorized", reason: "no token" };
+    expect(await handlers.handleBuildPlan(buildBody, DENIED)).toEqual(expected);
+    expect(await handlers.handleBuildApply(validApplyBody(), DENIED)).toEqual(expected);
+  });
+
+  test("an unknown component name is a bad request", async () => {
+    const body = { targetId: "t", components: ["nope"] };
+    await expect(h().handleBuildPlan(body, OK)).rejects.toBeInstanceOf(BadRequestError);
+  });
+
+  test("a component without saved settings is a bad request naming it", async () => {
+    configs.set("t", cfgFor("t"));
+    await expect(h().handleBuildPlan(buildBody, OK)).rejects.toThrow(/hooks/);
   });
 });

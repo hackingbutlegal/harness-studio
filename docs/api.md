@@ -10,6 +10,8 @@ Part of the [Harness Studio](../README.md) documentation.
 | `POST /api/onboard`                        | write      | `{ confirm, replace? }`                       | `{ stored, notes }`, or a refusal when the id is stored     |
 | `POST /api/plan`                           | write      | `{ targetId, component }`                     | The plan with a unified diff per changed path               |
 | `POST /api/apply`                          | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal                                  |
+| `POST /api/build/plan`                     | write      | `{ targetId, components }`                    | One plan for those components, with a diff per changed path |
+| `POST /api/build/apply`                    | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal for the whole build              |
 | `POST /api/lab`                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`               |
 | `POST /api/evaluate`                       | run        | `{ targetId, component }`                     | The result record                                           |
 | `POST /api/evaluate-all`                   | run        | `{ targetId }`                                | The summary, `ranAt`, `targetRevision` and `reportPath`     |
@@ -22,6 +24,16 @@ Part of the [Harness Studio](../README.md) documentation.
 `component` is one of `local-validation`, `external-integrations`, `operational-interfaces`,
 `context-management`, `deterministic-tools`, `memory`, `hooks`, `telemetry`, `skills`,
 `model-routing` or `security-boundaries`.
+
+**Build.** `POST /api/build/plan` takes `components`, a non-empty list of component names, and
+returns the same shape as `/api/plan` plus `components`: for each requested component, in
+dependency order, the paths it changes. Every requested component except `local-validation`
+needs saved settings in the target config; the first one without them is a 400 that names it.
+Components are planned in dependency order and each reads the files as the earlier ones would
+leave them, so two components that edit `CLAUDE.md` or the hooks file add to one change whose
+`before` is the file on disk. `POST /api/build/apply` applies a stored build plan exactly as
+`/api/apply` does: every base hash is checked before the first write, and one changed file
+refuses the whole build.
 
 **Evaluate all** evaluates every built component in dependency order, lists a component that
 is not built without running it, records a component whose evaluation throws as
