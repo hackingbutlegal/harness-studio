@@ -14,41 +14,45 @@ _Harness Engineering for Vulnerability Research_ workshop by Graham Helton and R
 
 ## In plain terms
 
-A building inspector does not take the builder's word that the lights work. They flip the
-switch and write down what happened. Harness Studio does that job for AI assistants helping
-with security research.
+If you're not the model, you're the harness (LangChain's phrase). For Claude Code that means
+everything you put around the model: `CLAUDE.md`, the hooks in your settings file, the scripts
+and recipes the agent runs, the skills it can load, the files it reads back as memory, the
+telemetry you keep, and which model handles which task. Most of it is edited by hand and
+checked by feel. You add a rule to `CLAUDE.md` or a deny hook and assume it holds.
 
-A common failure: the assistant reports "the app is running" when only part of it is. The app
-answers, but something behind it, such as the database that holds its data, is down, so every
-later test rests on a false start.
+Harness Studio treats the harness as something to generate and then prove. It writes eleven
+harness components into a target repo as reviewable file changes, then runs a live check for
+each one against your own Claude Code and records what it observed, kept apart from what it
+concluded. A hook is established when a real `PreToolUse` call was denied, not when the JSON
+looks right. A skill is established when `claude plugin eval` shows the Skill tool firing on
+the request it should and staying quiet on one it should not. Memory is established when a
+fresh session's stream shows it reading the evidence file.
 
-Harness Studio sets up the assistant's working environment, writes down the rules and checks
-the assistant should follow, then runs a live test to prove whether that environment really
-works. It reports what it saw, kept apart from what it concluded, not what it was told.
+The failure it is built around is "started is not working": the agent reports the target is
+up because a container exists or a health URL returned 200, while a dependency behind it is
+down, and every later finding rests on that. Local Validation's readiness is three probes
+(the app answers, a needed tool works, a harmless normal operation travels the dependency
+chain), and an app that answers while the normal operation fails is `blocked`, never ready.
 
-How someone uses it:
+How a session goes:
 
-1. Point it at the folder holding the app's code. It drafts settings and flags anything
-   uncertain.
-2. Confirm the settings, including three checks: the app answers, a needed tool works, and one
-   harmless everyday action succeeds all the way through.
-3. Capture a baseline: one read-only survey of the code by the assistant with no harness
-   loaded, kept so later claims have something to be compared against.
-4. Open Build: it recommends which components to build for this repo and why. Fill in the
-   settings of the ones you choose, then review the proposed file changes for all of them
-   together, shown before anything is written. A single component can still be done on its own
-   from its panel.
-5. Approve them; it writes the files into the project.
-6. Run the live test. For the six components that need an assistant, the studio runs your own
-   Claude Code with a spend cap and keeps the full transcript.
-7. Read the result: ready, blocked (with the reason and a next step), or not ready.
+1. Point it at a repo. Detection reads the run method, package scripts, languages, instruction
+   file and installed tools, and drafts a target config you confirm.
+2. Capture a baseline: one read-only survey of the repo by Claude Code with no harness loaded,
+   kept so a later harnessed run has something to be compared against.
+3. Open Build. It recommends components for this repo in dependency order with a cited reason,
+   proposes each one's settings from what it detected, and shows them as forms. Accept the
+   proposals or edit them, preview every file change as one diff, then write.
+4. Run the checks. The six that need an agent run your installed Claude Code headlessly with
+   a model band, a spend cap and the full transcript kept under `.work/`.
+5. Read each result: `established`, `blocked` with the reason and the next permitted action, or
+   `not-established` with what is missing. Each result says what it cannot prove.
 
-A precise "blocked, here is why" is a good result: it shows exactly where things stand.
+A precise `blocked` is a good result: it says exactly where the harness stands.
 
-It is not a finished product. It is early software that runs only on your own computer, used
-from a desktop browser or driven through its API. All eleven planned components are built;
-the six that need an AI agent run their checks through your own Claude Code, with a spend cap
-on every run.
+It is early software that runs only on your own machine, from a desktop browser or through
+its API, and it ships no target configs. The six agent checks cost real money on your account:
+haiku by default, under a cent per check.
 
 ## Contents
 
