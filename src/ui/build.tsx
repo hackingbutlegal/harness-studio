@@ -7,6 +7,7 @@ import type { BuildPlanResult } from "@/lib/api/handlers";
 import type { BuildComponentView, BuildView } from "@/lib/build/view";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { api, errorText } from "@/ui/api";
+import { needsSettings, withProposals } from "@/ui/build-proposals";
 import { DecisionList } from "@/ui/decisions";
 import { messageErrors, type JsonSchema } from "@/ui/schema-form";
 import { SchemaForm } from "@/ui/schema-form-fields";
@@ -278,24 +279,91 @@ function initialSelection(rows: readonly BuildComponentView[]): Set<string> {
   );
 }
 
+function BuildBar({
+  pending,
+  ordered,
+  onUseProposals,
+  onPreview,
+}: {
+  pending: number;
+  ordered: number;
+  onUseProposals: () => void;
+  onPreview: () => void;
+}) {
+  const { token } = useToken();
+  const plural = (n: number) => (n === 1 ? "component" : "components");
+  return (
+    <div className="actions build-bar">
+      {pending > 0 && (
+        <button type="button" className="button" onClick={onUseProposals} disabled={token === null}>
+          Use the proposed settings for {pending} {plural(pending)}
+        </button>
+      )}
+      <button
+        type="button"
+        className="button"
+        onClick={onPreview}
+        disabled={token === null || ordered === 0 || pending > 0}
+      >
+        Preview {ordered} {plural(ordered)}
+      </button>
+      <span className="hint">
+        {pending > 0
+          ? "Save settings for every checked component first; the proposals are a starting point you can edit per row."
+          : "Nothing is written until you approve the diffs."}
+      </span>
+    </div>
+  );
+}
+
+type Reload = { reloadView: () => void; reloadTarget: () => void };
+
+function useBuildActions(view: BuildView, config: TargetConfig, reload: Reload) {
+  const { token } = useToken();
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const reset = () => {
+    setNote(null);
+    setPlan(null);
+  };
+  const useProposals = async (chosen: ReadonlySet<string>) => {
+    reset();
+    const { config: proposed, applied } = withProposals(config, view.components, chosen);
+    try {
+      const result = await api.confirm(token ?? "", proposed, true);
+      if ("refused" in result) return setNote(`Refused: ${result.reason}`);
+      setNote(`Saved the proposed settings for ${applied.join(", ")}.`);
+      reload.reloadView();
+      reload.reloadTarget();
+    } catch (error) {
+      setNote(errorText(error));
+    }
+  };
+  const preview = async (ordered: string[]) => {
+    reset();
+    try {
+      const result = await api.buildPlan(token ?? "", view.targetId, ordered);
+      if ("refused" in result) setNote(`Refused: ${result.reason}`);
+      else setPlan(result);
+    } catch (error) {
+      setNote(errorText(error));
+    }
+  };
+  return { plan, note, useProposals, preview, clearPlan: () => setPlan(null) };
+}
+
 function BuildBody({
   view,
   config,
   reloadView,
   reloadTarget,
-}: {
-  view: BuildView;
-  config: TargetConfig;
-  reloadView: () => void;
-  reloadTarget: () => void;
-}) {
-  const { token } = useToken();
+}: { view: BuildView; config: TargetConfig } & Reload) {
   const [selected, setSelected] = useState<Set<string> | null>(null);
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const actions = useBuildActions(view, config, { reloadView, reloadTarget });
   const rows = view.components;
   const chosen = selected ?? initialSelection(rows);
   const ordered = rows.map((r) => r.recommendation.component).filter((c) => chosen.has(c));
+  const pending = rows.filter((r) => chosen.has(r.recommendation.component) && needsSettings(r));
   const titles = Object.fromEntries(
     rows.map((r) => [r.recommendation.component, r.recommendation.title]),
   );
@@ -304,18 +372,12 @@ function BuildBody({
     if (next) copy.add(component);
     else copy.delete(component);
     setSelected(copy);
-    setPlan(null);
+    actions.clearPlan();
   };
-  const preview = async () => {
-    setNote(null);
-    setPlan(null);
-    try {
-      const result = await api.buildPlan(token ?? "", view.targetId, ordered);
-      if ("refused" in result) setNote(`Refused: ${result.reason}`);
-      else setPlan(result);
-    } catch (error) {
-      setNote(errorText(error));
-    }
+  const onSaved = () => {
+    actions.clearPlan();
+    reloadView();
+    reloadTarget();
   };
   return (
     <>
@@ -335,29 +397,25 @@ function BuildBody({
               config={config}
               checked={chosen.has(row.recommendation.component)}
               onCheck={(next) => toggle(row.recommendation.component, next)}
-              onSaved={() => {
-                setPlan(null);
-                reloadView();
-                reloadTarget();
-              }}
+              onSaved={onSaved}
             />
           ))}
         </ol>
-        <div className="actions build-bar">
-          <button
-            type="button"
-            className="button"
-            onClick={preview}
-            disabled={token === null || ordered.length === 0}
-          >
-            Preview {ordered.length} {ordered.length === 1 ? "component" : "components"}
-          </button>
-          <span className="hint">Nothing is written until you approve the diffs.</span>
-        </div>
-        {note !== null && <p className="notice notice--error">{note}</p>}
+        <BuildBar
+          pending={pending.length}
+          ordered={ordered.length}
+          onUseProposals={() => void actions.useProposals(chosen)}
+          onPreview={() => void actions.preview(ordered)}
+        />
+        {actions.note !== null && <p className="notice">{actions.note}</p>}
       </section>
-      {plan !== null && (
-        <PlanReview targetId={view.targetId} plan={plan} titles={titles} onWritten={reloadView} />
+      {actions.plan !== null && (
+        <PlanReview
+          targetId={view.targetId}
+          plan={actions.plan}
+          titles={titles}
+          onWritten={reloadView}
+        />
       )}
     </>
   );
