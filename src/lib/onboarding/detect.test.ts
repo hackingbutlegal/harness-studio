@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 
 import type { RunResult, Runner } from "@/lib/evidence/git";
+import { generatedMarker } from "@/lib/generation/header";
 import { detectTarget } from "@/lib/onboarding/detect";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__");
@@ -439,5 +440,29 @@ describe("detectTarget: draft fields", () => {
   test("a file as repoPath throws an error naming the path", async () => {
     const file = join(fixture("claude-dir"), "README.md");
     await expect(detectTarget(file, fakeGitRunner)).rejects.toThrow(file);
+  });
+});
+
+describe("detectTarget: files the studio generated", () => {
+  const GENERATED = [
+    "#!/usr/bin/env bash",
+    generatedMarker("local-validation"),
+    "set -euo pipefail",
+    "",
+  ].join("\n");
+
+  test("a generated dev script is not a run method, so a written repo matches a fresh one", async () => {
+    const fresh = await detectTemp(await tempRepo({}));
+    const repo = await tempRepo({ "scripts/lab-up.sh": GENERATED });
+    const written = await detectTemp(repo, { tracked: ["scripts/lab-up.sh"] });
+    expect(written.candidates.map((c) => c.kind)).toEqual(["no-runtime"]);
+    expect(written.orchestration).toEqual(fresh.orchestration);
+    expect(written.ambiguities).toEqual(fresh.ambiguities);
+  });
+
+  test("a hand-written dev script is still a candidate", async () => {
+    const repo = await tempRepo({ "scripts/lab-up.sh": "#!/bin/sh\necho start\n" });
+    const d = await detectTemp(repo, { tracked: ["scripts/lab-up.sh"] });
+    expect(d.candidates.map((c) => c.kind)).toContain("dev-script");
   });
 });

@@ -2,6 +2,8 @@ import type { Dirent } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { hasGeneratedMarker } from "@/lib/generation/header";
+
 export type CandidateKind =
   | "compose"
   | "dockerfile"
@@ -113,6 +115,10 @@ function classifyByName(path: string): RawCandidate | undefined {
   return undefined;
 }
 
+async function isStudioFile(root: string, path: string): Promise<boolean> {
+  return hasGeneratedMarker(await readFile(join(root, path), "utf8"));
+}
+
 async function packageTasks(root: string, path: string): Promise<RawCandidate[] | string> {
   const raw = await readFile(join(root, path), "utf8");
   let scripts: unknown;
@@ -149,7 +155,8 @@ async function makefileTasks(root: string): Promise<RawCandidate[]> {
 }
 
 /**
- * Classifies walked files into run-method candidates.
+ * Classifies walked files into run-method candidates. A dev script whose first lines carry
+ * the generated marker belongs to the studio and is skipped.
  *
  * Args:
  *   root: Absolute repo directory, used to read package.json and Makefile contents.
@@ -165,7 +172,9 @@ export async function classifyFiles(root: string, files: string[]): Promise<Clas
   for (const path of files) {
     const byName = classifyByName(path);
     if (byName !== undefined) {
-      candidates.push(byName);
+      if (byName.kind !== "dev-script" || !(await isStudioFile(root, path))) {
+        candidates.push(byName);
+      }
     } else if (baseName(path) === "package.json") {
       const tasks = await packageTasks(root, path);
       if (typeof tasks === "string") {

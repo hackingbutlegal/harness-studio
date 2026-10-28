@@ -8,6 +8,7 @@ import { api, errorText } from "@/ui/api";
 import {
   diffLineKind,
   editorText,
+  hasSavedSettings,
   parseSettingsText,
   settingsOf,
   startsFromExample,
@@ -36,10 +37,12 @@ function SettingsEditor({
   view,
   component,
   onSaved,
+  onEdited,
 }: {
   view: TargetView;
   component: ComponentView;
   onSaved: () => void;
+  onEdited: () => void;
 }) {
   const { token } = useToken();
   const saved = settingsOf(view.config, component.name);
@@ -50,12 +53,14 @@ function SettingsEditor({
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     setNote(null);
+    onEdited();
     const parsed = parseSettingsText(text);
     if (!parsed.ok) return setError(parsed.message);
     try {
       const result = await api.confirm(
         token ?? "",
         withSettings(view.config, component.name, parsed.value),
+        true,
       );
       if ("refused" in result) return setError(result.reason);
       setError(null);
@@ -71,6 +76,7 @@ function SettingsEditor({
     setFromExample(example !== undefined);
     setError(null);
     setNote(null);
+    onEdited();
   };
   return (
     <div className="field">
@@ -87,6 +93,7 @@ function SettingsEditor({
         onChange={(event) => {
           setText(event.target.value);
           setFromExample(false);
+          onEdited();
         }}
         spellCheck={false}
         placeholder="No settings saved yet and this component has no example."
@@ -171,6 +178,7 @@ export function GenerateTab({
   const { token } = useToken();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const hasSettings = hasSavedSettings(settingsOf(view.config, component.name));
   const preview = async () => {
     setNote(null);
     setPlan(null);
@@ -189,15 +197,24 @@ export function GenerateTab({
         component={component}
         onSaved={() => {
           setPlan(null);
+          setNote(null);
           onChanged();
         }}
+        onEdited={() => setNote(null)}
       />
       <div className="actions">
-        <button type="button" className="button" onClick={preview} disabled={token === null}>
+        <button
+          type="button"
+          className="button"
+          onClick={preview}
+          disabled={token === null || !hasSettings}
+        >
           Preview changes
         </button>
         <span className="hint">
-          Shows a diff of every file. Nothing is written until you approve.
+          {hasSettings
+            ? "Shows a diff of every file. Nothing is written until you approve."
+            : "Save settings first."}
         </span>
       </div>
       {note !== null && <pre className="file">{note}</pre>}

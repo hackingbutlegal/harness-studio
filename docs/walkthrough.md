@@ -276,9 +276,9 @@ curl -s "$HS/api/lab" -H 'content-type: application/json' -H "x-harness-token: $
   configured `reach` probe (`running` is that probe's result), or reports
   `no reach probe configured`.
 - `start` records a new run id in the app store, then starts the runtime in a `lab-start` job.
-  For `no-runtime`, start does nothing beyond recording the run.
+  For `no-runtime`, start is refused: nothing is managed, so use `status`.
 - `stop` stops only the recorded run, in a `lab-stop` job, then removes the record. For
-  `no-runtime`, stop does nothing beyond clearing the record.
+  `no-runtime`, stop is refused for the same reason.
 
 Capture the job id from `start` to follow it in step 7:
 

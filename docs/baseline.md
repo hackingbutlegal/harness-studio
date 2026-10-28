@@ -78,7 +78,9 @@ The baseline section of `.work/evaluation-YYYY-MM-DD.md` and of the dashboard st
 
 - when the baseline was captured, at which revision, whether that revision is the current
   one, with which model, how many tool calls and what cost;
-- per component, whether it was built at baseline and its state now;
+- per component whose build state differs from the baseline, or that is built and not
+  established, its build state at baseline and its state now; the rest are counted in one
+  line ("N components unchanged since the baseline");
 - when a comparison exists, the harnessed run's tool calls and cost against the baseline's,
   how many hooks fired, whether it read `threads/index.md` or `scripts/`, and which survey
   fields differ, or that the fields were not compared when the harnessed run gave no

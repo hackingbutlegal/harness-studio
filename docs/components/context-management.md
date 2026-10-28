@@ -51,6 +51,11 @@ The settings live in the app-owned target config under
 | `predicate: contains` | `text` must appear in the filtered output.                               |
 | `predicate: jq`       | `jq -e <test>` over the filtered output exits 0. Same `-` rule.          |
 
+The example in the Generate tab depends on the target's runtime. With the `compose` adapter it
+filters `docker compose ps` and `docker compose logs`, as above. With `no-runtime` there are no
+containers, so it filters `git status --porcelain --branch` and `git log --oneline -20`, which
+run in any repo.
+
 The command's first word must be the program. The check runs the command after `env`, which
 would read a leading `NAME=value` as a variable, so a first word containing `=` is refused.
 

@@ -1,5 +1,6 @@
 import type { ContextManagementConfig } from "@/lib/components/context-management/config";
 import type { Decision } from "@/lib/components/types";
+import type { TargetConfig } from "@/lib/config/target-config";
 
 /** The decisions behind a context filter, in the order to make them. */
 export function decisions(): readonly Decision[] {
@@ -29,24 +30,49 @@ export function decisions(): readonly Decision[] {
   ];
 }
 
-/** Example filters: a JSON status cut to one field and an error grep over a log. */
-export function exampleSettings(): ContextManagementConfig {
-  return {
-    filters: [
-      {
-        name: "container-state",
-        question: "Which containers are not running?",
-        command: "docker compose ps --format json",
-        filter: { kind: "jq", expr: 'select(.State != "running") | {Name, State, Health}' },
-        predicate: { kind: "jq", test: 'type == "object" and has("Name")' },
-      },
-      {
-        name: "errors",
-        question: "Which errors did the app log?",
-        command: "docker compose logs --no-color --tail 500",
-        filter: { kind: "grep", pattern: "ERROR|Exception" },
-        predicate: { kind: "contains", text: "ERROR" },
-      },
-    ],
-  };
+const GIT_FILTERS: ContextManagementConfig = {
+  filters: [
+    {
+      name: "changed-files",
+      question: "Which branch is checked out and which tracked files changed?",
+      command: "git status --porcelain --branch",
+      filter: { kind: "grep", pattern: "^## |^.[MADR]" },
+      predicate: { kind: "contains", text: "## " },
+    },
+    {
+      name: "recent-commits",
+      question: "What were the last 20 commits?",
+      command: "git log --oneline -20",
+      filter: { kind: "grep", pattern: "." },
+      predicate: { kind: "contains", text: " " },
+    },
+  ],
+};
+
+const COMPOSE_FILTERS: ContextManagementConfig = {
+  filters: [
+    {
+      name: "container-state",
+      question: "Which containers are not running?",
+      command: "docker compose ps --format json",
+      filter: { kind: "jq", expr: 'select(.State != "running") | {Name, State, Health}' },
+      predicate: { kind: "jq", test: 'type == "object" and has("Name")' },
+    },
+    {
+      name: "errors",
+      question: "Which errors did the app log?",
+      command: "docker compose logs --no-color --tail 500",
+      filter: { kind: "grep", pattern: "ERROR|Exception" },
+      predicate: { kind: "contains", text: "ERROR" },
+    },
+  ],
+};
+
+/**
+ * Example filters. With the `compose` adapter: a JSON status cut to one field and an error
+ * grep over a log. Otherwise there are no containers to read, so the filters run git, which
+ * every repo has.
+ */
+export function exampleSettings(cfg: TargetConfig): ContextManagementConfig {
+  return cfg.orchestration.adapter === "compose" ? COMPOSE_FILTERS : GIT_FILTERS;
 }

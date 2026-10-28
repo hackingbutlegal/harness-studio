@@ -54,3 +54,16 @@ export function draftToConfig(draft: DraftConfig, repoPath: string): Record<stri
   }
   return Object.fromEntries(CONFIG_KEYS.filter((k) => k in filled).map((k) => [k, filled[k]]));
 }
+
+/**
+ * The id in the edited config text when a stored target already uses it, else undefined.
+ * Text that is not a JSON object with a string `id` matches nothing.
+ */
+export function storedIdIn(text: string, storedIds: string[]): string | undefined {
+  try {
+    const id = (JSON.parse(text) as { id?: unknown } | null)?.id;
+    return typeof id === "string" && storedIds.includes(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}

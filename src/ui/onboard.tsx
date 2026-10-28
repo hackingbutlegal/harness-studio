@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { decisions as localValidationDecisions } from "@/lib/components/local-validation/guide";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 import { api, errorText } from "@/ui/api";
 import { DecisionList } from "@/ui/decisions";
-import { draftToConfig, readinessExample } from "@/ui/draft";
+import { draftToConfig, readinessExample, storedIdIn } from "@/ui/draft";
 import {
   composeFile,
   initialRunForm,
@@ -21,10 +21,17 @@ import {
 } from "@/ui/run-method";
 import { useToken } from "@/ui/token-context";
 
-function DraftNotes({ draft }: { draft: DraftConfig }) {
+function DraftNotes({ draft, storedId }: { draft: DraftConfig; storedId: string | undefined }) {
   return (
     <div className="field">
       <h3>What detection found</h3>
+      {storedId !== undefined && (
+        <p className="notice notice--error">
+          Target {storedId} already exists.{" "}
+          <Link href={`/targets/${encodeURIComponent(storedId)}`}>Open its page</Link> to edit it,
+          or change the id below to save a new target.
+        </p>
+      )}
       {draft.ambiguities.length > 0 ? (
         <ul>
           {draft.ambiguities.map((line) => (
@@ -158,6 +165,29 @@ function RunMethodFields({
   );
 }
 
+/** Ids of the stored targets. Empty until loaded; the server refuses a taken id regardless. */
+function useStoredIds(): string[] {
+  const [ids, setIds] = useState<string[]>([]);
+  useEffect(() => {
+    api
+      .targets()
+      .then((items) => setIds(items.map((item) => item.id)))
+      .catch(() => setIds([]));
+  }, []);
+  return ids;
+}
+
+function missingForSave(
+  form: RunForm,
+  jsonProblem: string | null,
+  storedId: string | undefined,
+): string[] {
+  const missing = missingFields(form);
+  if (jsonProblem !== null) missing.push("valid JSON");
+  if (storedId !== undefined) missing.push("an id no stored target uses");
+  return missing;
+}
+
 function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }) {
   const { token } = useToken();
   const router = useRouter();
@@ -165,8 +195,9 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
   const [form, setForm] = useState(() => initialRunForm(draft));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ id: string; notes: string[] } | null>(null);
+  const storedId = storedIdIn(text, useStoredIds());
   const jsonProblem = settingsProblem(text);
-  const missing = [...missingFields(form), ...(jsonProblem === null ? [] : ["valid JSON"])];
+  const missing = missingForSave(form, jsonProblem, storedId);
   const save = async () => {
     setError(null);
     try {
@@ -185,7 +216,7 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
   if (saved !== null) return <SavedNotes saved={saved} />;
   return (
     <div className="field">
-      <DraftNotes draft={draft} />
+      <DraftNotes draft={draft} storedId={storedId} />
       <RunMethodFields draft={draft} form={form} onChange={setForm} />
       <label htmlFor="draft-config">Other settings to save</label>
       <textarea

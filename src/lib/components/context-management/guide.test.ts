@@ -1,0 +1,41 @@
+import { describe, expect, test } from "vitest";
+
+import { contextManagementConfigSchema } from "@/lib/components/context-management/config";
+import { exampleSettings } from "@/lib/components/context-management/guide";
+import type { TargetConfig } from "@/lib/config/target-config";
+
+function target(adapter: "compose" | "no-runtime"): TargetConfig {
+  return {
+    id: "t",
+    repoPath: "/repo",
+    label: "t",
+    task: "t",
+    agentInstructionFile: "CLAUDE.md",
+    hooksFile: ".claude/settings.json",
+    orchestration: { adapter, handle: {} },
+    readiness: [],
+    commandAllowlist: [],
+    containerEngine: "docker",
+  };
+}
+
+describe("context management exampleSettings", () => {
+  test("compose keeps the container state and error filters", () => {
+    const names = exampleSettings(target("compose")).filters.map((f) => f.name);
+    expect(names).toEqual(["container-state", "errors"]);
+  });
+
+  test("no-runtime filters git output, not containers", () => {
+    const example = exampleSettings(target("no-runtime"));
+    expect(example.filters.map((f) => f.command)).toEqual([
+      "git status --porcelain --branch",
+      "git log --oneline -20",
+    ]);
+    expect(JSON.stringify(example)).not.toMatch(/compose/);
+  });
+
+  test.each(["compose", "no-runtime"] as const)("%s example passes the schema", (adapter) => {
+    const parsed = contextManagementConfigSchema.safeParse(exampleSettings(target(adapter)));
+    expect(parsed.success).toBe(true);
+  });
+});

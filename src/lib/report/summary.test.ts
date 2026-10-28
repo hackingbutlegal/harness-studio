@@ -224,11 +224,33 @@ describe("baseline delta", () => {
     expect(s.baseline.split("\n")).toEqual([
       "baseline captured 2026-10-20 at revision 0123456 (same as now) with claude-haiku-5-5, " +
         "2 tool calls, $0.0123",
+      "1 components unchanged since the baseline (none built)",
       "Local Validation: at baseline built; now blocked",
-      "Context: at baseline not built; now not-established (not built)",
       "harnessed re-run: not measured (no comparison against this baseline has been run)",
       QUALITY_NOT_MEASURED,
     ]);
+  });
+
+  test("folds components whose build state and result did not change into one line", () => {
+    const same = [
+      entry(LV, result("lv", "established", null)),
+      entry(CM, null, ["CLAUDE.md"]),
+      entry(OI, null, ["lv"]),
+    ];
+    const s = summarize(same, { baseline, comparison: null, currentRevision: null });
+    expect(s.baseline.split("\n").slice(1, -2)).toEqual([
+      "3 components unchanged since the baseline (1 built, 2 not built)",
+    ]);
+  });
+
+  test("lists a component whose build state differs from the baseline", () => {
+    const built = [
+      entry(LV, result("lv", "established", null)),
+      entry(CM, result("cm", "failed", "x")),
+    ];
+    const s = summarize(built, { baseline, comparison: null, currentRevision: null });
+    expect(s.baseline).toContain("Context: at baseline not built; now failed");
+    expect(s.baseline).toContain("1 components unchanged since the baseline (all built)");
   });
 
   test("states the harnessed re-run's differences", () => {

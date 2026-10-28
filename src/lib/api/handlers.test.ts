@@ -105,7 +105,7 @@ function fakeDeps(): HandlerDeps {
   return {
     run: fakeRunner,
     getAdapter: (name) => {
-      if (name !== "no-runtime") throw new Error(`no adapter ${name}`);
+      if (name !== "no-runtime" && name !== "compose") throw new Error(`no adapter ${name}`);
       return adapter;
     },
     readConfig: async (targetId) => {
@@ -233,6 +233,23 @@ describe("handleConfirm", () => {
     const res = await h().handleConfirm({ confirm: cfgFor("new") }, OK);
     expect(res).toEqual({ stored: cfgFor("new"), notes: [] });
     expect(calls).toEqual([{ method: "writeConfig", args: [cfgFor("new")] }]);
+  });
+
+  test("refuses a stored id unless replace is true, and writes nothing", async () => {
+    const res = await h().handleConfirm({ confirm: cfgFor("t") }, OK);
+    expect(res).toEqual({
+      refused: "t",
+      reason:
+        `target t already exists at ${cfgFor("t").repoPath}; send replace: true to replace it, ` +
+        "or open its page to edit it",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("replaces a stored id when replace is true", async () => {
+    const res = await h().handleConfirm({ confirm: cfgFor("t"), replace: true }, OK);
+    expect(res).toEqual({ stored: cfgFor("t"), notes: [] });
+    expect(calls).toEqual([{ method: "writeConfig", args: [cfgFor("t")] }]);
   });
 
   test("throws on an invalid config", async () => {
@@ -402,7 +419,13 @@ describe("handlePlan and handleApply refusals", () => {
   });
 });
 
+const COMPOSE = { adapter: "compose", handle: { file: "compose.yml", project: "demo" } } as const;
+
 describe("handleLab", () => {
+  beforeEach(() => {
+    configs.set("t", { ...cfgFor("t"), orchestration: COMPOSE });
+  });
+
   test("refuses when unauthorized without touching the adapter", async () => {
     const res = await h().handleLab({ targetId: "t", action: "status" }, DENIED);
     expect(res).toEqual({ refused: "unauthorized", reason: "no token" });
@@ -455,7 +478,28 @@ describe("handleLab", () => {
   });
 });
 
+describe("handleLab with the no-runtime adapter", () => {
+  test.each(["start", "stop"] as const)("%s is refused and records nothing", async (action) => {
+    const res = await h().handleLab({ targetId: "t", action }, OK);
+    expect(res).toEqual({
+      refused: "t",
+      reason: `no managed runtime for this target; nothing to ${action} (use Check status)`,
+    });
+    expect(runRecords.size).toBe(0);
+    expect(calls).toEqual([]);
+  });
+
+  test("status still probes the target", async () => {
+    const res = await h().handleLab({ targetId: "t", action: "status" }, OK);
+    expect(res).toEqual({ running: true, detail: "2 containers up" });
+  });
+});
+
 describe("handleLab start and stop serialization", () => {
+  beforeEach(() => {
+    configs.set("t", { ...cfgFor("t"), orchestration: COMPOSE });
+  });
+
   test("two concurrent starts: one is accepted, the other refused", async () => {
     const handlers = h();
     const results = await Promise.all([

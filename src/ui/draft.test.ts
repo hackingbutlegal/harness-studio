@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { DraftConfig } from "@/lib/onboarding/detect";
-import { draftToConfig, idFromRepoPath, readinessExample } from "@/ui/draft";
+import { draftToConfig, idFromRepoPath, readinessExample, storedIdIn } from "@/ui/draft";
 
 describe("idFromRepoPath", () => {
   test.each([
@@ -71,5 +71,21 @@ describe("readinessExample", () => {
       run: { command?: string };
     }[];
     expect(example[1]?.run.command).toBe("podman compose version");
+  });
+});
+
+describe("storedIdIn", () => {
+  test("returns the id when a stored target uses it", () => {
+    expect(storedIdIn('{"id":"app"}', ["app", "other"])).toBe("app");
+  });
+
+  test.each([
+    ['{"id":"new"}', "an id no stored target uses"],
+    ['{"id":7}', "a non-string id"],
+    ["{}", "no id"],
+    ["null", "null"],
+    ["{not json", "text that is not JSON"],
+  ])("%s gives undefined for %s", (text) => {
+    expect(storedIdIn(text, ["app"])).toBeUndefined();
   });
 });

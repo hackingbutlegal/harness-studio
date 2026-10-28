@@ -122,7 +122,7 @@ function planStore(): Map<string, StoredPlan> {
 const nonEmpty = z.string().min(1);
 const targetId = z.string().regex(TARGET_ID_PATTERN, "targetId must be a slug");
 const onboardBody = z.object({ repoPath: nonEmpty });
-const confirmBody = z.object({ confirm: z.unknown() });
+const confirmBody = z.object({ confirm: z.unknown(), replace: z.boolean().optional() });
 const componentBody = z.object({ targetId, component: z.enum(COMPONENT_NAMES) });
 const applyBody = z.object({ targetId, planId: nonEmpty });
 const labBody = z.object({ targetId, action: z.enum(LAB_ACTIONS) });
@@ -282,7 +282,8 @@ async function evaluate(deps: HandlerDeps, body: unknown): Promise<ResultRecord>
  *
  * Returns:
  *   `handleOnboard` (read tier): `{ repoPath }` to the detected draft config.
- *   `handleConfirm` (write tier): `{ confirm }` validated and stored as the target config.
+ *   `handleConfirm` (write tier): `{ confirm, replace? }` validated and stored as the target
+ *     config; an id that is already stored is refused unless `replace` is true.
  *   `handlePlan` (write tier): `{ targetId, component }` to the component's plan, a unified
  *     diff per changed path, and the `unchanged` paths; the plan is kept for `handleApply`.
  *     Planning writes nothing.
@@ -312,9 +313,13 @@ export function createHandlers(deps: HandlerDeps) {
     async handleConfirm(body: unknown, auth: AuthResult): Promise<ConfirmResult> {
       const refusal = unauthorized(auth);
       if (refusal !== undefined) return refusal;
-      const { confirm } = parseBody(confirmBody, body, "onboard confirm");
+      const { confirm, replace } = parseBody(confirmBody, body, "onboard confirm");
       const cfg = parseBody(targetConfigSchema, confirm, "onboard confirm config");
       checkOrchestration(deps, cfg);
+      if (replace !== true) {
+        const taken = await takenRefusal(deps, cfg.id);
+        if (taken !== undefined) return taken;
+      }
       const notes = await deps.writeConfig(cfg, deps.run);
       return { stored: cfg, notes };
     },
@@ -379,6 +384,17 @@ export async function configFor(deps: HandlerDeps, targetId: string): Promise<Ta
     throw new NotFoundError(`unknown target ${JSON.stringify(targetId)}; onboard it first`);
   }
   return deps.readConfig(targetId);
+}
+
+async function takenRefusal(deps: HandlerDeps, id: string): Promise<Refused | undefined> {
+  if (!(await deps.listTargetIds()).includes(id)) return undefined;
+  const { repoPath } = await deps.readConfig(id);
+  return {
+    refused: id,
+    reason:
+      `target ${id} already exists at ${repoPath}; send replace: true to replace it, ` +
+      "or open its page to edit it",
+  };
 }
 
 function errorCode(error: unknown): unknown {

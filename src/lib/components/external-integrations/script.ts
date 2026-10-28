@@ -5,6 +5,7 @@ import {
 } from "@/lib/components/external-integrations/github";
 import type { Settings } from "@/lib/components/external-integrations/settings";
 import { shellQuote } from "@/lib/components/local-validation/scripts";
+import { generatedMarker } from "@/lib/generation/header";
 
 /** Repo-relative path of the generated fetcher. */
 export const SCRIPT_PATH = "scripts/gh-fact.sh";
@@ -187,6 +188,7 @@ function recordLines(requiredFields: string[]): string[] {
 export function ghFactScript(settings: Settings): string {
   const lines = [
     "#!/usr/bin/env bash",
+    generatedMarker("external-integrations"),
     "set -euo pipefail",
     "# Fetches one public fact about this repo from the GitHub API. Bounded: https only, no",
     "# redirects, 15 s, 256 KiB, no retries, no ~/.curlrc, and never any credentials.",

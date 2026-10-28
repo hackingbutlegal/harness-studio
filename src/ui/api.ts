@@ -80,8 +80,8 @@ export const api = {
   file: (id: string, path: string) =>
     get<FileView>(`${targetPath(id)}/file?path=${encodeURIComponent(path)}`),
   detect: (repoPath: string) => post<DraftConfig>("/api/onboard", { repoPath }, null),
-  confirm: (token: string, cfg: TargetConfig | Record<string, unknown>) =>
-    post<ConfirmResult>("/api/onboard", { confirm: cfg }, token),
+  confirm: (token: string, cfg: TargetConfig | Record<string, unknown>, replace = false) =>
+    post<ConfirmResult>("/api/onboard", { confirm: cfg, ...(replace ? { replace } : {}) }, token),
   plan: (token: string, targetId: string, component: string) =>
     post<PlanResult>("/api/plan", { targetId, component }, token),
   apply: (token: string, targetId: string, planId: string) =>
