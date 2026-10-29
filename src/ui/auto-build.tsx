@@ -63,10 +63,10 @@ function AutoBuildBody({ view, reload }: { view: TargetView; reload: () => void 
           never changed.
         </p>
         <p>
-          One run proposes every recommended component&apos;s settings in build order, each prompt
-          seeing the decisions saved so far, saves what validates, then writes the files. Settings
-          already saved are kept. A proposal that fails validation is left for the Build page with
-          its fields marked.
+          One run proposes settings for every recommended component in build order, each prompt
+          seeing the settings saved so far. It saves what validates, then writes the files. Settings
+          you already saved are kept. A proposal that fails validation is left on the Build page
+          with its fields marked.
         </p>
       </section>
       <section className="sheet" aria-labelledby="auto-heading">
@@ -105,8 +105,8 @@ function AutoBuildBody({ view, reload }: { view: TargetView; reload: () => void 
         <JobLog line={run.line} events={run.events} />
         {run.settled && (
           <p>
-            Review and tweak on <Link href={`/targets/${id}/build`}>Build</Link>, or check the
-            component states on the <Link href={`/targets/${id}`}>dashboard</Link>.
+            Review the settings on <Link href={`/targets/${id}/build`}>Build</Link>, or see each
+            component&apos;s state on the <Link href={`/targets/${id}`}>dashboard</Link>.
           </p>
         )}
       </section>

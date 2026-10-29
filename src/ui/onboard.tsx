@@ -44,7 +44,7 @@ function DraftNotes({ draft, storedId }: { draft: DraftConfig; storedId: string 
         <p>Nothing uncertain. Still read the settings before saving.</p>
       )}
       <p className="hint">
-        Run methods seen: {draft.candidates.map((c) => c.kind).join(", ") || "none"}
+        Run methods detected: {draft.candidates.map((c) => c.kind).join(", ") || "none"}
       </p>
     </div>
   );
@@ -72,9 +72,9 @@ function TaskField({ task, onChange }: { task: string; onChange: (task: string) 
         required
       />
       <p className="hint">
-        One sentence on what you want an AI agent to do in this repo. The baseline survey is asked
-        about this task and Memory&apos;s first thread starts from it, so make it the real one.
-        Examples, choose one to use it:
+        One sentence on what you want the agent to do in this repo. The baseline survey asks about
+        this task and Memory&apos;s first thread starts from it, so write the real one. Or choose an
+        example:
       </p>
       <ul className="examples" aria-label="Example tasks">
         {TASK_EXAMPLES.map((example) => (
@@ -95,16 +95,16 @@ function TaskField({ task, onChange }: { task: string; onChange: (task: string) 
   );
 }
 
-/** The parse error for the settings text, or null when it is a JSON object. */
+/** Why the settings text cannot be saved, or null when it is one JSON object. */
 function settingsProblem(text: string): string | null {
   try {
     const parsed: unknown = JSON.parse(text);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return "the settings must be one object";
+      return "Other settings must be one JSON object.";
     }
     return null;
   } catch (error) {
-    return errorText(error);
+    return `Other settings must be valid JSON: ${errorText(error)}`;
   }
 }
 
@@ -161,6 +161,10 @@ function RunMethodFields({
             spellCheck={false}
             required
           />
+          <p className="hint">
+            Passed to Docker Compose as the project name, so the studio finds the containers it
+            starts.
+          </p>
         </div>
       )}
     </>
@@ -186,7 +190,7 @@ function missingForSave(
 ): string[] {
   const missing = missingFields(form);
   if (jsonProblem !== null) missing.push("valid JSON");
-  if (storedId !== undefined) missing.push("an id no stored target uses");
+  if (storedId !== undefined) missing.push("an unused id");
   return missing;
 }
 
@@ -232,12 +236,10 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
         spellCheck={false}
         aria-invalid={jsonProblem !== null}
       />
-      {jsonProblem !== null && (
-        <p className="notice notice--error">Other settings must be valid JSON: {jsonProblem}</p>
-      )}
+      {jsonProblem !== null && <p className="notice notice--error">{jsonProblem}</p>}
       <p className="hint">
-        Readiness is optional to save. Local Validation stays "not established" until it has three
-        probes: reach (the app answers), tool (a needed tool works) and normal-operation (a harmless
+        You can save without readiness probes. Local Validation stays "not established" until it has
+        three: reach (the app answers), tool (a needed tool works) and normal-operation (a harmless
         request that travels the dependency chain). Example:
       </p>
       <pre className="file">{JSON.stringify(readinessExample(draft), null, 2)}</pre>
@@ -251,7 +253,7 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
         >
           Save target
         </button>
-        {token === null && <span className="hint">Saving needs the token.</span>}
+        {token === null && <span className="hint">Paste the token at the top to save.</span>}
         {missing.length > 0 && <span className="hint">Still needed: {missing.join(", ")}.</span>}
       </div>
     </div>
@@ -313,8 +315,8 @@ export function Onboard() {
           </button>
         </div>
         <p className="hint">
-          Detection only reads the repo. Nothing is written until you save, and then only to a
-          studio folder next to the repo; the repo itself is never changed.
+          Detection only reads the repo. Nothing is written until you save, and then only to the
+          studio folder next to it.
         </p>
       </form>
       {error !== null && <p className="notice notice--error">{error}</p>}

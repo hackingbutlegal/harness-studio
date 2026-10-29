@@ -10,17 +10,19 @@ import { GenerateTab } from "@/ui/generate-tab";
 import { RecordView } from "@/ui/record-view";
 import { Skeleton } from "@/ui/skeleton";
 import { TABS, tabAfterKey, type Tab } from "@/ui/tabs";
+import { titlesFor } from "@/ui/titles";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
 
-function LearnTab({ component }: { component: ComponentView }) {
+function LearnTab({ view, component }: { view: TargetView; component: ComponentView }) {
+  const dependencies = titlesFor(view.components, component.dependsOn);
   return (
     <div className="field">
       <p>{component.describe}</p>
-      {component.dependsOn.length > 0 && (
+      {dependencies.length > 0 && (
         <p>
-          Depends on: {component.dependsOn.join(", ")}. Its checks are unproven until that is
-          established.
+          Depends on {dependencies.join(", ")}. Its checks are unproven until{" "}
+          {dependencies.length === 1 ? "that is" : "those are"} established.
         </p>
       )}
       {component.decisions.length > 0 && (
@@ -33,7 +35,7 @@ function LearnTab({ component }: { component: ComponentView }) {
         </div>
       )}
       {component.missing.length === 0 ? (
-        <p>Built: every file it generates is in the repo.</p>
+        <p>Built: every file it generates is in the studio folder.</p>
       ) : (
         <div className="field">
           <h3>Not built yet</h3>
@@ -93,12 +95,12 @@ function EvaluateTab({
       )}
       {component.result !== null && component.missing.length > 0 && (
         <p className="notice">
-          This result is from an earlier build. The component is not built now, so it no longer
-          describes the repo; see Learn.
+          This result is from an earlier build. Some of the component&apos;s files are missing now,
+          so the result is out of date; Learn lists what is missing.
         </p>
       )}
       {component.result === null ? (
-        <p>No live check result to show.</p>
+        <p>No live check has run yet.</p>
       ) : (
         <RecordView record={component.result} />
       )}
@@ -156,7 +158,7 @@ function TabBody({
   component: ComponentView;
   reload: () => void;
 }) {
-  if (tab === "Learn") return <LearnTab component={component} />;
+  if (tab === "Learn") return <LearnTab view={view} component={component} />;
   if (tab === "Generate") {
     return (
       <>

@@ -17,8 +17,8 @@ export const USAGE_OPTIONS: readonly UsageOption[] = [
     summary: USAGE_SUMMARY["run-from-studio"],
     implications: [
       "You start Claude Code in the studio folder with the repo added as a directory.",
-      "CLAUDE.md, hooks and skills load from the studio folder; the repo stays untouched.",
-      "Live checks prove exactly that setup.",
+      "CLAUDE.md, hooks and skills load from there; the repo stays untouched.",
+      "Live checks prove exactly this setup.",
     ],
   },
   {

@@ -46,8 +46,8 @@ export function LabControls({ targetId }: { targetId: string }) {
     <section className="sheet" aria-labelledby="lab-heading">
       <h2 id="lab-heading">Lab</h2>
       <p className="hint">
-        Against a stack you started yourself, use Check status, not Start. Stop only touches a run
-        the studio started.
+        The target&apos;s runtime, as the studio sees it. If you started the stack yourself, use
+        Check status, not Start. Stop only touches a run the studio started.
       </p>
       <div className="actions">
         {ACTIONS.map(({ action, label }) => (

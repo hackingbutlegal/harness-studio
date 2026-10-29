@@ -15,13 +15,13 @@ import { useJobEvents } from "@/ui/use-job-events";
 function ClaudeLine({ claude }: { claude: TargetView["claude"] }) {
   if (claude.available) {
     return (
-      <p className="hint">Claude Code {claude.version ?? "(version not reported)"} answers.</p>
+      <p className="hint">Claude Code {claude.version ?? "(version not reported)"} is available.</p>
     );
   }
   return (
     <p className="notice notice--error">
       Claude Code is unavailable: {claude.reason ?? "no reason reported"}. Nothing can be captured
-      until it answers.
+      until it is.
     </p>
   );
 }
@@ -51,7 +51,7 @@ function BaselineCard({ record }: { record: BaselineRecord }) {
       <div>
         <dt>Cost</dt>
         <dd>
-          {cost(record.cost_usd)} of ${record.max_budget_usd}
+          {cost(record.cost_usd)} of ${record.max_budget_usd.toFixed(2)}
         </dd>
       </div>
       <div>
@@ -207,10 +207,11 @@ export function BaselineSheet({ view, onSettled }: { view: TargetView; onSettled
       <h2 id="baseline-heading">Baseline</h2>
       <p className="hint">
         One broad, read-only survey of the repo with no harness loaded, kept under .work/baseline/.
-        Compare re-runs the same survey with the repo&apos;s hooks loaded and records what differed.
+        Compare re-runs the same survey with the studio folder&apos;s hooks loaded and records what
+        differed.
       </p>
       <ClaudeLine claude={view.claude} />
-      {baseline === null ? <p>No baseline preserved.</p> : <BaselineCard record={baseline} />}
+      {baseline === null ? <p>No baseline captured yet.</p> : <BaselineCard record={baseline} />}
       {error !== undefined && <p className="notice notice--error">{error}</p>}
       <BaselineFiles targetId={view.config.id} files={files} />
       <CaptureControls view={view} busy={busy} start={start} />

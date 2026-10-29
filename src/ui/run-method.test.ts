@@ -36,7 +36,7 @@ describe("runMethodOptions", () => {
   test("a repo with no candidates offers only no managed runtime", () => {
     const options = runMethodOptions(NONE);
     expect(options.map((o) => o.key)).toEqual(["no-runtime"]);
-    expect(options[0]?.label).toMatch(/^No managed runtime — the studio never starts or stops it/);
+    expect(options[0]?.label).toMatch(/^No managed runtime: you run the app yourself/);
   });
 
   test("a package task is not an option", () => {
@@ -69,7 +69,7 @@ describe("unsupportedLines", () => {
 
   test("names a package task the studio cannot run yet", () => {
     expect(unsupportedLines(PACKAGE_ONLY)).toEqual([
-      "Found but not supported yet: package-task package.json",
+      "Detected but not supported yet: package-task package.json",
     ]);
   });
 
@@ -84,10 +84,10 @@ describe("unsupportedLines", () => {
       candidate("package-task", "package.json"),
     ]);
     expect(unsupportedLines(draft)).toEqual([
-      "Found but not supported yet: dockerfile Dockerfile",
-      "Found but not supported yet: dev-script scripts/dev.sh",
-      "Found but not supported yet: makefile-task Makefile",
-      "Found but not supported yet: package-task package.json",
+      "Detected but not supported yet: dockerfile Dockerfile",
+      "Detected but not supported yet: dev-script scripts/dev.sh",
+      "Detected but not supported yet: makefile-task Makefile",
+      "Detected but not supported yet: package-task package.json",
     ]);
   });
 });

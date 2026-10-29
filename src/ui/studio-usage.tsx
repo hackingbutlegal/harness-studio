@@ -37,7 +37,6 @@ export function UsageChoice({
             />
             <span>{option.label}</span>
           </label>
-          <p className="hint">{option.summary}</p>
           <ul className="hint">
             {option.implications.map((line) => (
               <li key={line}>{line}</li>
@@ -89,7 +88,7 @@ function useModeSwitch(config: TargetConfig, onSaved: () => void) {
       const result = await api.confirm(token, { ...config, usage: chosen }, true);
       if ("refused" in result) setNote(`Refused: ${result.reason}`);
       else {
-        setNote(`Saved. The harness is now used as: ${usageOption(chosen).label.toLowerCase()}.`);
+        setNote(`Saved. Mode: ${usageOption(chosen).label}.`);
         onSaved();
       }
     } catch (error) {
@@ -128,7 +127,9 @@ function ModeSwitch({ config, onSaved }: { config: TargetConfig; onSaved: () => 
         >
           Save mode
         </button>
-        {form.token === null && <span className="hint">Changing the mode needs the token.</span>}
+        {form.token === null && (
+          <span className="hint">Paste the token at the top to change the mode.</span>
+        )}
         {form.note !== null && <span className="hint">{form.note}</span>}
       </div>
       <p className="hint">{usageOption(form.chosen).summary}</p>
@@ -148,20 +149,6 @@ export function StudioUsageSheet({
   return (
     <section className="sheet" aria-labelledby="studio-usage-heading">
       <h2 id="studio-usage-heading">How to use this harness</h2>
-      <dl className="meta">
-        <div>
-          <dt>Studio folder</dt>
-          <dd className="mono">{config.studioPath}</dd>
-        </div>
-        <div>
-          <dt>Repo (read only)</dt>
-          <dd className="mono">{config.repoPath}</dd>
-        </div>
-        <div>
-          <dt>Mode</dt>
-          <dd>{usageOption(config.usage).label}</dd>
-        </div>
-      </dl>
       <p>{step.lead}</p>
       <CommandLine command={step.command} label="Next step command" />
       {step.warning !== null && <p className="notice">{step.warning}</p>}

@@ -203,7 +203,7 @@ is read only; paste the token into the field at the top to generate or run check
    approved files into the repo yourself), review the other settings, and choose **Save
    target**. The form lists the decisions Local Validation will ask for. Readiness probes are
    optional to save; Local Validation stays `not-established` until it has all three.
-2. **Build.** Open Build from the dashboard's "Build the harness" line, a component's "Not
+2. **Build.** Open Build from the dashboard's "recommended components are built" line, a component's "Not
    built. Open Build." link, or a component's Generate tab. It lists every component in build
    order with a recommendation (`yes`, `optional` or `no`) and the reason, a form for each
    component's settings, a one-click "Use the proposed settings" for every checked
@@ -216,12 +216,12 @@ is read only; paste the token into the field at the top to generate or run check
    recommended component is proposed in build order with the decisions saved so far in its
    prompt, valid proposals are saved, and the files are written, with a live log; you then
    tweak on this page. Saving a target lands here. See [Guided build](docs/build.md).
-3. **Dashboard.** A target's page opens with **How to use this harness** (the studio folder,
-   the mode, and the exact command or copy step) and the single gap to fix first, then every
+3. **Dashboard.** A target's page opens with **How to use this harness** (the mode and
+   the exact command or copy step) and the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of
    every built component in dependency order and writes
    `<studio>/.work/evaluation-YYYY-MM-DD.md`.
-   **Baseline** shows whether Claude Code answers, captures the baseline survey (pick a model
+   **Baseline** shows whether Claude Code is available, captures the baseline survey (pick a model
    from the allowed band and a budget), and compares a harnessed re-run against it; the
    comparison lines appear under it and in the report. **Lab** checks, starts or stops the
    runtime; a target with no managed runtime only supports **Check status**.
