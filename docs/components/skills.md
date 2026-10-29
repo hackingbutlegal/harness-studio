@@ -97,8 +97,8 @@ through the process runner, from that folder (10 minute timeout):
 ```
 
 ```bash
-claude plugin eval <repo>/.work/skills-eval/plugin \
-  --json <repo>/.work/skills-eval/result.json --trust-plugin --no-publish \
+claude plugin eval <studio>/.work/skills-eval/plugin \
+  --json <studio>/.work/skills-eval/result.json --trust-plugin --no-publish \
   --runs <runs> --max-cost-usd <maxCostUsd> --ablation none \
   --model <model for the harness-check task type>
 ```

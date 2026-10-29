@@ -1,7 +1,8 @@
 # Harness Studio
 
-A local web app that generates Claude harness components into a target repo and then checks
-each component with a live probe that reports what it observed, not a claim of completion.
+A local web app that generates Claude harness components for a target repo, into a studio
+folder beside it, and then checks each component with a live probe that reports what it
+observed, not a claim of completion. The repo itself is only read.
 
 **Status:** pre-release, local-only. The component framework, all eleven components, the
 preserved baseline and a desktop browser UI are implemented. The six agent-dependent checks
@@ -21,8 +22,9 @@ telemetry you keep, and which model handles which task. Most of it is edited by 
 checked by feel. You add a rule to `CLAUDE.md` or a deny hook and assume it holds.
 
 Harness Studio treats the harness as something to generate and then prove. It writes eleven
-harness components into a target repo as reviewable file changes, then runs a live check for
-each one against your own Claude Code and records what it observed, kept apart from what it
+harness components as reviewable file changes into a studio folder next to the target repo
+(`<repo-dir>_studio`; the repo itself is only read), then runs a live check for each one
+against your own Claude Code and records what it observed, kept apart from what it
 concluded. A hook is established when a real `PreToolUse` call was denied, not when the JSON
 looks right. A skill is established when `claude plugin eval` shows the Skill tool firing on
 the request it should and staying quiet on one it should not. Memory is established when a
@@ -37,14 +39,19 @@ chain), and an app that answers while the normal operation fails is `blocked`, n
 How a session goes:
 
 1. Point it at a repo. Detection reads the run method, package scripts, languages, instruction
-   file and installed tools, and drafts a target config you confirm.
+   file and installed tools, and drafts a target config you confirm, including how you will
+   use the harness: start Claude Code in the studio folder with the repo added (the default),
+   or copy approved files into the repo yourself.
 2. Capture a baseline: one read-only survey of the repo by Claude Code with no harness loaded,
    kept so a later harnessed run has something to be compared against.
 3. Open Build. It recommends components for this repo in dependency order with a cited reason,
    proposes each one's settings from what it detected, and shows them as forms. Accept the
-   proposals or edit them, preview every file change as one diff, then write.
-4. Run the checks. The six that need an agent run your installed Claude Code headlessly with
-   a model band, a spend cap and the full transcript kept under `.work/`.
+   proposals, edit them, or let Claude Code read the repo and propose them (one block at a
+   time, or every component in one run with a live log), preview every file change as one
+   diff, then write.
+4. Run the checks. The six that need an agent run your installed Claude Code headlessly from
+   the studio folder with the repo added, under a model band and a spend cap, with the full
+   transcript kept under `<repo-dir>_studio/.work/`.
 5. Read each result: `established`, `blocked` with the reason and the next permitted action, or
    `not-established` with what is missing. Each result says what it cannot prove.
 
@@ -87,7 +94,7 @@ ready.
 
 The design follows the workshop described in [Acknowledgments](#acknowledgments), whose harness
 components make a research method explicit and inspectable. Harness Studio turns a component
-into files you can review as a diff, apply to a real repo, and verify live. Observations,
+into files you can review as a diff, deliver next to a real repo, and verify live. Observations,
 interpretations and open questions are kept in separate sections of every result, and a
 precisely preserved blocker counts as a good outcome. The app is target-agnostic and ships no
 target configs; [Using it with your own target](#using-it-with-your-own-target) shows how to
@@ -191,7 +198,9 @@ is read only; paste the token into the field at the top to generate or run check
    **Task** (one sentence on what an AI agent should do in the repo; pick one of the examples
    or write your own; it drives the baseline survey and Memory's first thread), choose **How
    the studio runs this repo** (a detected compose file, or **No managed runtime** when you
-   run it yourself or there is nothing to run), review the other settings, and choose **Save
+   run it yourself or there is nothing to run), choose under **Where the harness lives** how
+   you will use the studio folder (run Claude Code from it with the repo added, or copy
+   approved files into the repo yourself), review the other settings, and choose **Save
    target**. The form lists the decisions Local Validation will ask for. Readiness probes are
    optional to save; Local Validation stays `not-established` until it has all three.
 2. **Build.** Open Build from the dashboard's "Build the harness" line, a component's "Not
@@ -207,9 +216,11 @@ is read only; paste the token into the field at the top to generate or run check
    recommended component is proposed in build order with the decisions saved so far in its
    prompt, valid proposals are saved, and the files are written, with a live log; you then
    tweak on this page. Saving a target lands here. See [Guided build](docs/build.md).
-3. **Dashboard.** A target's page opens with the single gap to fix first, then every
+3. **Dashboard.** A target's page opens with **How to use this harness** (the studio folder,
+   the mode, and the exact command or copy step) and the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of
-   every built component in dependency order and writes `.work/evaluation-YYYY-MM-DD.md`.
+   every built component in dependency order and writes
+   `<studio>/.work/evaluation-YYYY-MM-DD.md`.
    **Baseline** shows whether Claude Code answers, captures the baseline survey (pick a model
    from the allowed band and a budget), and compares a harnessed re-run against it; the
    comparison lines appear under it and in the report. **Lab** checks, starts or stops the
@@ -276,7 +287,8 @@ Back in the first terminal, confirm a config, plan, apply and evaluate:
 ```bash
 curl -s "$HS/api/onboard" -H 'content-type: application/json' -H "x-harness-token: $TOKEN" \
   -d '{"confirm": {
-    "id": "demo", "repoPath": "/tmp/hs-demo", "label": "demo", "task": "quick start",
+    "id": "demo", "repoPath": "/tmp/hs-demo", "studioPath": "/tmp/hs-demo_studio",
+    "usage": "run-from-studio", "label": "demo", "task": "quick start",
     "agentInstructionFile": "CLAUDE.md", "hooksFile": ".claude/settings.local.json",
     "orchestration": {"adapter": "no-runtime", "handle": {}},
     "containerEngine": "docker", "commandAllowlist": ["curl"],
@@ -306,9 +318,10 @@ mv /tmp/hs-demo/data/item.json /tmp/hs-demo/data/item.json.off
 ```
 
 Run the evaluate call again. It prints `"blocked"`: the reach probe passes and the
-normal-operation probe fails. The full record is in
-`/tmp/hs-demo/.work/results/local-validation.json` and `/tmp/hs-demo/.work/setup-record.md`. You can also run the generated check by hand with
-`bash /tmp/hs-demo/scripts/readiness.sh`.
+normal-operation probe fails. Nothing was written under `/tmp/hs-demo`: the full record is in
+`/tmp/hs-demo_studio/.work/results/local-validation.json` and
+`/tmp/hs-demo_studio/.work/setup-record.md`, and the generated check runs by hand with
+`bash /tmp/hs-demo_studio/scripts/readiness.sh`.
 
 ## Using it with your own target
 
@@ -417,7 +430,7 @@ JOB=$(curl -s "$HS/api/lab" -H 'content-type: application/json' \
 ```
 
 **6. Evaluate.** The call runs the check inline and returns the result record, also written to
-`.work/results/local-validation.json` in the target repo.
+`.work/results/local-validation.json` in the studio folder.
 
 ```bash
 curl -s "$HS/api/evaluate" -H 'content-type: application/json' -H "x-harness-token: $TOKEN" \
@@ -433,8 +446,10 @@ curl -N "$HS/api/jobs/$JOB"
 
 ## What gets generated
 
-In the target repo, through plan and apply. Every component adds one marker block to
-`<agentInstructionFile>`, replaced in place on later runs, plus its own files:
+Into the studio folder `<repo-dir>_studio`, next to the target repo, through plan and apply.
+The repo is only read. Every component adds one marker block to the studio folder's
+`<agentInstructionFile>` (which imports the repo's own instruction file when there is one),
+replaced in place on later runs, plus its own files:
 
 | Component              | Files                                                                                              |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
@@ -451,16 +466,29 @@ In the target repo, through plan and apply. Every component adds one marker bloc
 | Security Boundaries    | `scripts/hooks/roe-deny.sh`, `scripts/hooks/roe-rules.json`, one `PreToolUse` entry                |
 
 Hook entries are merged into `<hooksFile>` by identity (event, matcher, command) without
-touching other keys. The [generated files](docs/generated-files.md) page describes each file,
-and lists what is written under `<repo>/.work/` (evidence, agent-run streams, the ledger, the
-baseline) and `~/.harness-studio/targets/`.
+touching other keys. Every script starts with `REPO_ROOT="<absolute repo path>"` and
+`cd "$REPO_ROOT"`, so it acts on the repo from wherever it runs. The
+[generated files](docs/generated-files.md) page describes each file, and lists what is written
+under `<studio>/.work/` (evidence, agent-run streams, the ledger, the baseline, settings
+proposals), `<studio>/.code-graph/` and `~/.harness-studio/targets/`.
+
+Two ways to use the folder, chosen per target and shown on the dashboard:
+
+- **Run from studio** (default): `cd <repo-dir>_studio && claude --add-dir <repo>`. The
+  instruction file, hooks and skills load from the studio folder; the repo stays untouched.
+- **Copy into repo**: copy the files you approve into the repo yourself. The app never writes
+  there, and its checks prove the studio copy, not the one in the repo.
+
+In both modes the live checks run from the studio folder with the repo added, and every result
+says so in its limit.
 
 ## Safety model
 
-The target repo is treated as untrusted and every control is enforced on the server: loopback
-bind, a per-launch token with read / write / run tiers, `Host` and `Origin` checks, a JSON
-content-type gate, app-owned execution config (the in-repo mirror is never read back),
-content-addressed two-phase apply, repo path containment with symlink refusal, label-scoped
+The target repo is treated as untrusted and read only; every control is enforced on the
+server: loopback bind, a per-launch token with read / write / run tiers, `Host` and `Origin`
+checks, a JSON content-type gate, app-owned execution config (the mirror under the studio
+folder is never read back), content-addressed two-phase apply into the studio folder only,
+path containment with symlink refusal, label-scoped
 teardown (adopt vs own), a no-shell process runner with timeouts, and untrusted output treated
 as text. Agent runs add their own bounds: inline app-owned settings the run cannot edit, no
 MCP servers, a tool list, a permission mode that denies anything needing approval, a model
@@ -517,7 +545,7 @@ adding a component or an adapter, and the project layout.
 - **An agent check ended with `budget-exceeded` before doing anything.** The user-level MCP
   servers are excluded (`--strict-mcp-config`), so a check costs well under a cent on haiku;
   a budget error on the first turn means the model's first request alone exceeded the cap.
-  Raise the component's budget setting or check the stream under `.work/agent-runs/`.
+  Raise the component's budget setting or check the stream under `<studio>/.work/agent-runs/`.
 - **Every `start` is refused after a failed start.** The run record from the failed job is
   still there. Call `stop` to clear it.
 

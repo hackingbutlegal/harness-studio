@@ -1,26 +1,33 @@
 # Harness Studio
 
-Local Next.js app that generates Claude harness components for a target repo, into the
-sibling studio folder `<repo-dir>_studio`, and proves each with a live check. Read `README.md` for what it does and `docs/development.md` for how it is
-built. This file is the short version for an agent editing the code.
+Local Next.js app that generates Claude harness components for a target repo into the sibling
+studio folder `<repo-dir>_studio`, and proves each with a live check. Read `README.md` for
+what it does and `docs/development.md` for how it is built. This file is the short version
+for an agent editing the code.
 
 ## What the app must never do
 
 - Claim a pass it did not observe. A check that cannot observe reports `not-established`. A
   blocked target with a preserved reason is a good result. Observed, interpreted and open
-  questions stay in separate lists; `limit` says what the check cannot prove.
+  questions stay in separate lists; `limit` says what the check cannot prove and ends with
+  where it was proved from (`src/lib/evidence/limit.ts`).
+- Write into the target repo. `cfg.repoPath` is read only (`ctx.readTarget`); every write goes
+  to `cfg.studioPath` through `src/lib/api/repo-fs.ts`, and evidence through
+  `ctx.writeWorkFile` under `<studio>/.work/`. Never write outside the studio folder, through
+  a symlink, or without a plan id. Component tests assert the repo fixture is byte-identical
+  after a check; keep that when adding one.
 - Run anything the target repo controls. Execution is driven only by the app-owned config in
   `~/.harness-studio/targets/<id>.json`. A generated script on disk is compared with what
   `plan` generates now and refused (`failed`) if it differs. The mirror
   `<studio>/.work/harness-studio.json` is never read back.
-- Write into the target repo. `cfg.repoPath` is read only (`ctx.readTarget`); every write goes
-  to `cfg.studioPath` through `src/lib/api/repo-fs.ts`, and evidence through
-  `ctx.writeWorkFile` under `<studio>/.work/`. Never write outside the studio folder, through
-  a symlink, or without a plan id. Live checks run with `cwd: studioPath` and
-  `addDirs: [repoPath]`; `usage` only changes the instructions and the `limit` text.
 - Start an agent run without bounds. Every run goes through `ctx.agent.run` with a task type,
-  a model from the band, a budget, a tool list and inline settings. Never add
-  `bypassPermissions`. Never spawn `claude` outside `src/lib/agent/claude-runner.ts`.
+  a model from the band, a budget, a tool list and inline settings. Harness checks run with
+  `cwd: studioPath` and `addDirs: [repoPath]`; the baseline survey and settings proposals run
+  in the repo read-only. Never add `bypassPermissions`. Never spawn `claude` outside
+  `src/lib/agent/claude-runner.ts`, and never spawn `gitnexus` outside
+  `src/lib/settings-proposal/code-graph/`.
+- Save a settings proposal on its own. A Claude proposal is validated, tagged "proposed by
+  Claude" and shown; only Save settings, or the automated build the user started, writes it.
 - Spawn the real `claude` in a test. Tests use `fakeHost` / `unavailableHost` from
   `src/lib/agent/fake-runner.ts`, which executes hook commands for real but fakes the model.
 
@@ -28,11 +35,18 @@ built. This file is the short version for an agent editing the code.
 
 - `src/lib/components/<name>/` is one component: `config.ts` (zod schema, wired into
   `src/lib/config/target-config.ts`), `settings.ts`, `generate.ts`, `evaluate.ts`, `guide.ts`
-  (decisions and example settings), `index.ts`, tests. Register in
-  `src/lib/components/registry.ts`; `dependsOn` drives evaluation order and the top gap.
+  (decisions and example settings), `propose.ts` (what a Claude run reads, field guide, size
+  caps, cross-checks), `index.ts`, tests. Register in `src/lib/components/registry.ts`;
+  `dependsOn` drives evaluation order and the top gap.
+- `src/lib/config/studio.ts` holds the studio path rule and the two usage modes; it has no
+  Node imports because the UI imports it. Filesystem checks live in `src/lib/api/studio-dir.ts`.
 - `src/lib/agent/` is the only process boundary to Claude Code. `src/lib/baseline/` captures
-  and compares the baseline. `src/lib/api/handlers.ts` and `views.ts` are framework-free;
-  route files under `src/app/api/` only parse, authorize and delegate.
+  and compares the baseline. `src/lib/settings-proposal/` runs one proposal (and its
+  `code-graph/` builds the GitNexus index in a shared clone under `<studio>/.code-graph/`);
+  `src/lib/auto-build/` chains proposals, saves and the file write as one job.
+- `src/lib/api/handlers.ts` and `views.ts` are framework-free; route files under
+  `src/app/api/` only parse, authorize and delegate. `gen-context.ts` builds the generation
+  context (studio reads, repo reads).
 - `src/ui/` holds client components that show only what the config and `.work/` files hold.
 - Design spec and plans live outside the repo under `../docs/`; ask for the path if needed.
 
@@ -50,7 +64,8 @@ also formats Markdown. No new dependencies without a stated reason; everything i
 
 - Tests sit next to the code as `*.test.ts`, check behavior through public functions, and
   cover error paths. Fake only the process, network and agent boundaries; use `mkdtemp` for
-  files. When a test exists for a path, break the code once to see it fail.
+  files, and `src/lib/components/test-world-dirs.ts` for a repo plus its studio folder. When
+  a test exists for a path, break the code once to see it fail.
 - Docstrings on non-trivial exports say what, args, returns, throws. No commented-out code.
   Errors name the operation, the input and a fix.
 - Docs: each component has `docs/components/<name>.md`; shared facts live in `README.md`,
@@ -62,9 +77,15 @@ also formats Markdown. No new dependencies without a stated reason; everything i
   user's MCP tools make one haiku turn cost about 25 cents; `--bare` refuses an OAuth login,
   so the baseline uses `--safe-mode`; structured output arrives as `structured_output` on the
   result line and the CLI cuts a StructuredOutput call's input at about 4 KiB (4088 characters
-  passed, 3967 to 4056 were cut), after which it is retried until the run errors, so a schema's
-  caps must bound the whole answer well under that; built-in plugin hooks fire even with `--setting-sources ""`, so match generated
-  hook names rather than counting hooks.
+  passed, 3967 to 4056 were cut), after which it is retried until the run errors, so a
+  schema's caps must bound the whole answer well under that; built-in plugin hooks fire even
+  with `--setting-sources ""`, so match generated hook names rather than counting hooks;
+  `--restricted` confines file tools to `cwd` plus `--add-dir`, which is how a check running
+  from the studio folder still reads the repo.
+- GitNexus facts (1.6.12): `analyze` only writes `.gitnexus/` into the directory it indexes,
+  so the app indexes a `git clone --shared` of the repo; `--index-only` skips its CLAUDE.md,
+  AGENTS.md and skills injection; `query -r` takes an absolute path; resolving the package
+  with `createRequire` breaks under Turbopack, so `bin.ts` walks up to `node_modules`.
 
 ## Local testing
 
@@ -75,5 +96,7 @@ pnpm build && PORT=3100 pnpm exec next start -H 127.0.0.1 -p 3100
 ```
 
 Read the `harness-studio UI:` link with the token from the output. Test against a scratch
-repo, never a real one, and trash its entry from `~/.harness-studio/targets/` afterwards.
-Agent checks cost real money on the user's account: haiku, under a cent per check.
+repo, never a real one. Afterwards trash its entry from `~/.harness-studio/targets/`, its
+`<repo>_studio` folder, and its line in `~/.gitnexus/registry.json` if the code graph ran.
+Agent checks cost real money on the user's account: haiku, under a cent per check; a settings
+proposal is about 5 cents on sonnet, and the automated build about 60 cents on sonnet.
