@@ -11,7 +11,7 @@ import { autoBuildBusy } from "@/lib/auto-build/busy";
 import { getComponent, type ComponentName } from "@/lib/components/registry";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner } from "@/lib/evidence/git";
-import { getJob, waitForJob } from "@/lib/jobs/job-runner";
+import { getJob, waitForJob, type Job, type JobEventMeta } from "@/lib/jobs/job-runner";
 import {
   fakeGitnexus,
   type FakeGitnexusOptions,
@@ -112,12 +112,21 @@ async function git(...args: string[]): Promise<string> {
   return result.stdout.trim();
 }
 
+let lastJob: Job | null = null;
+
 async function build(deps: HandlerDeps, body: Record<string, unknown> = {}) {
   const res = await createHandlers(deps).handleAutoBuild({ targetId: "demo", ...body }, OK);
   if ("refused" in res) throw new Error(`refused: ${res.reason}`);
   const job = await waitForJob(res.jobId);
   if (job.state !== "done") throw new Error(`job ${job.state}: ${job.error ?? ""}`);
+  lastJob = job;
   return job.events.map((event) => event.message);
+}
+
+/** The structured meta of the last built job's events, in order. */
+function metas(): JobEventMeta[] {
+  const events = lastJob?.events ?? [];
+  return events.flatMap((event) => (event.meta === undefined ? [] : [event.meta]));
 }
 
 beforeEach(async () => {
@@ -170,6 +179,18 @@ describe("handleAutoBuild", () => {
     expect(events.some((e) => e.startsWith("skipped External Integrations"))).toBe(true);
     expect(events.some((e) => /^wrote \d+ file\(s\)$/.test(e))).toBe(true);
     expect(events.at(-1)).toMatch(/^done: \d+ saved, 0 kept, 1 left as proposals, 1 skipped/);
+    const steps = metas().filter((meta) => meta.kind === "step");
+    expect(steps[0]).toMatchObject({ component: "local-validation", index: 0, state: "proposing" });
+    expect(steps).toContainEqual(
+      expect.objectContaining({ component: "memory", state: "left", detail: expect.any(String) }),
+    );
+    expect(steps.every((step) => step.total === steps[0]?.total)).toBe(true);
+    const phases = metas()
+      .filter((meta) => meta.kind === "phase")
+      .map((meta) => meta.phase);
+    expect(phases.slice(0, 1)).toEqual(["indexing"]);
+    expect(phases.slice(-4)).toEqual(["planning", "writing", "writing", "done"]);
+    expect(metas().at(-1)).toMatchObject({ phase: "done", written: expect.any(Number) });
     expect(await readFile(join(studio, "CLAUDE.md"), "utf8")).toContain("harness-studio");
     expect(await readFile(join(repo, "CLAUDE.md"), "utf8")).toBe("# demo\n");
     expect(await git("status", "--porcelain", "--untracked-files=all")).toBe("");
@@ -187,6 +208,7 @@ describe("handleAutoBuild with saved settings and refusals", () => {
     const events = await build(deps, { model: "sonnet" });
     expect(requests.map(componentOf)).not.toContain("hooks");
     expect(events).toContain("Hooks: settings already saved, kept");
+    expect(metas()).toContainEqual(expect.objectContaining({ component: "hooks", state: "kept" }));
     expect((await deps.readConfig("demo")).components?.hooks).toEqual({ job: "observe" });
     expect(requests.every((req) => req.model === "sonnet" && req.maxBudgetUsd === 0.5)).toBe(true);
   });
