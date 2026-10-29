@@ -72,7 +72,7 @@ describe.each([
     expect((await hooks.missing(genCtx(cfg))).length).toBe(3);
     const first = await hooks.plan(genCtx(cfg));
     for (const change of first.changes)
-      await writeRepoFile(cfg.repoPath, change.path, change.after);
+      await writeRepoFile(cfg.studioPath, change.path, change.after);
     expect(await hooks.missing(genCtx(cfg))).toEqual([]);
     const second = await hooks.plan(genCtx(cfg));
     for (const change of second.changes) expect(change.after).toBe(change.before);
@@ -115,13 +115,13 @@ describe("hooks file merge", () => {
     const cfg = await makeRepo(CONTROL, { ".claude/settings.json": existing }, false);
     const first = await hooks.plan(genCtx(cfg));
     await writeRepoFile(
-      cfg.repoPath,
+      cfg.studioPath,
       ".claude/settings.json",
       changeAt(first.changes, ".claude/settings.json"),
     );
-    const hand = (await readRepoFile(cfg.repoPath, ".claude/settings.json")) ?? "";
+    const hand = (await readRepoFile(cfg.studioPath, ".claude/settings.json")) ?? "";
     const reindented = JSON.stringify(JSON.parse(hand), null, 4);
-    await writeRepoFile(cfg.repoPath, ".claude/settings.json", reindented);
+    await writeRepoFile(cfg.studioPath, ".claude/settings.json", reindented);
     const second = await hooks.plan(genCtx(cfg));
     const change = second.changes.find((c) => c.path === ".claude/settings.json");
     expect(change?.after).toBe(reindented);
@@ -136,7 +136,7 @@ describe("hooks file merge", () => {
       ),
     ).toBe(true);
     await expect(hooks.plan(genCtx(cfg))).rejects.toThrow(/\.claude\/settings\.json is not usable/);
-    expect(await readRepoFile(cfg.repoPath, ".claude/settings.json")).toBe("{ not json");
+    expect(await readRepoFile(cfg.studioPath, ".claude/settings.json")).toBe("{ not json");
   });
 
   test("a hooks key of the wrong shape is reported as invalid", async () => {

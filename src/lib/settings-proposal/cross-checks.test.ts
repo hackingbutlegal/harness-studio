@@ -6,6 +6,8 @@ import { runCrossChecks, scriptOf, type CheckIo } from "@/lib/settings-proposal/
 const CFG: TargetConfig = {
   id: "demo",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "Demo",
   task: "find flaws",
   agentInstructionFile: "CLAUDE.md",

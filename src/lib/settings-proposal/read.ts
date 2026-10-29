@@ -36,8 +36,8 @@ export async function readProposalRecord(
 ): Promise<StoredProposal> {
   try {
     const rel = recordFile(name);
-    await deps.assertNoSymlinkParts(cfg.repoPath, rel);
-    const text = await deps.readRepoFile(cfg.repoPath, rel);
+    await deps.assertNoSymlinkParts(cfg.studioPath, rel);
+    const text = await deps.readRepoFile(cfg.studioPath, rel);
     if (text === null) return { record: null };
     const hashes = await deps.readResultHashes(cfg.id);
     if (hashes[hashKey(name)] !== sha256(text)) return { record: null, error: UNVERIFIED_PROPOSAL };

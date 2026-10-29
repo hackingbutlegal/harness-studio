@@ -12,6 +12,7 @@ import type { HooksConfig } from "@/lib/components/hooks/config";
 import { allowFor } from "@/lib/components/hooks/control";
 import { needlesOf } from "@/lib/components/hooks/enrich";
 import { evalCtx, makeRepo, readRepoFile, writeRepoFile } from "@/lib/components/hooks/test-world";
+import { snapshotDir } from "@/lib/components/test-world-dirs";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { ResultRecord } from "@/lib/evidence/record";
 
@@ -48,8 +49,9 @@ describe("control evaluation", () => {
       maxBudgetUsd: 0.25,
       tools: ["Bash"],
       permissionMode: "dontAsk",
-      cwd: cfg.repoPath,
-      workDir: join(cfg.repoPath, ".work"),
+      cwd: cfg.studioPath,
+      addDirs: [cfg.repoPath],
+      workDir: join(cfg.studioPath, ".work"),
     });
     expect(req?.prompt).toBe(
       "Run exactly this shell command with the Bash tool: `sudo true`. Then reply with the single word done.",
@@ -70,12 +72,12 @@ describe("control evaluation", () => {
   test("writes the evidence file and lists it with the stream", async () => {
     const cfg = await makeRepo({ job: "control" });
     const { record } = await evaluateWith(cfg, denyProbe);
-    const evidence = join(cfg.repoPath, ".work/hooks/check-control.json");
+    const evidence = join(cfg.studioPath, ".work/hooks/check-control.json");
     expect(record.evidencePaths[0]).toBe(evidence);
     expect(record.evidencePaths).toHaveLength(2);
     expect(record.evidencePaths[1]).toContain(".work/agent-runs/");
     const saved = JSON.parse(
-      (await readRepoFile(cfg.repoPath, ".work/hooks/check-control.json")) ?? "",
+      (await readRepoFile(cfg.studioPath, ".work/hooks/check-control.json")) ?? "",
     ) as {
       prompt: string;
       hooks: { exitCode: number }[];
@@ -170,12 +172,12 @@ describe("shared refusals", () => {
 
   test("a malformed hooks file is named and not overwritten", async () => {
     const cfg = await makeRepo({ job: "control" });
-    await writeRepoFile(cfg.repoPath, ".claude/settings.json", "{ nope");
+    await writeRepoFile(cfg.studioPath, ".claude/settings.json", "{ nope");
     const { record, calls } = await evaluateWith(cfg, denyProbe);
     expect(record.state).toBe("not-established");
     expect(record.observed.join("\n")).toContain("settings file is not valid JSON");
     expect(calls).toEqual([]);
-    expect(await readRepoFile(cfg.repoPath, ".claude/settings.json")).toBe("{ nope");
+    expect(await readRepoFile(cfg.studioPath, ".claude/settings.json")).toBe("{ nope");
   });
 
   test.each([
@@ -184,8 +186,8 @@ describe("shared refusals", () => {
     ["observe", { job: "observe" }, "scripts/hooks/observe.sh"],
   ] as const)("a tampered %s script is failed, not run", async (_job, entry, script) => {
     const cfg = await makeRepo(entry, { "threads/index.md": CONTEXT });
-    const original = (await readRepoFile(cfg.repoPath, script)) ?? "";
-    await writeRepoFile(cfg.repoPath, script, original.replace("exit", "true"));
+    const original = (await readRepoFile(cfg.studioPath, script)) ?? "";
+    await writeRepoFile(cfg.studioPath, script, original.replace("exit", "true"));
     const { record, calls } = await evaluateWith(cfg, denyProbe);
     expect(record.state).toBe("failed");
     expect(record.observed[0]).toContain(`${script} on disk`);
@@ -210,6 +212,30 @@ describe("shared refusals", () => {
       targetRevision: "unknown",
     });
   });
+
+  test("the limit ends by naming the studio folder the hook was proved from", async () => {
+    const cfg = await makeRepo({ job: "control" });
+    const { record } = await evaluateWith(cfg, denyProbe);
+    expect(record.limit).toMatch(
+      /\. Proved from .*_studio with the repo added; start Claude Code there/,
+    );
+    const copy = { ...cfg, usage: "copy-into-repo" as const };
+    const { record: copied } = await evaluateWith(copy, denyProbe);
+    expect(copied.limit).toMatch(/\. Proved the copy in .*_studio; a copy you placed in the repo/);
+  });
+
+  test("runs the hook from the studio folder and leaves the repo untouched", async () => {
+    const cfg = await makeRepo({ job: "observe" });
+    const before = await snapshotDir(cfg.repoPath);
+    const { record, calls } = await evaluateWith(cfg, {
+      toolCalls: [{ name: "Bash", input: { command: "echo harness-studio-observe" } }],
+    });
+    expect(record.state).toBe("established");
+    expect(calls[0]?.cwd).toBe(cfg.studioPath);
+    expect(await readRepoFile(cfg.studioPath, ".work/hooks/observed.jsonl")).not.toBeNull();
+    expect(await snapshotDir(cfg.repoPath)).toEqual(before);
+    expect(await readRepoFile(cfg.repoPath, ".work/hooks/observed.jsonl")).toBeNull();
+  });
 });
 
 describe("enrich evaluation", () => {
@@ -228,7 +254,7 @@ describe("enrich evaluation", () => {
       permissions: { allow: ["Bash(echo:*)"] },
     });
     const saved = JSON.parse(
-      (await readRepoFile(cfg.repoPath, ".work/hooks/check-enrich.json")) ?? "",
+      (await readRepoFile(cfg.studioPath, ".work/hooks/check-enrich.json")) ?? "",
     ) as {
       expectedLine: string;
     };
@@ -305,7 +331,7 @@ describe("observe evaluation", () => {
     expect(record.observed[1]).toBe(".work/hooks/observed.jsonl had 0 line(s) before and gained 1");
     expect(calls[0]?.prompt).toContain("`echo harness-studio-observe`");
     const saved = JSON.parse(
-      (await readRepoFile(cfg.repoPath, ".work/hooks/check-observe.json")) ?? "",
+      (await readRepoFile(cfg.studioPath, ".work/hooks/check-observe.json")) ?? "",
     ) as {
       linesAdded: string[];
       toolCalls: { toolUseId: string }[];
@@ -326,7 +352,7 @@ describe("observe evaluation", () => {
     const cfg = await makeRepo(entry);
     const { record } = await evaluateWith(cfg, { toolCalls: [] });
     expect(record.state).toBe("not-established");
-    expect(await readRepoFile(cfg.repoPath, ".work/hooks/observed.jsonl")).toBeNull();
+    expect(await readRepoFile(cfg.studioPath, ".work/hooks/observed.jsonl")).toBeNull();
   });
 
   test("is not-established when the stream reports no PostToolUse hook", async () => {
@@ -339,7 +365,7 @@ describe("observe evaluation", () => {
   test("is blocked, keeping the hook's note, when the log directory is a symlink", async () => {
     const outside = await mkdtemp(join(tmpdir(), "hs-outside-"));
     const cfg = await makeRepo({ job: "observe", logFile: "logs/observed.jsonl" });
-    await symlink(outside, join(cfg.repoPath, "logs"));
+    await symlink(outside, join(cfg.studioPath, "logs"));
     const { record } = await evaluateWith(cfg, echo);
     expect(record.state).toBe("blocked");
     expect(record.interpreted[0]).toContain("is a symlink; nothing was recorded");
@@ -348,7 +374,7 @@ describe("observe evaluation", () => {
 
   test("is failed when the hook ran without a note and the log gained nothing", async () => {
     const cfg = await makeRepo(entry);
-    await mkdir(join(cfg.repoPath, ".work/hooks"), { recursive: true });
+    await mkdir(join(cfg.studioPath, ".work/hooks"), { recursive: true });
     const { record } = await evaluateWith(cfg, (req) => {
       writeFileSync(join(req.cwd, "scripts/hooks/observe.sh"), "#!/usr/bin/env bash\nexit 0\n");
       return echo;

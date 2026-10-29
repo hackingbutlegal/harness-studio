@@ -85,7 +85,7 @@ the refusal and left unchanged.
 ### The ledger writer
 
 Claude Code runs the hook with the repo as its working directory and the hook payload on stdin.
-The writer appends one JSON line to `.work/telemetry/ledger.jsonl` under the repo that holds the
+The writer appends one JSON line to `.work/telemetry/ledger.jsonl` under the studio folder that holds the
 script. An optional first argument names another ledger file, which the live check uses for its
 probe. The writer always exits 0 and prints nothing to stdout, because a `SessionStart` hook's
 stdout is added to the agent's context. Every problem is one `telemetry:` line on stderr and no
@@ -132,13 +132,14 @@ Evaluate first compares both scripts and the hooks file with what plan generates
 runs the redaction probe, which needs no agent. Then it runs the agent.
 
 1. **Probe.** A crafted `PostToolUse` payload holding `Authorization: Bearer abc123` and
-   `password=hunter2` is piped through `bash scripts/hooks/ledger-append.sh` into
-   `.work/telemetry/redaction-probe.jsonl`. The line must contain `[redacted]` and neither
-   secret.
-2. **Agent run.** The run uses task type `harness-check`, the policy's floor model, a budget of
-   0.25 USD, only the Bash tool and `Bash(echo:*)` allowed. Its inline settings hold exactly the
-   generated hook entries. The prompt asks for `echo telemetry-one`, then `echo telemetry-two`,
-   then a one-word reply. The check counts the ledger lines before and after.
+   `password=hunter2` is piped through `bash scripts/hooks/ledger-append.sh`, run from the
+   studio folder, into the studio folder's `.work/telemetry/redaction-probe.jsonl`. The line
+   must contain `[redacted]` and neither secret.
+2. **Agent run.** The run starts in the studio folder with the repo added, and uses task type
+   `harness-check`, the policy's floor model, a budget of 0.25 USD, only the Bash tool and
+   `Bash(echo:*)` allowed. Its inline settings hold exactly the generated hook entries. The
+   prompt asks for `echo telemetry-one`, then `echo telemetry-two`, then a one-word reply. The
+   check counts the ledger lines before and after.
 
 | State             | Condition                                                                                                                                                                                                                                                                                                                                         |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -20,6 +20,8 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 const baseCfg: TargetConfig = {
   id: "demo",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "Demo",
   task: "run the demo",
   agentInstructionFile: "CLAUDE.md",
@@ -41,8 +43,17 @@ const baseCfg: TargetConfig = {
   containerEngine: "docker",
 };
 
-function genCtx(files: Record<string, string>, cfg: TargetConfig = baseCfg): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+/** A generation context over studio `files`; `repoFiles` is what the target repo holds. */
+function genCtx(
+  files: Record<string, string>,
+  cfg: TargetConfig = baseCfg,
+  repoFiles: Record<string, string> = {},
+): GenCtx {
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => repoFiles[p] ?? null,
+  };
 }
 
 function genCtxWithInstruction(content: string): GenCtx {
@@ -93,7 +104,8 @@ function evalCtx(probes: ProbeResult[]): EvalCtx {
     adapter: scriptedAdapter(probes),
     run: shaRunner,
     readFile: readFrom(BUILT),
-    writeWorkFile: async (rel) => `/repo/.work/${rel}`,
+    readTarget: readFrom(BUILT),
+    writeWorkFile: async (rel) => `/repo_studio/.work/${rel}`,
     now: () => new Date("2026-10-27T12:00:00.000Z"),
     agent: unavailableHost(),
   };
@@ -191,6 +203,18 @@ describe("localValidation.plan", () => {
     );
     expect(body).not.toContain("Containers this harness starts carry");
     expect(body).toMatch(/blocked/);
+    expect(body).not.toContain("@/repo/CLAUDE.md");
+  });
+
+  test("imports the repo's own instruction file when the repo has one", async () => {
+    const repoFiles = { "CLAUDE.md": "# The repo's rules\n" };
+    const plan = await localValidation.plan(genCtx({}, baseCfg, repoFiles));
+    const body = changeFor(plan.changes, "CLAUDE.md");
+    expect(body).toContain(
+      "## Local validation\n\n@/repo/CLAUDE.md\n\nThe line above imports the repo's own " +
+        "instruction file, so its rules load in a session\nstarted from this studio folder.\n",
+    );
+    expect(body).not.toContain("# The repo's rules");
     expect(body).toContain("bash scripts/readiness.sh");
     expect(body).toContain("bash scripts/lab-up.sh");
     expect(body).toContain("bash scripts/stop.sh");
@@ -259,12 +283,13 @@ describe("localValidation.plan scripts", () => {
     );
   });
 
-  test("scripts cd to the repo from their own location, never a hard-coded path", async () => {
+  test("scripts cd to the repo by its absolute path, not from their own location", async () => {
     const plan = await localValidation.plan(genCtx({}));
     for (const path of ["scripts/lab-up.sh", "scripts/readiness.sh", "scripts/stop.sh"]) {
       const script = changeFor(plan.changes, path);
-      expect(script).toContain(`cd "$(dirname "$0")/.."`);
-      expect(script).not.toContain("/repo");
+      expect(script).toContain(`set -euo pipefail\n`);
+      expect(script).toContain(`REPO_ROOT='/repo'\ncd "$REPO_ROOT"\n`);
+      expect(script).not.toContain('dirname "$0"');
     }
   });
 
@@ -361,12 +386,16 @@ async function readinessFor(cfg: TargetConfig): Promise<string> {
   return changeFor((await localValidation.plan(genCtx({}, cfg))).changes, "scripts/readiness.sh");
 }
 
-/** Runs a generated readiness.sh with a stub `curl` that prints `stdout` and exits 0. */
-async function runReadinessWithCurl(script: string, stdout: string): Promise<number | null> {
+/**
+ * Runs the readiness.sh planned for `cfg`, with the temp dir as the repo, and a stub `curl`
+ * that prints `stdout` and exits 0.
+ */
+async function runReadinessWithCurl(cfg: TargetConfig, stdout: string): Promise<number | null> {
   const dir = await mkdtemp(join(tmpdir(), "readiness-sh-"));
   try {
     await mkdir(join(dir, "scripts"));
     await mkdir(join(dir, "bin"));
+    const script = await readinessFor({ ...cfg, repoPath: dir });
     await writeFile(join(dir, "scripts", "readiness.sh"), script, "utf8");
     await writeFile(join(dir, "body"), stdout, "utf8");
     const stub = `#!/bin/sh\nprintf '%s' "$*" > "${dir}/args"\ncat "${dir}/body"\n`;
@@ -406,11 +435,11 @@ describe("localValidation.plan url probes", () => {
   });
 
   test("the generated script passes only on the expected status and identity", async () => {
-    const script = await readinessFor(SESSION_CFG);
     const body = JSON.stringify({ error: "bad_credentials" });
-    expect(await runReadinessWithCurl(script, `${body}\n400`)).toBe(0);
-    expect(await runReadinessWithCurl(script, `${body}\n200`)).toBe(1);
-    expect(await runReadinessWithCurl(script, `${JSON.stringify({ error: "x" })}\n400`)).toBe(1);
+    expect(await runReadinessWithCurl(SESSION_CFG, `${body}\n400`)).toBe(0);
+    expect(await runReadinessWithCurl(SESSION_CFG, `${body}\n200`)).toBe(1);
+    const other = `${JSON.stringify({ error: "x" })}\n400`;
+    expect(await runReadinessWithCurl(SESSION_CFG, other)).toBe(1);
   });
 
   test("the instructions describe the configured POST normal-operation probe", async () => {
@@ -618,6 +647,17 @@ describe("localValidation.evaluate blocked record", () => {
         "<service>) and re-run readiness after it recovers; do not modify the target.",
     );
     expect(r.limit).toContain("no log tail is captured in this version");
+    expect(r.limit).toMatch(
+      /\. Proved from \/repo_studio with the repo added; start Claude Code there to get the same behaviour\.$/,
+    );
+  });
+
+  test("the limit says the studio copy is unverified in the repo under copy-into-repo", async () => {
+    const ctx = { ...evalCtxFalse200(), cfg: { ...baseCfg, usage: "copy-into-repo" as const } };
+    const r = await localValidation.evaluate(ctx);
+    expect(r.limit).toMatch(
+      /\. Proved the copy in \/repo_studio; a copy you placed in the repo is not verified by this check\.$/,
+    );
   });
 
   test("a status call that throws is recorded, and the record is still blocked", async () => {

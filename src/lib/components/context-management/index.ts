@@ -28,7 +28,7 @@ async function plan(ctx: GenCtx): Promise<GenerationPlan> {
       after: upsertMarkerBlock(instructionBefore ?? "", NAME, instructionBody(config)),
     },
   ];
-  for (const file of config.filters.flatMap(filterFiles)) {
+  for (const file of config.filters.flatMap((filter) => filterFiles(cfg.repoPath, filter))) {
     changes.push({ path: file.path, before: await readFile(file.path), after: file.content });
   }
   return planChanges(changes);
@@ -57,7 +57,8 @@ async function missing(ctx: GenCtx): Promise<string[]> {
   if (problem !== null) {
     parts.push(`${instructionFile} (${problem})`);
   }
-  for (const file of config.filters.flatMap(filterFiles)) {
+  const { repoPath } = ctx.cfg;
+  for (const file of config.filters.flatMap((filter) => filterFiles(repoPath, filter))) {
     if ((await ctx.readFile(file.path)) === null) {
       parts.push(file.path);
     }

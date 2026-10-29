@@ -63,12 +63,12 @@ async function startRecordedJob(
   base: Omit<RunRecord, "jobId">,
   work: { kind: "lab-start" | "lab-stop"; fn: JobFn },
 ): Promise<string> {
-  await deps.ensureRepoDir(cfg.repoPath, ".work/jobs");
+  await deps.ensureRepoDir(cfg.studioPath, ".work/jobs");
   let markRecorded: (ok: boolean) => void = () => {};
   const recorded = new Promise<boolean>((resolve) => {
     markRecorded = resolve;
   });
-  const job = deps.jobs.startJob(join(cfg.repoPath, ".work"), work.kind, async (emit, signal) => {
+  const job = deps.jobs.startJob(join(cfg.studioPath, ".work"), work.kind, async (emit, signal) => {
     if (!(await recorded)) {
       throw new Error(`the lab run record for ${cfg.id} could not be written; nothing was done`);
     }

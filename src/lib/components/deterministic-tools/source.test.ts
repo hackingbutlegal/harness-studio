@@ -77,6 +77,7 @@ function realCtx(settings = SETTINGS): EvalCtx {
     },
     run: fakeSemgrep,
     readFile: (p) => readRepoFile(repo, p),
+    readTarget: (p) => readRepoFile(repo, p),
     writeWorkFile: async (rel, content) => {
       const path = join(repo, ".work", rel);
       await mkdir(dirname(path), { recursive: true });

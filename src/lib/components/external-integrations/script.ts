@@ -6,6 +6,7 @@ import {
 import type { Settings } from "@/lib/components/external-integrations/settings";
 import { shellQuote } from "@/lib/components/local-validation/scripts";
 import { generatedMarker } from "@/lib/generation/header";
+import { repoRootLine } from "@/lib/generation/repo-root";
 
 /** Repo-relative path of the generated fetcher. */
 export const SCRIPT_PATH = "scripts/gh-fact.sh";
@@ -76,9 +77,9 @@ function slugLines(slug: string | undefined): string[] {
     `gh-fact: origin is not ${ssh}<owner>/<repo> or ${https}<owner>/<repo> (optionally ` +
     "ending in .git); set slug in the studio config";
   return [
-    "# No slug is configured: derive it from the origin remote. Only github.com remotes count;",
-    "# the remote URL is never printed, since it can carry credentials.",
-    "remote=$(git -c core.fsmonitor=false remote get-url origin) || remote=''",
+    "# No slug is configured: derive it from the repo's origin remote. Only github.com remotes",
+    "# count; the remote URL is never printed, since it can carry credentials.",
+    "remote=$(git -C \"$REPO_ROOT\" -c core.fsmonitor=false remote get-url origin) || remote=''",
     'case "$remote" in',
     `  ${ssh}*) slug=\${remote#${ssh}} ;;`,
     `  ${https}*) slug=\${remote#${https}} ;;`,
@@ -177,22 +178,27 @@ function recordLines(requiredFields: string[]): string[] {
  * to `SCRIPT_RESPONSE`, then prints the record (question first) and saves it to
  * `SCRIPT_RECORD`. It exits 0 only on HTTP 2xx, the right identity and every required field.
  * Before fetching it refuses (exit 2) when `.work`, `.work/integrations` or an output path is
- * a symlink; each output is written to a `mktemp` file beside it and moved into place.
+ * a symlink; each output is written to a `mktemp` file beside it and moved into place. It
+ * works in its own folder (the studio folder, where `.work/` is) and reads the origin remote
+ * from the repo by absolute path.
  *
  * Args:
+ *   repoPath: The absolute path of the target repo.
  *   settings: The component settings; every value is single-quoted as data.
  *
  * Returns:
  *   The script text, deterministic for the given settings.
  */
-export function ghFactScript(settings: Settings): string {
+export function ghFactScript(repoPath: string, settings: Settings): string {
   const lines = [
     "#!/usr/bin/env bash",
     generatedMarker("external-integrations"),
     "set -euo pipefail",
     "# Fetches one public fact about this repo from the GitHub API. Bounded: https only, no",
     "# redirects, 15 s, 256 KiB, no retries, no ~/.curlrc, and never any credentials.",
+    "# .work/ sits beside this script's folder (the studio folder); only git reads the repo.",
     `cd "$(dirname "$0")/.."`,
+    repoRootLine(repoPath),
     `question=${shellQuote(oneLine(settings.question))}`,
     ...slugLines(settings.slug),
     ...slugCheckLines(),

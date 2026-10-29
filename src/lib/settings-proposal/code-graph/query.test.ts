@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,7 @@ import { assertNoSymlinkParts, readRepoFile } from "@/lib/api/repo-fs";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner } from "@/lib/evidence/git";
 import { gitnexusBin } from "@/lib/settings-proposal/code-graph/bin";
+import { cloneDir } from "@/lib/settings-proposal/code-graph/clone";
 import {
   fakeGitnexus,
   writeFakeIndex,
@@ -63,6 +64,7 @@ const RESULT = {
 };
 
 let repo: string;
+let studio: string;
 let cfg: TargetConfig;
 
 function ioWith(opts: FakeGitnexusOptions = {}) {
@@ -80,9 +82,13 @@ function json(value: unknown) {
 
 beforeEach(async () => {
   repo = await realpath(await mkdtemp(join(tmpdir(), "code-graph-query-")));
+  studio = `${repo}_studio`;
+  await mkdir(studio);
   cfg = {
     id: "demo",
     repoPath: repo,
+    studioPath: studio,
+    usage: "run-from-studio",
     label: "Demo",
     task: "find input handling flaws",
     agentInstructionFile: "CLAUDE.md",
@@ -101,15 +107,18 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(repo, { recursive: true, force: true });
+  await rm(studio, { recursive: true, force: true });
 });
 
 describe("argv and binary", () => {
-  test("queryArgv is exactly query <concept> -r <repo> -l 5 -c <task>", () => {
-    expect(queryArgv("health check endpoint", "/r/app", "find flaws")).toEqual([
+  test("queryArgv is exactly query <concept> -r <clone> -l 5 -c <task>", () => {
+    expect(
+      queryArgv("health check endpoint", "/r/app_studio/.code-graph/src", "find flaws"),
+    ).toEqual([
       "query",
       "health check endpoint",
       "-r",
-      "/r/app",
+      "/r/app_studio/.code-graph/src",
       "-l",
       "5",
       "-c",
@@ -169,8 +178,8 @@ describe("codeGraphContext", () => {
     expect(spawns).toEqual([]);
   });
 
-  test("runs at most two concepts with the pinned CLI, repo path, task and timeout", async () => {
-    await writeFakeIndex(repo);
+  test("runs at most two concepts with the pinned CLI, clone path, task and timeout", async () => {
+    await writeFakeIndex(cfg);
     const { io, spawns } = ioWith({ query: json(RESULT) });
     const graph = await codeGraphContext(io, cfg, ["one", "two", "three"]);
     expect(graph.available).toBe(true);
@@ -178,19 +187,21 @@ describe("codeGraphContext", () => {
     expect(graph.text.startsWith("one:\nflow: Request handling (3 steps)\n")).toBe(true);
     expect(graph.text).toContain("\ntwo:\nflow: Request handling");
     expect(graph.text.length).toBeLessThanOrEqual(CODE_GRAPH_MAX_CHARS);
+    const clone = cloneDir(cfg);
+    expect(clone).toBe(join(studio, ".code-graph", "src"));
     expect(spawns.map((s) => s.args.slice(1))).toEqual([
-      queryArgv("one", repo, cfg.task),
-      queryArgv("two", repo, cfg.task),
+      queryArgv("one", clone, cfg.task),
+      queryArgv("two", clone, cfg.task),
     ]);
     expect(spawns[0]?.cmd).toBe(process.execPath);
     expect(spawns[0]?.args[0]).toMatch(/\/dist\/cli\/index\.js$/);
-    expect(spawns[0]?.opts).toEqual({ cwd: repo, timeoutMs: QUERY_TIMEOUT_MS });
+    expect(spawns[0]?.opts).toEqual({ cwd: clone, timeoutMs: QUERY_TIMEOUT_MS });
     expect(MAX_CONCEPTS).toBe(2);
     expect(QUERY_TIMEOUT_MS).toBe(15_000);
   });
 
   test("caps the whole block and ends it with [cut]", async () => {
-    await writeFakeIndex(repo);
+    await writeFakeIndex(cfg);
     const definitions = Array.from({ length: 200 }, (_, i) => ({
       id: `Function:src/f${i}.ts:fn${i}`,
       name: `function${i}`,
@@ -206,7 +217,7 @@ describe("codeGraphContext", () => {
   });
 
   test("notes a stale index in the reason while still answering", async () => {
-    await writeFakeIndex(repo, undefined, "0123456789".repeat(4));
+    await writeFakeIndex(cfg, undefined, "0123456789".repeat(4));
     const { io } = ioWith({ query: json(RESULT) });
     const graph = await codeGraphContext(io, cfg, ["a"]);
     expect(graph.available).toBe(true);
@@ -214,7 +225,7 @@ describe("codeGraphContext", () => {
   });
 
   test("is unavailable when the CLI is missing, prints no JSON, or finds nothing", async () => {
-    await writeFakeIndex(repo);
+    await writeFakeIndex(cfg);
     const missing = ioWith().io;
     expect(await codeGraphContext(missing, cfg, ["a"])).toEqual({
       available: false,
@@ -240,7 +251,7 @@ describe("codeGraphContext", () => {
     const stderr =
       "  GitNexus Query (1.6.12)\nfile:///x/local-backend.js:1435\n" +
       'Error: Repository "/r" not found. Available: a, b\n    at LocalBackend.select';
-    await writeFakeIndex(repo);
+    await writeFakeIndex(cfg);
     const { io } = ioWith({ query: () => ({ code: 1, stdout: "", stderr }) });
     const graph = await codeGraphContext(io, cfg, ["a"]);
     expect(graph.available).toBe(false);

@@ -1,7 +1,7 @@
 /**
  * Test support for Model Routing: a target config, a generation context over an in-memory
- * repo, and an evaluation context over a real temp directory so the fake agent's ledger
- * lines land on disk where the check reads them.
+ * repo, and an evaluation context over a real repo and studio folder so the fake agent's
+ * ledger lines land on disk, under the studio folder, where the check reads them.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -20,6 +20,8 @@ export function cfgWith(entry: ModelRoutingConfig | undefined, repoPath = "/repo
   return {
     id: "demo",
     repoPath,
+    studioPath: `${repoPath}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "research the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -33,10 +35,14 @@ export function cfgWith(entry: ModelRoutingConfig | undefined, repoPath = "/repo
 }
 
 export function genCtx(files: Record<string, string>, cfg = cfgWith(EXAMPLE_CONFIG)): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
-/** The repo files after the plan is applied to a repo holding only `# Demo`. */
+/** The studio files after the plan is applied to a folder holding only `# Demo`. */
 export async function built(cfg = cfgWith(EXAMPLE_CONFIG)): Promise<Record<string, string>> {
   const files: Record<string, string> = { "CLAUDE.md": "# Demo\n" };
   for (const change of (await modelRouting.plan(genCtx(files, cfg))).changes) {
@@ -56,19 +62,24 @@ async function readOrNull(path: string): Promise<string | null> {
   }
 }
 
-/** Writes `files` under `dir` and returns an evaluation context rooted there. */
+/**
+ * Writes `files` under the studio folder of `repo` (its sibling `<repo>_studio`) and returns
+ * an evaluation context rooted on both.
+ */
 export async function evalCtx(
-  dir: string,
+  repo: string,
   files: Record<string, string>,
   agent: AgentHost,
   entry: ModelRoutingConfig | null = EXAMPLE_CONFIG,
 ): Promise<EvalCtx> {
+  const cfg = cfgWith(entry ?? undefined, repo);
+  const studio = cfg.studioPath;
   for (const [rel, content] of Object.entries(files)) {
-    await mkdir(dirname(join(dir, rel)), { recursive: true });
-    await writeFile(join(dir, rel), content);
+    await mkdir(dirname(join(studio, rel)), { recursive: true });
+    await writeFile(join(studio, rel), content);
   }
   return {
-    cfg: cfgWith(entry ?? undefined, dir),
+    cfg,
     adapter: {
       start: async () => ({ runId: "r1", label: "io.harness-studio.run=r1" }),
       stop: async () => undefined,
@@ -76,9 +87,10 @@ export async function evalCtx(
       readiness: async () => [],
     },
     run: gitRunner,
-    readFile: (p) => readOrNull(join(dir, p)),
+    readFile: (p) => readOrNull(join(studio, p)),
+    readTarget: (p) => readOrNull(join(repo, p)),
     writeWorkFile: async (rel, content) => {
-      const path = join(dir, ".work", rel);
+      const path = join(studio, ".work", rel);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, content);
       return path;

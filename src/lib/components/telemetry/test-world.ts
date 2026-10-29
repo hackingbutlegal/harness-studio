@@ -1,17 +1,18 @@
 /**
- * Test support for Telemetry: a real repo in a temp directory, the plan applied to it, and an
- * evaluation context over the real filesystem and the real process runner. Only the agent
- * boundary is faked, by the callers, with `fakeHost`.
+ * Test support for Telemetry: a real repo with its sibling studio folder in a temp directory,
+ * the plan applied into the studio folder, and an evaluation context over the real filesystem
+ * and the real process runner. Only the agent boundary is faked, by the callers, with
+ * `fakeHost`.
  */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import type { AgentHost } from "@/lib/agent/policy";
 import { unavailableHost } from "@/lib/agent/fake-runner";
 import { telemetry } from "@/lib/components/telemetry";
 import { EXAMPLE_CONFIG, type TelemetryConfig } from "@/lib/components/telemetry/config";
+import { newWorldDirs } from "@/lib/components/test-world-dirs";
 import type { EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner, type Runner } from "@/lib/evidence/git";
@@ -23,6 +24,8 @@ export function cfgFor(repoPath: string, entry: TelemetryConfig | undefined): Ta
   return {
     id: "demo",
     repoPath,
+    studioPath: `${repoPath}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "research the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -35,9 +38,10 @@ export function cfgFor(repoPath: string, entry: TelemetryConfig | undefined): Ta
   };
 }
 
+/** A fresh repo holding `README.md` and `files`; its empty studio folder is `studioOf(repo)`. */
 export async function newRepo(files: Record<string, string> = {}): Promise<string> {
-  const repo = await mkdtemp(join(tmpdir(), "telemetry-"));
-  await put(repo, { "CLAUDE.md": "# Demo\n", ...files });
+  const { repo } = await newWorldDirs("telemetry");
+  await put(repo, { "README.md": "# Demo\n", ...files });
   return repo;
 }
 
@@ -58,13 +62,17 @@ export async function slurp(repo: string, path: string): Promise<string | null> 
 }
 
 export function genCtx(repo: string, cfg: TargetConfig): GenCtx {
-  return { cfg, readFile: (path) => slurp(repo, path) };
+  return {
+    cfg,
+    readFile: (path) => slurp(cfg.studioPath, path),
+    readTarget: (path) => slurp(repo, path),
+  };
 }
 
-/** Applies the component's plan to the repo, as the studio's apply step does. */
+/** Applies the component's plan into the studio folder, as the studio's apply step does. */
 export async function build(repo: string, cfg: TargetConfig): Promise<void> {
   const plan = await telemetry.plan(genCtx(repo, cfg));
-  for (const change of plan.changes) await put(repo, { [change.path]: change.after });
+  for (const change of plan.changes) await put(cfg.studioPath, { [change.path]: change.after });
 }
 
 export function evalCtx(
@@ -81,9 +89,10 @@ export function evalCtx(
       readiness: async () => [],
     },
     run: defaultRunner,
-    readFile: (path) => slurp(repo, path),
+    readFile: (path) => slurp(cfg.studioPath, path),
+    readTarget: (path) => slurp(repo, path),
     writeWorkFile: async (rel, content) => {
-      const path = join(repo, ".work", rel);
+      const path = join(cfg.studioPath, ".work", rel);
       await writeFileAtomic(path, content);
       return path;
     },
@@ -119,4 +128,9 @@ export function runScript(
     );
     child.stdin?.end(stdin);
   });
+}
+
+/** The studio folder of a test repo made by `newRepo`. */
+export function studioOf(repo: string): string {
+  return `${repo}_studio`;
 }

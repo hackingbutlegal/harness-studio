@@ -70,22 +70,23 @@ block. The answer is capped: at most 6 commands; a name at most 24 characters, a
 
 ## What gets generated
 
-| Path                     | Content                                                                                  |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| `<agentInstructionFile>` | A marker block `<!-- harness-studio:operational-interfaces -->`, replaced in place.      |
-| `scripts/<name>.sh`      | `cd` to the repo root, then `exec` the command's argv, each token single-quoted, `"$@"`. |
-| `scripts/status.sh`      | The view: `node -e` with a constant snippet that reads `.work/results/*.json`.           |
-| `justfile`               | One recipe per script, plus `status`, `lab-up`, `readiness` and `stop`.                  |
+| Path                     | Content                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `<agentInstructionFile>` | A marker block `<!-- harness-studio:operational-interfaces -->`, replaced in place.                            |
+| `scripts/<name>.sh`      | `REPO_ROOT='<repoPath>'`, `cd "$REPO_ROOT"`, then `exec` the command's argv, each token single-quoted, `"$@"`. |
+| `scripts/status.sh`      | The view: `node -e` with a constant snippet that reads `.work/results/*.json` beside the script.               |
+| `justfile`               | One recipe per script, plus `status`, `lab-up`, `readiness` and `stop`.                                        |
 
 Each command script runs the same argv the app's tokenizer produces, with no shell expansion,
-and passes extra arguments on. The view prints `<component> <state> <ranAt>` per result file in
+and passes extra arguments on, in the target repo by its absolute path. The view stays in the
+studio folder, where `.work/` is, and prints `<component> <state> <ranAt>` per result file in
 file-name order, `<file> unreadable: not a result record` for a file that is not one (then
 exits 1), or `no results: ...` when there are none. Control characters in a record become
 spaces, so each record stays on one line.
 
-Every justfile recipe only runs `bash scripts/<name>.sh`; the app never reads the justfile. If
-the repo already has a `justfile`, `Justfile` or `.justfile` without the generated header, no
-justfile is generated and the instruction block says to run the scripts with `bash`.
+Every justfile recipe only runs `bash scripts/<name>.sh`; the app never reads the justfile. The
+justfile is always generated: it lives in the studio folder, which holds no justfile of the
+user's own, so a justfile the repo has is never touched.
 
 The instruction block lists each recipe with its description and command, says whether the
 live check runs it, states the one-source-of-truth rule, and says what the check does and does
@@ -94,9 +95,9 @@ not prove.
 ## Live check
 
 Evaluate first checks that the component is built, then compares every generated file
-(scripts, justfile and the marker block) with what the app-owned config generates now. Nothing
-runs if any file differs. Otherwise it runs, with the repo as working directory and a 30 second
-timeout:
+(scripts, justfile and the marker block) in the studio folder with what the app-owned config
+generates now. Nothing runs if any file differs. Otherwise it runs, with the repo as working
+directory, `$0` set to the recipe's path in the studio folder, and a 30 second timeout:
 
 1. `scripts/status.sh`, and compares its output with the result files of the five registered
    components: each record's line must appear. A result file that is not a readable record has

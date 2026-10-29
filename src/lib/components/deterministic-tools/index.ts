@@ -20,6 +20,7 @@ import {
 import type { Component, EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
@@ -64,7 +65,7 @@ async function plan(ctx: GenCtx): Promise<GenerationPlan> {
       after: upsertMarkerBlock(instructionBefore ?? "", NAME, instructionBody(settings)),
     },
   ];
-  for (const [path, content] of generatedFiles(settings)) {
+  for (const [path, content] of generatedFiles(cfg.repoPath, settings)) {
     changes.push({ path, before: await readFile(path), after: content });
   }
   return planChanges(changes);
@@ -95,7 +96,7 @@ async function missing(ctx: GenCtx): Promise<string[]> {
   const instructionFile = ctx.cfg.agentInstructionFile;
   const gap = instructionGap(instructionFile, await ctx.readFile(instructionFile));
   if (gap !== null) parts.push(gap);
-  for (const [path] of generatedFiles(settings)) {
+  for (const [path] of generatedFiles(ctx.cfg.repoPath, settings)) {
     if ((await ctx.readFile(path)) === null) parts.push(path);
   }
   return parts;
@@ -143,10 +144,12 @@ async function record(
     observed: evidence.observed,
     interpreted: outcome.interpreted,
     openQuestions: outcome.openQuestions,
-    limit:
+    limit: limitFrom(
+      ctx.cfg,
       settings === undefined
         ? "nothing was checked: the component has no config"
         : limitFor(settings),
+    ),
     evidencePaths,
     gap: outcome.gap,
     ranAt: ctx.now().toISOString(),

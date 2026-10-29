@@ -7,6 +7,8 @@ import { needsSettings, withProposals } from "@/ui/build-proposals";
 const config: TargetConfig = {
   id: "app",
   repoPath: "/work/app",
+  studioPath: "/work/app_studio",
+  usage: "run-from-studio",
   label: "app",
   task: "find bugs",
   agentInstructionFile: "CLAUDE.md",

@@ -24,6 +24,8 @@ export function targetWith(
   return {
     id: "t",
     repoPath: "/nonexistent-repo",
+    studioPath: "/nonexistent-repo_studio",
+    usage: "run-from-studio",
     label: "t",
     task: "map the auth flow",
     agentInstructionFile: "CLAUDE.md",

@@ -43,7 +43,7 @@ export function surveyRequest(cfg: TargetConfig, run: SurveyRun): AgentRunReques
     purpose: run.safeMode ? "baseline" : "baseline-compare",
     taskType: APP_TASK_TYPES.baselineSurvey,
     cwd: cfg.repoPath,
-    workDir: join(cfg.repoPath, ".work"),
+    workDir: join(cfg.studioPath, ".work"),
     prompt: run.prompt,
     model: run.model,
     maxBudgetUsd: run.maxBudgetUsd,
@@ -82,16 +82,16 @@ export function recordedCalls(result: AgentRunResult): RecordedToolCall[] {
   }));
 }
 
-/** Writes a repo file under `.work/baseline/`, creating the directory without symlinks. */
+/** Writes a studio file under `.work/baseline/`, creating the directory without symlinks. */
 export async function writeBaselineFile(
   deps: HandlerDeps,
   cfg: TargetConfig,
   rel: string,
   content: string,
 ): Promise<void> {
-  await deps.ensureRepoDir(cfg.repoPath, BASELINE_DIR);
-  await deps.assertNoSymlinkParts(cfg.repoPath, rel);
-  await deps.writeRepoFile(cfg.repoPath, rel, content);
+  await deps.ensureRepoDir(cfg.studioPath, BASELINE_DIR);
+  await deps.assertNoSymlinkParts(cfg.studioPath, rel);
+  await deps.writeRepoFile(cfg.studioPath, rel, content);
 }
 
 async function preserve(deps: HandlerDeps, cfg: TargetConfig, record: BaselineRecord) {
@@ -131,8 +131,9 @@ export function captureJob(
   return async (emit, signal) => {
     emit("snapshotting the harness inventory (file presence only)");
     const io = {
-      readFile: (rel: string) => deps.readRepoFile(cfg.repoPath, rel),
-      listDir: (rel: string) => deps.listDir(cfg.repoPath, rel),
+      readFile: (rel: string) => deps.readRepoFile(cfg.studioPath, rel),
+      readTarget: (rel: string) => deps.readRepoFile(cfg.repoPath, rel),
+      listDir: (rel: string) => deps.listDir(cfg.studioPath, rel),
     };
     const inventory = await snapshotInventory(cfg, io, listComponents());
     const revision = await targetRevision(cfg.repoPath, deps.run);

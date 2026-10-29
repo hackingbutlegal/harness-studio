@@ -18,8 +18,9 @@ README's [Scripts](../README.md#scripts) table.
 
 Tests check behavior through the public functions. Fakes sit at the process and filesystem
 boundary: a fake `Runner` stands in for `docker`, `podman`, `curl` and `gitnexus`
-(`src/lib/settings-proposal/code-graph/fake-gitnexus.ts` plays `analyze` with the most
-intrusive side effects the tool has had, so the restore step is exercised), and real files are
+(`src/lib/settings-proposal/code-graph/fake-gitnexus.ts` plays `analyze` by writing the index
+record into its `cwd` and failing outside a git checkout, while real `git` makes the shared
+clone, so a wrong `cwd` or an unrefreshed clone shows up in the record), and real files are
 written into `mkdtemp` directories. No test needs Docker or a running target. A production
 wiring test drives confirm, plan, apply and evaluate against a temporary git repo and a
 temporary store root, faking only container and network calls.
@@ -43,13 +44,18 @@ license is PolyForm Noncommercial 1.0 (see the README).
 A component implements `Component` from `src/lib/components/types.ts`:
 
 ```ts
-type GenCtx = { cfg: TargetConfig; readFile: (p: string) => Promise<string | null> };
+type GenCtx = {
+  cfg: TargetConfig; // cfg.repoPath is read only; cfg.studioPath receives every write
+  readFile: (p: string) => Promise<string | null>; // a path under the studio folder
+  readTarget: (p: string) => Promise<string | null>; // a path under the repo, read only
+};
 type EvalCtx = {
   cfg: TargetConfig;
   adapter: Adapter;
   run: Runner;
-  readFile: (p: string) => Promise<string | null>;
-  writeWorkFile: (rel: string, content: string) => Promise<string>; // confined to .work/
+  readFile: (p: string) => Promise<string | null>; // studio folder
+  readTarget: (p: string) => Promise<string | null>; // repo, read only
+  writeWorkFile: (rel: string, content: string) => Promise<string>; // confined to <studio>/.work/
   agent: AgentHost; // the user's local Claude Code, governed by the target's model policy
   now: () => Date;
 };
@@ -70,7 +76,11 @@ type Component = {
 ```
 
 1. Build `plan` from `FileChange`s with `planChanges` (`src/lib/generation/apply.ts`); use
-   `upsertMarkerBlock` for instruction-file sections. `readFile` takes repo-relative paths.
+   `upsertMarkerBlock` for instruction-file sections. `readFile` takes paths relative to the
+   studio folder, where every planned change lands; `readTarget` takes paths relative to the
+   repo, for facts a component needs from it. Nothing a component returns is written to the
+   repo. A generated script starts with `REPO_ROOT="<repoPath>"` and `cd "$REPO_ROOT"`, since
+   it runs from the studio folder.
 2. Make `evaluate` return a `ResultRecord` with separate `observed`, `interpreted` and
    `openQuestions`, a `limit`, and `targetRevision`. If the check cannot observe the
    condition, return `not-established`.
@@ -121,8 +131,9 @@ const model = ctx.agent.modelFor("harness-check"); // the policy's floor for tha
 const result = await ctx.agent.run({
   purpose: "my-component-check",
   taskType: "harness-check",
-  cwd: ctx.cfg.repoPath,
-  workDir: join(ctx.cfg.repoPath, ".work"),
+  cwd: ctx.cfg.studioPath,
+  addDirs: [ctx.cfg.repoPath],
+  workDir: join(ctx.cfg.studioPath, ".work"),
   prompt,
   model,
   maxBudgetUsd: 0.25,
@@ -139,6 +150,10 @@ const result = await ctx.agent.run({
   permission denials, and the paths of the raw stream and the telemetry ledger. Check both that
   the stream reported the effect and that it landed on disk, then write both as evidence.
 - Pass `settings` inline; they come from app-owned config, never from a file in the target.
+- A harness check runs with `cwd: studioPath` and `addDirs: [repoPath]` (`--add-dir`), which
+  is the setup `run-from-studio` asks the user to use; the baseline survey and settings
+  proposals read the repo with no harness, so they use `cwd: repoPath`. Every run keeps its
+  evidence under `<studio>/.work`.
 
 In tests, never start the real `claude`. Use the doubles in `src/lib/agent/fake-runner.ts`:
 
@@ -197,7 +212,9 @@ src/
                            baseline, code-graph, jobs/[id], targets
     page.tsx, layout.tsx   start page and shell; targets/[id] and targets/[id]/[component] pages
   lib/
-    api/                   handlers, JSON/HTTP mapping, lab actions, SSE stream, repo-confined fs
+    api/                   handlers, JSON/HTTP mapping, lab actions, SSE stream, path-confined fs
+                           (repo-fs.ts), gen-context.ts (GenCtx: studio folder writes, repo reads),
+                           studio-dir.ts (filesystem checks for the studio folder at confirm)
     adapters/              Adapter interface, compose and no-runtime adapters, readiness probes
     agent/                 the Claude Code runner (stream parser, argv), model policy, run evidence,
                            and the offline double that executes hook commands for real
@@ -206,7 +223,9 @@ src/
                            local-validation, external-integrations, operational-interfaces,
                            context-management, deterministic-tools, memory, hooks, telemetry,
                            skills, model-routing, security-boundaries
-    config/                TargetConfig schema and the app-owned store under ~/.harness-studio
+    config/                TargetConfig schema, the app-owned store under ~/.harness-studio, and
+                           studio.ts (usage modes, the sibling studio path; no Node imports, so
+                           the UI imports it)
     evidence/              result record and markdown rendering; process runner, target revision
     fs/                    shared atomic file write
     generation/            marker blocks, hooks-file merging by identity, unified diffs,
@@ -218,5 +237,6 @@ src/
     safety/                session token and request authorization
     settings-proposal/     proposing component settings with Claude Code: envelope, schema caps,
                            validation, and code-graph/ (pinned gitnexus: status, index job, query)
-  ui/                      client components and their pure helpers (API client, token, diff)
+  ui/                      client components and their pure helpers (API client, token, diff,
+                           studio-usage-text.ts: the mode texts and the commands the dashboard shows)
 ```

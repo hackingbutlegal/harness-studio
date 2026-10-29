@@ -17,6 +17,7 @@ import {
   slurp,
   withRunner,
 } from "@/lib/components/telemetry/test-world";
+import { snapshotDir } from "@/lib/components/test-world-dirs";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { mergeHooks } from "@/lib/generation/hooks-file";
 
@@ -28,19 +29,19 @@ const TWO_ECHOES = {
   resultText: "done",
 };
 
-async function built(entry = SETTINGS): Promise<{ repo: string; cfg: ReturnType<typeof cfgFor> }> {
+async function built(entry = SETTINGS) {
   const repo = await newRepo();
   const cfg = cfgFor(repo, entry);
   await build(repo, cfg);
-  return { repo, cfg };
+  return { repo, studio: cfg.studioPath, cfg };
 }
 
 function ids(record: ResultRecord): string[] {
   return [...new Set(record.observed.join("\n").match(/toolu_[a-z0-9]+/g) ?? [])];
 }
 
-async function checkJson(repo: string): Promise<Record<string, unknown>> {
-  return JSON.parse((await slurp(repo, ".work/telemetry/check.json")) ?? "null");
+async function checkJson(studio: string): Promise<Record<string, unknown>> {
+  return JSON.parse((await slurp(studio, ".work/telemetry/check.json")) ?? "null");
 }
 
 describe("evaluate: not observed", () => {
@@ -72,22 +73,22 @@ describe("evaluate: not observed", () => {
   });
 
   test("a missing hook is named and nothing runs", async () => {
-    const { repo, cfg } = await built();
-    const settings = JSON.parse((await slurp(repo, ".claude/settings.json")) ?? "{}");
+    const { repo, studio, cfg } = await built();
+    const settings = JSON.parse((await slurp(studio, ".claude/settings.json")) ?? "{}");
     delete settings.hooks.Stop;
-    await put(repo, { ".claude/settings.json": JSON.stringify(settings) });
+    await put(studio, { ".claude/settings.json": JSON.stringify(settings) });
     const record = await telemetry.evaluate(evalCtx(repo, cfg, fakeHost(TWO_ECHOES)));
     expect(record.state).toBe("not-established");
     expect(record.gap).toContain("no bash scripts/hooks/ledger-append.sh hook for Stop");
   });
 
   test("Claude unavailable: not-established, after the deterministic redaction probe", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const record = await telemetry.evaluate(evalCtx(repo, cfg, unavailableHost("no claude here")));
     expect(record.state).toBe("not-established");
     expect(record.gap).toContain("Claude Code is unavailable: no claude here");
     expect(record.observed.join("\n")).toContain("[redacted]");
-    expect(await slurp(repo, ".work/telemetry/check.json")).toBeNull();
+    expect(await slurp(studio, ".work/telemetry/check.json")).toBeNull();
   });
 
   test("events without PostToolUse cannot be covered", async () => {
@@ -134,15 +135,15 @@ describe("evaluate: failed and blocked before the agent", () => {
     ["scripts/hooks/ledger-append.sh", "\necho tampered\n"],
     ["scripts/decision.sh", "\necho tampered\n"],
   ])("failed when %s differs from plan; nothing is run", async (path, extra) => {
-    const { repo, cfg } = await built();
-    await put(repo, { [path]: `${await slurp(repo, path)}${extra}` });
+    const { repo, studio, cfg } = await built();
+    await put(studio, { [path]: `${await slurp(studio, path)}${extra}` });
     const calls: AgentRunRequest[] = [];
     const record = await telemetry.evaluate(evalCtx(repo, cfg, fakeHost(TWO_ECHOES, calls)));
     expect(record.state).toBe("failed");
     expect(record.gap).toContain(path);
     expect(record.observed[0]).toContain("differs from what plan generates now");
     expect(calls).toHaveLength(0);
-    expect(await slurp(repo, ".work/telemetry/redaction-probe.jsonl")).toBeNull();
+    expect(await slurp(studio, ".work/telemetry/redaction-probe.jsonl")).toBeNull();
   });
 
   test("failed when the config changed after the script was applied", async () => {
@@ -154,10 +155,10 @@ describe("evaluate: failed and blocked before the agent", () => {
   });
 
   test("failed when the writer leaves a secret in the probe line", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const ctx = evalCtx(repo, cfg, fakeHost(TWO_ECHOES));
     const leaking = withRunner(ctx, async () => {
-      await put(repo, { ".work/telemetry/redaction-probe.jsonl": '{"x":"Bearer abc123"}\n' });
+      await put(studio, { ".work/telemetry/redaction-probe.jsonl": '{"x":"Bearer abc123"}\n' });
       return { code: 0, stdout: "", stderr: "" };
     });
     const record = await telemetry.evaluate(leaking);
@@ -166,9 +167,9 @@ describe("evaluate: failed and blocked before the agent", () => {
   });
 
   test("failed when the probe line has no mask at all", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const bare = withRunner(evalCtx(repo, cfg, fakeHost(TWO_ECHOES)), async () => {
-      await put(repo, { ".work/telemetry/redaction-probe.jsonl": '{"x":"nothing"}\n' });
+      await put(studio, { ".work/telemetry/redaction-probe.jsonl": '{"x":"nothing"}\n' });
       return { code: 0, stdout: "", stderr: "" };
     });
     expect((await telemetry.evaluate(bare)).state).toBe("failed");
@@ -202,14 +203,14 @@ describe("evaluate: failed and blocked before the agent", () => {
 
 describe("evaluate: agent run", () => {
   test("established: every tool_use id has Pre and Post lines and a RunSummary names the model", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const calls: AgentRunRequest[] = [];
     const record = await telemetry.evaluate(evalCtx(repo, cfg, fakeHost(TWO_ECHOES, calls)));
     expect(record.gap).toBeNull();
     expect(record.state).toBe("established");
     expect(record.ranAt).toBe("2026-10-27T12:00:00.000Z");
 
-    const check = await checkJson(repo);
+    const check = await checkJson(studio);
     const toolIds = check["toolUseIds"] as string[];
     expect(toolIds).toHaveLength(2);
     expect(check).toMatchObject({
@@ -223,23 +224,23 @@ describe("evaluate: agent run", () => {
     expect(check["streamPath"]).toMatch(/\.work\/agent-runs\/.+\.jsonl$/);
     expect(record.observed.join("\n")).toContain("stream ");
 
-    const ledger = (await slurp(repo, ".work/telemetry/ledger.jsonl")) ?? "";
+    const ledger = (await slurp(studio, ".work/telemetry/ledger.jsonl")) ?? "";
     for (const id of toolIds) {
       expect(ledger).toContain(`"event":"PostToolUse"`);
       expect(ledger).toContain(id);
     }
-    expect(record.evidencePaths.map((p) => p.replace(repo, ""))).toEqual(
+    expect(record.evidencePaths.map((p) => p.replace(studio, ""))).toEqual(
       expect.arrayContaining([
         expect.stringContaining("redaction-probe.jsonl"),
         expect.stringContaining("check.new-lines.jsonl"),
         expect.stringContaining("check.json"),
       ]),
     );
-    expect(record.evidencePaths.every((p) => p.startsWith(join(repo, ".work")))).toBe(true);
+    expect(record.evidencePaths.every((p) => p.startsWith(join(studio, ".work")))).toBe(true);
   });
 
   test("passes the documented request: haiku, 0.25 USD, Bash only, exactly the generated hooks", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const calls: AgentRunRequest[] = [];
     await telemetry.evaluate(evalCtx(repo, cfg, fakeHost(TWO_ECHOES, calls)));
     const [request] = calls;
@@ -250,8 +251,9 @@ describe("evaluate: agent run", () => {
       maxBudgetUsd: 0.25,
       tools: ["Bash"],
       permissionMode: "dontAsk",
-      cwd: repo,
-      workDir: join(repo, ".work"),
+      cwd: studio,
+      addDirs: [repo],
+      workDir: join(studio, ".work"),
     });
     expect(request?.prompt).toContain("echo telemetry-one");
     expect(request?.prompt).toContain("echo telemetry-two");
@@ -289,19 +291,19 @@ describe("evaluate: agent run, the answer and the blocks", () => {
   });
 
   test("ignores ledger lines that were there before the run", async () => {
-    const { repo, cfg } = await built();
-    await put(repo, {
+    const { repo, studio, cfg } = await built();
+    await put(studio, {
       ".work/telemetry/ledger.jsonl":
         '{"event":"PostToolUse","tool_use_id":"toolu_old","tool_input":{"command":"echo old"}}\nnot json\n',
     });
     const record = await telemetry.evaluate(evalCtx(repo, cfg, fakeHost(TWO_ECHOES)));
     expect(record.state).toBe("established");
     expect(record.interpreted.join("\n")).not.toContain("echo old");
-    expect(await checkJson(repo)).toMatchObject({ ledgerLinesBefore: 2 });
+    expect(await checkJson(studio)).toMatchObject({ ledgerLinesBefore: 2 });
   });
 
   test("blocked, naming each id, when a PostToolUse hook is absent from the run", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const inner = fakeHost(TWO_ECHOES);
     const host: AgentHost = {
       ...inner,
@@ -313,7 +315,7 @@ describe("evaluate: agent run, the answer and the blocks", () => {
     };
     const record = await telemetry.evaluate(evalCtx(repo, cfg, host));
     expect(record.state).toBe("blocked");
-    const check = await checkJson(repo);
+    const check = await checkJson(studio);
     const missing = check["missingPostToolUse"] as string[];
     expect(missing).toHaveLength(2);
     for (const id of missing) expect(record.gap).toContain(id);
@@ -326,39 +328,39 @@ describe("evaluate: agent run, the answer and the blocks", () => {
 
 describe("evaluate: agent run, partial coverage", () => {
   test("blocked when only one of two calls is missing its PostToolUse line", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const inner = fakeHost(TWO_ECHOES);
     const host: AgentHost = {
       ...inner,
       run: async (req, opts) => {
         const result = await inner.run(req, opts);
         const lastId = result.toolCalls[1]?.toolUseId ?? "";
-        const path = join(repo, ".work/telemetry/ledger.jsonl");
-        const kept = ((await slurp(repo, ".work/telemetry/ledger.jsonl")) ?? "")
+        const path = join(studio, ".work/telemetry/ledger.jsonl");
+        const kept = ((await slurp(studio, ".work/telemetry/ledger.jsonl")) ?? "")
           .split("\n")
           .filter((line) => !(line.includes(lastId) && line.includes('"PostToolUse"')))
           .join("\n");
-        await put(repo, { [path.replace(`${repo}/`, "")]: kept });
+        await put(studio, { [path.replace(`${studio}/`, "")]: kept });
         return result;
       },
     };
     const record = await telemetry.evaluate(evalCtx(repo, cfg, host));
     expect(record.state).toBe("blocked");
-    const missing = (await checkJson(repo))["missingPostToolUse"] as string[];
+    const missing = (await checkJson(studio))["missingPostToolUse"] as string[];
     expect(missing).toHaveLength(1);
     expect(record.gap).toContain(missing[0]);
   });
 
   test("blocked when no RunSummary names the run", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const inner = fakeHost(TWO_ECHOES);
     const host: AgentHost = {
       ...inner,
       run: async (req, opts) => {
         const result = await inner.run(req, opts);
-        const text = (await slurp(repo, ".work/telemetry/ledger.jsonl")) ?? "";
+        const text = (await slurp(studio, ".work/telemetry/ledger.jsonl")) ?? "";
         const kept = text.split("\n").filter((line) => !line.includes('"RunSummary"'));
-        await put(repo, { ".work/telemetry/ledger.jsonl": kept.join("\n") });
+        await put(studio, { ".work/telemetry/ledger.jsonl": kept.join("\n") });
         return result;
       },
     };
@@ -374,13 +376,23 @@ describe("evaluate: agent run, partial coverage", () => {
   });
 
   test("a redaction secret in the crafted command never reaches the evidence files", async () => {
-    const { repo, cfg } = await built();
+    const { repo, studio, cfg } = await built();
     const record = await telemetry.evaluate(evalCtx(repo, cfg, fakeHost(TWO_ECHOES)));
-    const probe = (await slurp(repo, ".work/telemetry/redaction-probe.jsonl")) ?? "";
+    const probe = (await slurp(studio, ".work/telemetry/redaction-probe.jsonl")) ?? "";
     expect(probe).toContain("[redacted]");
     for (const secret of ["abc123", "hunter2"]) {
       expect(probe).not.toContain(secret);
       expect(JSON.stringify(record)).not.toContain(secret);
     }
+  });
+
+  test("runs the hooks from the studio folder and leaves the repo untouched", async () => {
+    const { repo, studio, cfg } = await built();
+    const before = await snapshotDir(repo);
+    const record = await telemetry.evaluate(evalCtx(repo, cfg, fakeHost(TWO_ECHOES)));
+    expect(record.state).toBe("established");
+    expect(record.limit).toMatch(/\. Proved from .*_studio with the repo added; start Claude Code/);
+    expect(await slurp(studio, ".work/telemetry/ledger.jsonl")).not.toBeNull();
+    expect(await snapshotDir(repo)).toEqual(before);
   });
 });

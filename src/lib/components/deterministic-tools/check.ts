@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import type { DeterministicToolsConfig } from "@/lib/components/deterministic-tools/config";
 import {
   artifactPaths,
@@ -131,7 +133,7 @@ async function markerDrift(run: CheckRun): Promise<string | null> {
 
 /** Lists generated files whose content differs from what `plan()` would write now. */
 async function driftedFiles(run: CheckRun): Promise<string[]> {
-  const drifted = await differing(run.ctx, generatedFiles(run.settings));
+  const drifted = await differing(run.ctx, generatedFiles(run.ctx.cfg.repoPath, run.settings));
   const marker = await markerDrift(run);
   return marker === null ? drifted : [...drifted, marker];
 }
@@ -152,7 +154,7 @@ async function checkDrift(run: CheckRun): Promise<Outcome | null> {
 async function checkTool(run: CheckRun): Promise<Outcome | null> {
   const { ctx } = run;
   const res = await ctx.run("semgrep", ["--version"], {
-    cwd: ctx.cfg.repoPath,
+    cwd: ctx.cfg.studioPath,
     timeoutMs: VERSION_TIMEOUT_MS,
   });
   if (res.code === 0) {
@@ -168,9 +170,20 @@ async function checkTool(run: CheckRun): Promise<Outcome | null> {
   );
 }
 
-function semgrep(run: CheckRun, targets: string[], timeoutMs: number): Promise<RunResult> {
-  const args = [...GIT_GUARD_ENV, "semgrep", ...scanArgs(run.paths.rule, targets)];
-  return run.ctx.run("env", args, { cwd: run.ctx.cfg.repoPath, timeoutMs });
+/**
+ * Runs one scan with the rule file named by its absolute path in the studio folder. `cwd`
+ * is where `targets` are relative to: the studio folder for the regression cases, which
+ * live next to the rule, and the repo for the configured scan roots.
+ */
+function semgrep(
+  run: CheckRun,
+  targets: string[],
+  cwd: string,
+  timeoutMs: number,
+): Promise<RunResult> {
+  const rule = join(run.ctx.cfg.studioPath, run.paths.rule);
+  const args = [...GIT_GUARD_ENV, "semgrep", ...scanArgs(rule, targets)];
+  return run.ctx.run("env", args, { cwd, timeoutMs });
 }
 
 function regressionError(res: RunResult, problem: string | null, errors: string[]): string {
@@ -190,7 +203,8 @@ function blockedNoInventory(gap: string, next: string, question: string): Outcom
 function semgrepInputs(run: CheckRun): [string, string][] {
   const { rule, shouldMatch, shouldNotMatch } = run.paths;
   const inputs = new Set([rule, shouldMatch, shouldNotMatch]);
-  return generatedFiles(run.settings).filter(([path]) => inputs.has(path));
+  const files = generatedFiles(run.ctx.cfg.repoPath, run.settings);
+  return files.filter(([path]) => inputs.has(path));
 }
 
 /**
@@ -231,14 +245,12 @@ export function unsavedEvidence(rel: string, error: unknown): Outcome {
   return outcome;
 }
 
+type Scan = { targets: string[]; cwd: string; timeoutMs: number; rawWork: string };
+
 /** Runs one scan and saves its raw output; a change to Semgrep's inputs meanwhile blocks. */
-async function scanOnce(
-  run: CheckRun,
-  targets: string[],
-  timeoutMs: number,
-  rawWork: string,
-): Promise<RunResult | Outcome> {
-  const res = await semgrep(run, targets, timeoutMs);
+async function scanOnce(run: CheckRun, scan: Scan): Promise<RunResult | Outcome> {
+  const { targets, cwd, timeoutMs, rawWork } = scan;
+  const res = await semgrep(run, targets, cwd, timeoutMs);
   try {
     run.evidencePaths.push(await run.ctx.writeWorkFile(rawWork, res.stdout));
   } catch (error) {
@@ -277,10 +289,15 @@ function regressionVerdict(run: CheckRun, output: SemgrepOutput): Outcome | null
   );
 }
 
+/** Scans the two regression cases, which live in the studio folder next to the rule. */
 async function checkRegression(run: CheckRun): Promise<Outcome | null> {
   const { shouldMatch, shouldNotMatch, regressionRawWork } = run.paths;
-  const cases = [shouldMatch, shouldNotMatch];
-  const res = await scanOnce(run, cases, REGRESSION_TIMEOUT_MS, regressionRawWork);
+  const res = await scanOnce(run, {
+    targets: [shouldMatch, shouldNotMatch],
+    cwd: run.ctx.cfg.studioPath,
+    timeoutMs: REGRESSION_TIMEOUT_MS,
+    rawWork: regressionRawWork,
+  });
   if ("state" in res) return res;
   const parsed = parseSemgrepJson(res.stdout);
   const errors = parsed.ok ? parsed.output.errors : [];
@@ -296,9 +313,15 @@ async function checkRegression(run: CheckRun): Promise<Outcome | null> {
   return regressionVerdict(run, parsed.output);
 }
 
+/** Scans the configured roots in the repo, which the check reads and never writes. */
 async function runScan(run: CheckRun): Promise<Outcome | ScanRun> {
   const { paths, settings } = run;
-  const res = await scanOnce(run, settings.paths, SCAN_TIMEOUT_MS, paths.rawWork);
+  const res = await scanOnce(run, {
+    targets: settings.paths,
+    cwd: run.ctx.cfg.repoPath,
+    timeoutMs: SCAN_TIMEOUT_MS,
+    rawWork: paths.rawWork,
+  });
   if ("state" in res) return res;
   const parsed = parseSemgrepJson(res.stdout);
   if (!parsed.ok) {

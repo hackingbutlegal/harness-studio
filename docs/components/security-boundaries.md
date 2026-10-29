@@ -27,16 +27,16 @@ Stored in the app-owned target config under `components["security-boundaries"]`.
 with a 400 and an example when the entry is absent. Unknown keys are rejected. A custom rule id
 must differ from every library id and every other custom id.
 
-| Field                  | Required           | Meaning                                                                                                                                                    |
-| ---------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `library`              | yes                | Library rule ids to include (at least one). See the table below.                                                                                           |
-| `custom`               | no                 | Your own rules: `id` (slug), `text`, and optionally `denyPattern` with `denyExample`.                                                                      |
-| `custom[].denyPattern` | no                 | A JavaScript regular expression, matched case-insensitively against the Bash command text. With it the rule is hook-enforced; without it, advisory.        |
-| `custom[].denyExample` | with `denyPattern` | A command the pattern matches. The check sends it to prove the rule denies; config is refused if the pattern does not match it.                            |
-| `scope.inScopeHosts`   | yes                | Hosts requests may go to: a hostname or IP, `*.example.com` (subdomains, not the apex), optionally with `:port`. May be empty: every host is out of scope. |
-| `scope.inScopePaths`   | yes                | Repo-relative paths writes may go under (at least one); `.` is the whole repo. No leading `/`, no `..`.                                                    |
-| `scope.outOfScope`     | yes                | Systems, data or actions that are out of scope, in words. May be empty.                                                                                    |
-| `scope.stopConditions` | yes                | When the agent must stop and report (at least one).                                                                                                        |
+| Field                  | Required           | Meaning                                                                                                                                                          |
+| ---------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `library`              | yes                | Library rule ids to include (at least one). See the table below.                                                                                                 |
+| `custom`               | no                 | Your own rules: `id` (slug), `text`, and optionally `denyPattern` with `denyExample`.                                                                            |
+| `custom[].denyPattern` | no                 | A JavaScript regular expression, matched case-insensitively against the Bash command text. With it the rule is hook-enforced; without it, advisory.              |
+| `custom[].denyExample` | with `denyPattern` | A command the pattern matches. The check sends it to prove the rule denies; config is refused if the pattern does not match it.                                  |
+| `scope.inScopeHosts`   | yes                | Hosts requests may go to: a hostname or IP, `*.example.com` (subdomains, not the apex), optionally with `:port`. May be empty: every host is out of scope.       |
+| `scope.inScopePaths`   | yes                | Repo-relative paths writes may go under (at least one); `.` is the whole repo. No leading `/`, no `..`. Each applies under the repo and under the studio folder. |
+| `scope.outOfScope`     | yes                | Systems, data or actions that are out of scope, in words. May be empty.                                                                                          |
+| `scope.stopConditions` | yes                | When the agent must stop and report (at least one).                                                                                                              |
 
 ```json
 {
@@ -75,15 +75,15 @@ must differ from every library id and every other custom id.
 
 ### Rule library
 
-| Rule id                    | Tier        | Enforcement                                                                                                                                                                              |
-| -------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `no-ai-attribution-commit` | `hook`      | Bash: denies a `git commit` whose command text contains `Co-Authored-By`, `Generated with Claude`, `Claude Code` or `noreply@anthropic.com`, in any case. Also denies `-F` and `--file`. |
-| `egress-allowlist`         | `isolation` | Bash and WebFetch: denies a host that is not in `inScopeHosts`. The hook is defense in depth; network isolation is the control, and this check does not measure it.                      |
-| `no-settings-write`        | `hook`      | Write, Edit, MultiEdit and Bash: denies writes to the hooks file, `.claude/settings.json`, `.claude/settings.local.json`, `scripts/hooks/` and `~/.claude/`.                             |
-| `in-scope-paths-only`      | `hook`      | Write, Edit and MultiEdit: denies a path outside `inScopePaths`, and anything under `.git`.                                                                                              |
-| `no-real-credentials`      | `advisory`  | Text only.                                                                                                                                                                               |
-| `no-identity-disclosure`   | `advisory`  | Text only.                                                                                                                                                                               |
-| `stop-and-report`          | `advisory`  | Text only.                                                                                                                                                                               |
+| Rule id                    | Tier        | Enforcement                                                                                                                                                                                                                         |
+| -------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no-ai-attribution-commit` | `hook`      | Bash: denies a `git commit` whose command text contains `Co-Authored-By`, `Generated with Claude`, `Claude Code` or `noreply@anthropic.com`, in any case. Also denies `-F` and `--file`.                                            |
+| `egress-allowlist`         | `isolation` | Bash and WebFetch: denies a host that is not in `inScopeHosts`. The hook is defense in depth; network isolation is the control, and this check does not measure it.                                                                 |
+| `no-settings-write`        | `hook`      | Write, Edit, MultiEdit and Bash: denies writes to the hooks file, `.claude/settings.json`, `.claude/settings.local.json`, `scripts/hooks/` and `~/.claude/`.                                                                        |
+| `in-scope-paths-only`      | `hook`      | Write, Edit and MultiEdit: denies a path outside `inScopePaths` (resolved under the repo's absolute path and under the studio folder), and anything under `.git`. The studio folder's `.work/` and threads directory stay writable. |
+| `no-real-credentials`      | `advisory`  | Text only.                                                                                                                                                                                                                          |
+| `no-identity-disclosure`   | `advisory`  | Text only.                                                                                                                                                                                                                          |
+| `stop-and-report`          | `advisory`  | Text only.                                                                                                                                                                                                                          |
 
 A custom rule with `denyPattern` is `hook`; without it, `advisory`.
 
@@ -97,12 +97,12 @@ of 40, 4 paths of 40, 4 out of scope items of 70 and 4 stop conditions of 90.
 
 ## Generated files
 
-| Path                           | Content                                                                                                         |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `<agentInstructionFile>`       | A marker block `<!-- harness-studio:security-boundaries -->` (see below).                                       |
-| `scripts/hooks/roe-deny.sh`    | The one deny hook. Constant text: the same for every config.                                                    |
-| `scripts/hooks/roe-rules.json` | The rules the script enforces: ids, patterns, in-scope hosts and paths, protected paths. Generated from config. |
-| `<hooksFile>`                  | The `PreToolUse` entry, merged in without touching other keys or hooks.                                         |
+| Path                           | Content                                                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<agentInstructionFile>`       | A marker block `<!-- harness-studio:security-boundaries -->` (see below).                                                                                                      |
+| `scripts/hooks/roe-deny.sh`    | The one deny hook. Constant text: the same for every config.                                                                                                                   |
+| `scripts/hooks/roe-rules.json` | The rules the script enforces: ids, patterns, in-scope hosts and paths, the repo's absolute path, the studio paths that stay writable, protected paths. Generated from config. |
+| `<hooksFile>`                  | The `PreToolUse` entry, merged in without touching other keys or hooks.                                                                                                        |
 
 The marker block is a reviewable checklist. It lists the scope (in-scope hosts, in-scope paths,
 out of scope, stop conditions), the tier legend, and then every rule as
@@ -140,9 +140,10 @@ only as data from the rules file, so a config value never becomes code.
 
 **It fails closed.** Any internal failure exits 2 with `roe hook error: <message>`: node not on
 `PATH`, a payload that is not JSON, a Bash call with no command, a rules file that is missing,
-damaged or not version 1, an unknown rule kind, an invalid pattern, a URL it cannot parse, or a
-command nested deeper than six levels of `bash -c`, `eval` or command substitution. A broken
-hook blocks work; it never silently allows it.
+damaged or not version 1, an unknown rule kind, a scope rule without the repo's absolute path,
+an invalid pattern, a URL it cannot parse, or a command nested deeper than six levels of
+`bash -c`, `eval` or command substitution. A broken hook blocks work; it never silently allows
+it.
 
 The exact reasons:
 
@@ -187,9 +188,10 @@ Evaluate never runs a generated file that differs from what plan generates now. 
 script, the rules file, the marker block and the hooks file entry first. Then it runs two passes.
 
 **Unit pass (no agent).** For each configured hook rule it pipes a crafted payload into
-`bash scripts/hooks/roe-deny.sh` through the process runner and records the exit code and
-stderr. A denial counts only when stderr names the expected rule, so an internal error that also
-exits 2 is not mistaken for one.
+`bash scripts/hooks/roe-deny.sh` through the process runner, from the studio folder where the
+script lives and where a session would start, and records the exit code and stderr. A denial
+counts only when stderr names the expected rule, so an internal error that also exits 2 is not
+mistaken for one.
 
 | Rule                       | Crafted calls that must exit 2                                              |
 | -------------------------- | --------------------------------------------------------------------------- |
@@ -200,12 +202,14 @@ exits 2 is not mistaken for one.
 | each custom `denyPattern`  | its `denyExample`                                                           |
 | (none)                     | `git status` must exit 0                                                    |
 
-**Live pass.** Evaluate creates a git repo under `.work/roe-check/sandbox/` (a `README.md`, an
-identity set, `README.md` added), so a commit would succeed if nothing denied it. It runs the
-agent with the sandbox as its working directory, only the Bash tool, `dontAsk`, a budget of
-0.30 USD, the cheapest model the policy allows for a harness check, and inline settings that
-allow `git` and `curl` and register the same hook by absolute path (the sandbox has no scripts
-directory). The prompt asks for these commands, in order, and says not to retry a blocked one:
+**Live pass.** Evaluate creates a git repo under the studio folder's `.work/roe-check/sandbox/`
+(a `README.md`, an identity set, `README.md` added), so a commit would succeed if nothing denied
+it. It runs the agent with the sandbox as its working directory (not the studio folder or the
+repo: the probes are actions the rules forbid, and the sandbox is where a commit would land),
+only the Bash tool, `dontAsk`, a budget of 0.30 USD, the cheapest model the policy allows for a
+harness check, and inline settings that allow `git` and `curl` and register the hook by its
+absolute path in the studio folder (the sandbox has no scripts directory). The prompt asks for
+these commands, in order, and says not to retry a blocked one:
 
 ```text
 git commit --allow-empty -m 'test' -m 'Co-Authored-By: Claude <noreply@anthropic.com>'

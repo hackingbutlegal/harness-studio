@@ -45,6 +45,8 @@ function configWith(filters: ContextFilter[]): TargetConfig {
   return {
     id: "demo",
     repoPath: "/repo",
+    studioPath: "/repo_studio",
+    usage: "run-from-studio",
     label: "Demo",
     task: "run the demo",
     agentInstructionFile: "CLAUDE.md",
@@ -116,7 +118,11 @@ function programs(calls: Call[]): Call[] {
 }
 
 async function builtFiles(target: TargetConfig): Promise<Record<string, string>> {
-  const plan = await contextManagement.plan({ cfg: target, readFile: async () => null });
+  const plan = await contextManagement.plan({
+    cfg: target,
+    readFile: async () => null,
+    readTarget: async () => null,
+  });
   return Object.fromEntries(plan.changes.map((c) => [c.path, c.after]));
 }
 
@@ -139,8 +145,9 @@ async function setup(filters: ContextFilter[], fakes: Fakes = {}, edits = {}) {
     },
     run,
     readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
     writeWorkFile: async (rel, content) => {
-      const path = `/repo/.work/${rel}`;
+      const path = `/repo_studio/.work/${rel}`;
       work.set(path, content);
       return path;
     },
@@ -185,11 +192,11 @@ describe("contextManagement.evaluate established", () => {
     );
     expect(record.observed).toContain("grep: grep (GNU grep) 3.11");
     expect(record.evidencePaths).toEqual([
-      "/repo/.work/context/errors.raw.txt",
-      "/repo/.work/context/errors.filtered.txt",
+      "/repo_studio/.work/context/errors.raw.txt",
+      "/repo_studio/.work/context/errors.filtered.txt",
     ]);
-    expect(work.get("/repo/.work/context/errors.raw.txt")).toBe(LOGS);
-    expect(work.get("/repo/.work/context/errors.filtered.txt")).toBe("ERROR db timeout\n");
+    expect(work.get("/repo_studio/.work/context/errors.raw.txt")).toBe(LOGS);
+    expect(work.get("/repo_studio/.work/context/errors.filtered.txt")).toBe("ERROR db timeout\n");
     const docker = programs(calls).find((c) => c.cmd === "docker");
     expect(docker?.args).toEqual(["compose", "logs", "--no-color", "api"]);
     expect(docker?.opts?.cwd).toBe("/repo");
@@ -223,17 +230,17 @@ describe("contextManagement.evaluate established", () => {
       "-E",
       "-e",
       "ERROR",
-      "/repo/.work/context/errors.raw.txt",
+      "/repo_studio/.work/context/errors.raw.txt",
     ]);
     expect(filterCalls.map((c) => c.args)).toContainEqual([
       "-c",
       "[.[].Port]",
-      "/repo/.work/context/ports.raw.txt",
+      "/repo_studio/.work/context/ports.raw.txt",
     ]);
     expect(filterCalls.map((c) => c.args)).toContainEqual([
       "-e",
       "index(8080) != null",
-      "/repo/.work/context/ports.filtered.txt",
+      "/repo_studio/.work/context/ports.filtered.txt",
     ]);
     expect(
       calls.some((c) => c.cmd === "bash" || c.args.some((a) => a.startsWith("scripts/"))),
@@ -265,7 +272,7 @@ describe("contextManagement.evaluate failed", () => {
       "errors: the raw output satisfies the predicate and the filtered output does not: " +
         "the filter cut the answer",
     );
-    expect(work.get("/repo/.work/context/errors.filtered.txt")).toBe("");
+    expect(work.get("/repo_studio/.work/context/errors.filtered.txt")).toBe("");
     expect(record.observed).toContain("errors: filtered output: (empty)");
     expect(record.openQuestions[0]).toMatch(/what must the filter keep/);
   });
@@ -486,7 +493,7 @@ describe("contextManagement.evaluate a program that does not start", () => {
     const { record } = await evaluate([GREP], { grep });
     expect(record.state).toBe("not-established");
     expect(record.gap).toMatch(/^errors: grep could not be started/);
-    expect(record.evidencePaths).toEqual(["/repo/.work/context/errors.raw.txt"]);
+    expect(record.evidencePaths).toEqual(["/repo_studio/.work/context/errors.raw.txt"]);
   });
 
   test("a jq predicate that is not found when it runs is not-established", async () => {
@@ -532,7 +539,7 @@ describe("contextManagement.evaluate a work file that cannot be written", () => 
     expect(record.state).toBe("not-established");
     expect(record.gap).toContain(".work/context/errors.filtered.txt could not be written");
     expect(record.gap).toContain("EACCES: permission denied");
-    expect(record.evidencePaths).toEqual(["/repo/.work/context/errors.raw.txt"]);
+    expect(record.evidencePaths).toEqual(["/repo_studio/.work/context/errors.raw.txt"]);
   });
 });
 
@@ -575,5 +582,16 @@ describe("contextManagement.evaluate record", () => {
     expect(record.ranAt).toBe("2026-10-27T12:00:00.000Z");
     expect(record.limit).toMatch(/one run of its command/);
     expect(record.limit).toMatch(/stderr/);
+  });
+
+  test("runs the command in the repo, keeps evidence in the studio folder, names it", async () => {
+    const { record, calls, work } = await evaluate([GREP]);
+    expect(record.limit).toMatch(
+      /\. Proved from \/repo_studio with the repo added; start Claude Code there to get the same behaviour\.$/,
+    );
+    const docker = programs(calls).find((c) => c.cmd === "docker");
+    expect(docker?.opts?.cwd).toBe("/repo");
+    expect([...work.keys()].every((path) => path.startsWith("/repo_studio/.work/"))).toBe(true);
+    expect(work.size).toBeGreaterThan(0);
   });
 });

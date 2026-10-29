@@ -69,6 +69,11 @@ of 8, `shouldMatch` at most 240 and `shouldNotMatch` at most 160.
 | `.semgrep/tests/<id>/should-not-match<ext>` | The `shouldNotMatch` snippet.                             |
 | `scripts/scan-<id>.sh`                      | The same scan the live check runs; writes the raw JSON.   |
 
+The scan script records its own parent folder as `STUDIO_ROOT`, then runs
+`REPO_ROOT='<repoPath>'` and `cd "$REPO_ROOT"`: Semgrep runs in the target repo over the
+configured scan roots with the rule file `"$STUDIO_ROOT"/.semgrep/<id>.yml`, and the raw JSON
+goes to `"$STUDIO_ROOT"/.work/scans/<id>.raw.json`.
+
 The regression cases sit under a `tests/` directory, which Semgrep's default ignore list
 skips, so a normal scan does not pick them up; the check names them explicitly, and Semgrep
 scans files named on the command line whatever the ignore rules say. They are also excluded
@@ -98,7 +103,10 @@ a failed scan keeps the previous output and leaves no partial file.
 
 ## The live check
 
-The app runs argv directly; it never runs `scripts/scan-<id>.sh`. In order:
+The app runs argv directly; it never runs `scripts/scan-<id>.sh`. The rule is named by its
+absolute path in the studio folder; the regression scan runs in the studio folder, where the
+two cases live next to the rule, and the scan of the configured roots runs in the repo, which
+is read and never written. In order:
 
 1. Not built (no config entry, no marker block, a malformed marker block, or a generated
    file missing): `not-established`. A malformed block is named with the reason; fix the

@@ -53,6 +53,8 @@ describe("buildView", () => {
     return {
       id: "demo",
       repoPath: repo,
+      studioPath: `${repo}_studio`,
+      usage: "run-from-studio",
       label: "Demo",
       task: "run the demo",
       agentInstructionFile: "CLAUDE.md",
@@ -70,7 +72,7 @@ describe("buildView", () => {
     repo = await realpath(await mkdtemp(join(tmpdir(), "hs-build-repo-")));
     await defaultRunner("git", ["-C", repo, "init", "-q"]);
     deps = createProductionDeps(store);
-    await deps.writeConfig(config(), deps.run);
+    await deps.writeConfig(config());
   });
 
   afterEach(async () => {

@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 import { configFor, type HandlerDeps } from "@/lib/api/handlers";
-import { agentProposalOf, decisionsOf, genContext, missingOf, proposalOf } from "@/lib/api/views";
+import { genContext } from "@/lib/api/gen-context";
+import { agentProposalOf, decisionsOf, missingOf, proposalOf } from "@/lib/api/views";
 import { buildOrder, recommend, type Recommendation } from "@/lib/build/recommend";
 import { getComponent, type ComponentName } from "@/lib/components/registry";
 import type { Decision, Proposal } from "@/lib/components/types";

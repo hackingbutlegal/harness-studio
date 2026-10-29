@@ -90,9 +90,11 @@ cannot change the script.
 Evaluate never runs a script that differs from what plan generates now. It compares the script on
 disk with the generated content, then starts one Claude Code session through the agent boundary:
 task type `harness-check`, the policy's model for it, a budget of 0.25 USD, the `Bash` tool only,
-permission mode `dontAsk`, working directory the repo. The settings are inline and built from the
-same hook entry the hooks file holds, plus a permission that lets the probe run so that the hook,
-not the permission rules, decides.
+permission mode `dontAsk`, working directory the studio folder with the repo added through
+`--add-dir`, so the hook script resolves where a session you start there would find it. The
+settings are inline and built from the same hook entry the hooks file holds, plus a permission
+that lets the probe run so that the hook, not the permission rules, decides. The evidence and
+the observe log land under the studio folder's `.work/`; the repo is not written.
 
 | Job       | Probe                                                                      | Established when                                                                                                                              |
 | --------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

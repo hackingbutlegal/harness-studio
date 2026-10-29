@@ -27,6 +27,7 @@ import {
 } from "@/lib/components/external-integrations/settings";
 import type { EvalCtx } from "@/lib/components/types";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { sha256 } from "@/lib/generation/apply";
 
@@ -63,6 +64,7 @@ async function finish(ctx: EvalCtx, outcome: Outcome): Promise<ResultRecord> {
   return {
     component: NAME,
     ...outcome,
+    limit: limitFrom(ctx.cfg, outcome.limit),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };
@@ -281,7 +283,7 @@ async function fetchOutcome(
 
 async function evaluateConfigured(ctx: EvalCtx, settings: Settings): Promise<Outcome> {
   const onDisk = await ctx.readFile(SCRIPT_PATH);
-  const expected = ghFactScript(settings);
+  const expected = ghFactScript(ctx.cfg.repoPath, settings);
   if (onDisk !== expected) return drifted(onDisk, expected);
   const resolved = await resolveSlug(ctx, settings);
   if ("reason" in resolved) {

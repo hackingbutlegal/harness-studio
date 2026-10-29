@@ -1,9 +1,8 @@
-import { join } from "node:path";
-
 import type { AgentRunResult, SettingsJson } from "@/lib/agent/types";
 import { wantedHook } from "@/lib/components/hooks/script";
 import { NAME, type Settings } from "@/lib/components/hooks/settings";
 import type { EvalCtx } from "@/lib/components/types";
+import { harnessRunDirs } from "@/lib/config/studio";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { mergeHooks } from "@/lib/generation/hooks-file";
 
@@ -50,7 +49,7 @@ export function runSettings(settings: Settings, allow: string): SettingsJson {
   return { ...mergeHooks({}, [wantedHook(settings)]), permissions: { allow: [allow] } };
 }
 
-/** Runs one governed Claude Code session for the check. */
+/** Runs one governed Claude Code session for the check, from the studio folder. */
 export function runProbe(
   ctx: EvalCtx,
   prompt: string,
@@ -60,8 +59,7 @@ export function runProbe(
   return ctx.agent.run({
     purpose: `${NAME}-check`,
     taskType,
-    cwd: ctx.cfg.repoPath,
-    workDir: join(ctx.cfg.repoPath, ".work"),
+    ...harnessRunDirs(ctx.cfg),
     prompt,
     model: ctx.agent.modelFor(taskType),
     maxBudgetUsd: MAX_BUDGET_USD,

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import { targetView } from "@/lib/api/views";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner } from "@/lib/evidence/git";
 import { waitForJob } from "@/lib/jobs/job-runner";
+import { cloneDir } from "@/lib/settings-proposal/code-graph/clone";
 import {
   fakeGitnexus,
   writeFakeIndex,
@@ -22,11 +24,14 @@ const CLAUDE = "# demo\n\nhouse rules\n";
 
 let store: string;
 let repo: string;
+let studio: string;
 
 function config(): TargetConfig {
   return {
     id: "demo",
     repoPath: repo,
+    studioPath: studio,
+    usage: "run-from-studio",
     label: "Demo",
     task: "find input-handling flaws",
     agentInstructionFile: "CLAUDE.md",
@@ -57,6 +62,7 @@ async function git(...args: string[]): Promise<string> {
 beforeEach(async () => {
   store = await mkdtemp(join(tmpdir(), "hs-code-graph-store-"));
   repo = await realpath(await mkdtemp(join(tmpdir(), "hs-code-graph-repo-")));
+  studio = `${repo}_studio`;
   await git("init", "-q");
   await writeFile(join(repo, "CLAUDE.md"), CLAUDE, "utf8");
   await writeFile(join(repo, "a.ts"), "export const a = 1;\n", "utf8");
@@ -70,10 +76,12 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(store, { recursive: true, force: true });
   await rm(repo, { recursive: true, force: true });
+  await rm(studio, { recursive: true, force: true });
 });
 
 describe("handleCodeGraph", () => {
-  test("runs the index job alone and leaves the repo clean", async () => {
+  test("runs the index job in the studio clone and leaves the repo clean", async () => {
+    const exclude = await readFile(join(repo, ".git", "info", "exclude"), "utf8");
     const { deps, spawns } = makeDeps({ stats: { nodes: 42, processes: 3 } });
     const res = await createHandlers(deps).handleCodeGraph({ targetId: "demo" }, OK);
     if ("refused" in res) throw new Error(res.reason);
@@ -81,19 +89,19 @@ describe("handleCodeGraph", () => {
     const job = await waitForJob(res.jobId);
     expect(job.kind).toBe("code-graph-index");
     expect(job.state).toBe("done");
+    const clone = cloneDir(config());
     expect(job.events.map((e) => e.message)).toEqual([
       "indexing the code graph (first time)",
-      "restored AGENTS.md",
-      "restored CLAUDE.md",
-      "restored .gitignore",
+      `cloning the repo into ${clone} (shared objects, no copy)`,
       expect.stringMatching(/^indexed: 42 symbols, 3 flows in /),
     ]);
     expect(spawns.map((s) => s.args.slice(1))).toEqual([["analyze", "--index-only"]]);
+    expect(spawns[0]?.opts?.cwd).toBe(clone);
+    expect(existsSync(join(clone, ".gitnexus", "meta.json"))).toBe(true);
+    expect(existsSync(join(repo, ".gitnexus"))).toBe(false);
     expect(await readFile(join(repo, "CLAUDE.md"), "utf8")).toBe(CLAUDE);
-    expect(await git("status", "--porcelain")).toBe("");
-    expect(await readFile(join(repo, ".git", "info", "exclude"), "utf8")).toContain(
-      "\n.gitnexus/\n",
-    );
+    expect(await git("status", "--porcelain", "--untracked-files=all")).toBe("");
+    expect(await readFile(join(repo, ".git", "info", "exclude"), "utf8")).toBe(exclude);
     expect(codeGraphBusy(deps, "demo")).toBeUndefined();
     const view = await targetView(deps, "demo");
     expect(view.codeGraph).toMatchObject({
@@ -120,12 +128,12 @@ describe("handleCodeGraph", () => {
     });
     release();
     expect((await waitForJob(first.jobId)).state).toBe("done");
-    expect(await handlers.handleCodeGraph({ targetId: "demo" }, OK)).toMatchObject({
-      detail: expect.stringMatching(/running$/),
-    });
+    const third = await handlers.handleCodeGraph({ targetId: "demo" }, OK);
+    expect(third).toMatchObject({ detail: expect.stringMatching(/running$/) });
+    if (!("refused" in third)) await waitForJob(third.jobId);
   });
 
-  test("ends the job in error when analyze fails, with the files restored", async () => {
+  test("ends the job in error when analyze fails, with the repo untouched", async () => {
     const analyze = { code: 1, stdout: "", stderr: "Error: no grammar\n" };
     const { deps } = makeDeps({ analyze, writeMeta: false });
     const res = await createHandlers(deps).handleCodeGraph({ targetId: "demo" }, OK);
@@ -158,14 +166,14 @@ describe("TargetView.codeGraph", () => {
       indexedCommit: null,
       reason: null,
     });
-    await writeFakeIndex(repo, { nodes: 5, processes: 1 }, "f".repeat(40));
+    await writeFakeIndex(config(), { nodes: 5, processes: 1 }, "f".repeat(40));
     const head = await git("rev-parse", "HEAD");
     expect((await targetView(deps, "demo")).codeGraph).toMatchObject({
       status: "stale",
       indexedCommit: "f".repeat(40),
       headCommit: head,
     });
-    await writeFakeIndex(repo, { nodes: 5, processes: 1 });
+    await writeFakeIndex(config(), { nodes: 5, processes: 1 });
     expect((await targetView(deps, "demo")).codeGraph).toMatchObject({
       status: "current",
       indexedCommit: head,

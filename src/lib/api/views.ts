@@ -8,6 +8,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 
 import { BadRequestError, NotFoundError, parseBody } from "@/lib/api/errors";
+import { genContext } from "@/lib/api/gen-context";
 import { configFor, evaluateAndRecord, type HandlerDeps } from "@/lib/api/handlers";
 import { workRelPath } from "@/lib/api/repo-fs";
 import { APP_TASK_TYPES, bandFor, policyFromConfig, withinBand } from "@/lib/agent/policy";
@@ -41,6 +42,8 @@ export interface TargetListItem {
   id: string;
   label?: string;
   repoPath?: string;
+  /** The sibling folder that holds everything the app wrote for this target. */
+  studioPath?: string;
   task?: string;
   /** Set when the stored config cannot be read or is invalid. */
   error?: string;
@@ -90,7 +93,7 @@ export interface TargetView {
   baseline: BaselineView;
   /** Whether the local Claude Code answers, from `claude --version`. */
   claude: ClaudeAvailability;
-  /** The GitNexus index under `.gitnexus/`: missing, stale or current against HEAD. */
+  /** The GitNexus index in the studio clone: missing, stale or current against HEAD. */
   codeGraph: CodeGraphView;
   /** Models the automated build may use, cheapest first, and the one it starts with. */
   autoBuild: { models: ModelAlias[]; defaultModel: ModelAlias };
@@ -114,10 +117,6 @@ const evaluateAllBody = z.object({
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-export function genContext(deps: HandlerDeps, cfg: TargetConfig): GenCtx {
-  return { cfg, readFile: (p) => deps.readRepoFile(cfg.repoPath, p) };
 }
 
 export async function missingOf(component: Component, ctx: GenCtx): Promise<string[]> {
@@ -193,8 +192,8 @@ async function storedResult(
   const rel = `.work/results/${name}.json`;
   let text: string | null;
   try {
-    await deps.assertNoSymlinkParts(cfg.repoPath, rel);
-    text = await deps.readRepoFile(cfg.repoPath, rel);
+    await deps.assertNoSymlinkParts(cfg.studioPath, rel);
+    text = await deps.readRepoFile(cfg.studioPath, rel);
   } catch (error) {
     return { result: null, resultError: message(error) };
   }
@@ -258,8 +257,8 @@ export async function listTargets(deps: HandlerDeps): Promise<TargetListItem[]> 
   const items: TargetListItem[] = [];
   for (const id of await deps.listTargetIds()) {
     try {
-      const { label, repoPath, task } = await deps.readConfig(id);
-      items.push({ id, label, repoPath, task });
+      const { label, repoPath, studioPath, task } = await deps.readConfig(id);
+      items.push({ id, label, repoPath, studioPath, task });
     } catch (error) {
       items.push({ id, error: message(error) });
     }
@@ -289,7 +288,7 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
       dependsOn: component.dependsOn,
       missing: await missingOf(component, ctx),
       ...stored,
-      evidenceFiles: evidenceFiles(cfg.repoPath, stored.result),
+      evidenceFiles: evidenceFiles(cfg.studioPath, stored.result),
       decisions: decisionsOf(component),
       proposal: proposalOf(component, cfg),
       ...(await agentProposalOf(deps, cfg, component.name as ComponentName)),
@@ -352,9 +351,9 @@ export async function evaluateAll(deps: HandlerDeps, body: unknown): Promise<Eva
   const summary = summarize(entries, { ...stored, currentRevision: revision });
   const rel = `.work/evaluation-${ranAt.slice(0, 10)}.md`;
   const header = { targetId, label: cfg.label, ranAt, targetRevision: revision };
-  await deps.ensureRepoDir(cfg.repoPath, ".work");
-  await deps.writeRepoFile(cfg.repoPath, rel, renderReportMarkdown(header, summary));
-  return { ...summary, ranAt, targetRevision: revision, reportPath: join(cfg.repoPath, rel) };
+  await deps.ensureRepoDir(cfg.studioPath, ".work");
+  await deps.writeRepoFile(cfg.studioPath, rel, renderReportMarkdown(header, summary));
+  return { ...summary, ranAt, targetRevision: revision, reportPath: join(cfg.studioPath, rel) };
 }
 
 function workRel(path: string): string {
@@ -386,8 +385,8 @@ export async function workFile(
 ): Promise<FileView> {
   const cfg = await configFor(deps, targetId);
   const rel = workRel(path);
-  await deps.assertNoSymlinkParts(cfg.repoPath, rel);
-  const content = await deps.readRepoFile(cfg.repoPath, rel);
+  await deps.assertNoSymlinkParts(cfg.studioPath, rel);
+  const content = await deps.readRepoFile(cfg.studioPath, rel);
   if (content === null) throw new NotFoundError(`no file ${rel} in target ${targetId}`);
   const truncated = content.length > MAX_FILE_CHARS;
   return { path: rel, content: truncated ? content.slice(0, MAX_FILE_CHARS) : content, truncated };

@@ -58,6 +58,10 @@ function AutoBuildBody({ view, reload }: { view: TargetView; reload: () => void 
       <section className="field hero">
         <Link href={`/targets/${id}`}>{view.config.label}</Link>
         <h1>Build the harness with Claude</h1>
+        <p className="hint">
+          Files are written to <code className="mono">{view.config.studioPath}</code>; the repo is
+          never changed.
+        </p>
         <p>
           One run proposes every recommended component&apos;s settings in build order, each prompt
           seeing the decisions saved so far, saves what validates, then writes the files. Settings

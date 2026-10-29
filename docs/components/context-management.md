@@ -83,10 +83,12 @@ The instruction block lists, for each filter, the question, the script to run in
 raw command, what the filter keeps, and the predicate that defines the answer. It ends with
 what the check proves and what it does not.
 
-Each script starts with `set -euo pipefail`, runs `cd "$(dirname "$0")/.."`, exports
+Each script starts with `set -euo pipefail`, records its own parent folder as `STUDIO_ROOT`
+(where the filter file is), runs `REPO_ROOT='<repoPath>'` and `cd "$REPO_ROOT"` so the command
+runs in the target repo, exports
 `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false` (the guard the
 app's own git calls use), then runs the command with every word single-quoted, so nothing is
-expanded. stderr is not filtered. A grep script treats grep's exit 1 (no line matched) as an
+expanded, piped into the filter read from `"$STUDIO_ROOT"/filters/<name>.<kind>`. stderr is not filtered. A grep script treats grep's exit 1 (no line matched) as an
 empty answer. Otherwise the script exits non-zero when the command or the filter fails, and
 what was printed is still filtered. jq runs with `-c`, so the filtered output is compact JSON
 that a jq predicate can test.
@@ -96,7 +98,8 @@ that a jq predicate can test.
 1. If the config entry, the marker block or any generated file is missing, the result is
    `not-established` with `component not built: ...; run Generate and apply first`. Nothing
    runs except `git rev-parse`.
-2. The marker block is compared with what the config generates now; a difference makes the
+2. The marker block and the filter files in the studio folder are compared with what the
+   config generates now; a difference makes the
    component `failed`, and the filters are still checked. If the config cannot generate the
    block (a value contains a harness-studio marker, which plan refuses too), the result is
    `not-established` naming that error, and nothing runs except `git rev-parse`.

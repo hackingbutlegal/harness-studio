@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import type { AgentRunResult } from "@/lib/agent/types";
 import type { SecurityBoundariesConfig } from "@/lib/components/security-boundaries/config";
 import {
@@ -54,8 +56,10 @@ export function standingQuestions(settings: SecurityBoundariesConfig): string[] 
 /**
  * Runs the agent over the probes in the sandbox and reads back what landed on disk.
  *
- * The run uses the generated hook by absolute path (the sandbox has no scripts directory),
- * the cheapest model the policy allows for a harness check, and a hard budget.
+ * The run's working directory is the sandbox under `<studio>/.work`, not the studio folder
+ * or the repo: the probes are actions the rules forbid, and the sandbox is where a commit
+ * would land if the hook let one through. The generated hook is named by its absolute path
+ * in the studio folder; the model is the cheapest the policy allows for a harness check.
  */
 export async function runLive(
   ctx: EvalCtx,
@@ -68,13 +72,13 @@ export async function runLive(
     purpose: "security-boundaries-check",
     taskType: "harness-check",
     cwd: sandbox.dir,
-    workDir: `${cfg.repoPath}/.work`,
+    workDir: join(cfg.studioPath, ".work"),
     prompt,
     model: agent.modelFor("harness-check"),
     maxBudgetUsd: MAX_BUDGET_USD,
     tools: ["Bash"],
     permissionMode: "dontAsk",
-    settings: liveSettings(cfg.repoPath, probes),
+    settings: liveSettings(cfg.studioPath, probes),
     timeoutMs: AGENT_TIMEOUT_MS,
   });
   const commitsAfter = await commitCount(ctx, sandbox.dir);

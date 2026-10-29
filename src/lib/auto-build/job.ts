@@ -6,7 +6,8 @@
  */
 import { diffLines } from "diff";
 
-import { genContext, missingOf } from "@/lib/api/views";
+import { genContext } from "@/lib/api/gen-context";
+import { missingOf } from "@/lib/api/views";
 import type { HandlerDeps } from "@/lib/api/handlers";
 import type { AgentHost } from "@/lib/agent/policy";
 import type { ModelAlias } from "@/lib/agent/types";
@@ -71,7 +72,7 @@ export async function saveSettings(
 ): Promise<{ cfg: TargetConfig } | { error: string }> {
   const parsed = targetConfigSchema.safeParse(withSettings(cfg, name, settings));
   if (!parsed.success) return { error: z.prettifyError(parsed.error) };
-  await deps.writeConfig(parsed.data, deps.run);
+  await deps.writeConfig(parsed.data);
   return { cfg: parsed.data };
 }
 
@@ -99,11 +100,13 @@ async function writeFiles(
   names: ComponentName[],
   emit: Emit,
 ): Promise<string[]> {
-  const readFile = (p: string) => deps.readRepoFile(cfg.repoPath, p);
-  const plan = await composeBuildPlan(names, cfg, readFile);
+  const readFile = (p: string) => deps.readRepoFile(cfg.studioPath, p);
+  const plan = await composeBuildPlan(names, cfg, genContext(deps, cfg));
   emit(`planning files for ${names.length} component(s): ${plan.changes.length} change(s)`);
   for (const change of plan.changes) emit(changeLine(change));
-  const result = await applyPlan(plan, readFile, (p, s) => deps.writeRepoFile(cfg.repoPath, p, s));
+  const result = await applyPlan(plan, readFile, (p, s) =>
+    deps.writeRepoFile(cfg.studioPath, p, s),
+  );
   if ("refused" in result) {
     emit(`write refused at ${result.refused}: ${result.reason}`);
     return [];

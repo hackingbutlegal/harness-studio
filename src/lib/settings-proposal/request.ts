@@ -35,7 +35,7 @@ export function proposalRequest(cfg: TargetConfig, run: ProposalRun): AgentRunRe
     purpose: `settings-proposal-${name}`,
     taskType: APP_TASK_TYPES.settingsProposal,
     cwd: cfg.repoPath,
-    workDir: join(cfg.repoPath, ".work"),
+    workDir: join(cfg.studioPath, ".work"),
     prompt: run.prompt,
     model: run.model,
     maxBudgetUsd: run.maxBudgetUsd,

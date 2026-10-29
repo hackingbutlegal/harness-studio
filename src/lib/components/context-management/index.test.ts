@@ -30,6 +30,8 @@ const JQ: ContextFilter = {
 const noComponents: TargetConfig = {
   id: "demo",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "Demo",
   task: "run the demo",
   agentInstructionFile: "CLAUDE.md",
@@ -46,7 +48,11 @@ const cfg: TargetConfig = {
 };
 
 function genCtx(files: Record<string, string>, target: TargetConfig = cfg): GenCtx {
-  return { cfg: target, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg: target,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 async function applied(files: Record<string, string> = {}): Promise<Record<string, string>> {
@@ -75,7 +81,8 @@ function evalCtx(files: Record<string, string>, target: TargetConfig, calls: str
     },
     run,
     readFile: async (p) => files[p] ?? null,
-    writeWorkFile: async (rel) => `/repo/.work/${rel}`,
+    readTarget: async (p) => files[p] ?? null,
+    writeWorkFile: async (rel) => `/repo_studio/.work/${rel}`,
     now: () => new Date("2026-10-27T12:00:00.000Z"),
   };
 }

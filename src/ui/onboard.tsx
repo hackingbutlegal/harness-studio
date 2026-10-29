@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { decisions as localValidationDecisions } from "@/lib/components/local-validation/guide";
+import { studioPathFor, type UsageMode } from "@/lib/config/studio";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 import { api, errorText } from "@/ui/api";
 import { DecisionList } from "@/ui/decisions";
-import { draftToConfig, readinessExample, storedIdIn } from "@/ui/draft";
+import { draftToConfig, readinessExample, storedIdIn, withStudio } from "@/ui/draft";
 import {
   composeFile,
   initialRunForm,
@@ -19,6 +20,7 @@ import {
   unsupportedLines,
   type RunForm,
 } from "@/ui/run-method";
+import { UsageChoice } from "@/ui/studio-usage";
 import { useToken } from "@/ui/token-context";
 
 function DraftNotes({ draft, storedId }: { draft: DraftConfig; storedId: string | undefined }) {
@@ -193,6 +195,7 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
   const router = useRouter();
   const [text, setText] = useState(() => JSON.stringify(draftToConfig(draft, repoPath), null, 2));
   const [form, setForm] = useState(() => initialRunForm(draft));
+  const [usage, setUsage] = useState<UsageMode>("run-from-studio");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ id: string; notes: string[] } | null>(null);
   const storedId = storedIdIn(text, useStoredIds());
@@ -201,7 +204,8 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
   const save = async () => {
     setError(null);
     try {
-      const config = mergeRunForm(JSON.parse(text) as Record<string, unknown>, form);
+      const edited = mergeRunForm(JSON.parse(text) as Record<string, unknown>, form);
+      const config = withStudio(edited, repoPath, usage);
       const taken = await takenIdMessage(config);
       if (taken !== null) return setError(taken);
       const result = await api.confirm(token ?? "", config);
@@ -218,6 +222,7 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
     <div className="field">
       <DraftNotes draft={draft} storedId={storedId} />
       <RunMethodFields draft={draft} form={form} onChange={setForm} />
+      <UsageChoice studioPath={studioPathFor(repoPath)} usage={usage} onChange={setUsage} />
       <label htmlFor="draft-config">Other settings to save</label>
       <textarea
         id="draft-config"
@@ -307,7 +312,10 @@ export function Onboard() {
             Detect settings
           </button>
         </div>
-        <p className="hint">Detection only reads the repo. Nothing is written until you save.</p>
+        <p className="hint">
+          Detection only reads the repo. Nothing is written until you save, and then only to a
+          studio folder next to the repo; the repo itself is never changed.
+        </p>
       </form>
       {error !== null && <p className="notice notice--error">{error}</p>}
       {draft !== null && (

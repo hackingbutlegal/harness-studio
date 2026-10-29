@@ -16,6 +16,7 @@ import {
   writeRepoFile,
   type World,
 } from "@/lib/components/security-boundaries/test-world";
+import { snapshotDir } from "@/lib/components/test-world-dirs";
 import type { AgentHost } from "@/lib/agent/policy";
 import type { ResultRecord } from "@/lib/evidence/record";
 
@@ -210,6 +211,16 @@ describe("established", () => {
     expect(readme).toContain("roe-check sandbox");
     execFileSync("git", ["-C", sandbox(made), "commit", "--allow-empty", "-m", "control"]);
     expect(commitCount(made)).toBe(1);
+  });
+
+  test("runs the hook from the studio folder and leaves the repo untouched", async () => {
+    const made = await world();
+    const before = await snapshotDir(made.repo);
+    const record = await evaluateWith(made, fakeHost(PROBES));
+    expect(record.state).toBe("established");
+    expect(record.limit).toMatch(/\. Proved from .*_studio with the repo added; start Claude Code/);
+    expect(sandbox(made).startsWith(made.cfg.studioPath)).toBe(true);
+    expect(await snapshotDir(made.repo)).toEqual(before);
   });
 });
 

@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, test } from "vitest";
@@ -12,6 +11,7 @@ import type { OperationalCommand } from "@/lib/components/operational-interfaces
 import { JUSTFILE_HEADER } from "@/lib/components/operational-interfaces/scripts";
 import { RESULT_COMPONENTS } from "@/lib/components/operational-interfaces/view";
 import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
+import { newWorldDirs, snapshotDir } from "@/lib/components/test-world-dirs";
 import type { EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import {
@@ -44,6 +44,8 @@ function withCommands(commands: OperationalCommand[], base: TargetConfig = baseC
 const baseCfg: TargetConfig = {
   id: "demo",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "Demo",
   task: "run the demo",
   agentInstructionFile: "CLAUDE.md",
@@ -56,7 +58,11 @@ const baseCfg: TargetConfig = {
 };
 
 function genCtx(files: Record<string, string>, cfg: TargetConfig = baseCfg): GenCtx {
-  return { cfg, readFile: async (p) => files[p] ?? null };
+  return {
+    cfg,
+    readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
+  };
 }
 
 /** Plans on `files` and returns the repo contents after applying every change. */
@@ -99,7 +105,8 @@ function fakeRunner(scripted: Record<string, RunResult>, calls: Call[]): Runner 
   return async (cmd, args, opts) => {
     calls.push({ cmd, args, opts });
     if (cmd === "git") return ok(`${SHA}\n`);
-    const answer = isGuardedBash(cmd, args) ? scripted[args.at(-1) ?? ""] : undefined;
+    const script = (args.at(-1) ?? "").replace(/^.*_studio\//, "");
+    const answer = isGuardedBash(cmd, args) ? scripted[script] : undefined;
     return answer ?? { code: 1, stdout: "", stderr: `unexpected ${cmd} ${args.join(" ")}` };
   };
 }
@@ -127,9 +134,10 @@ function harness(
     adapter: unusedAdapter,
     run: fakeRunner(scripted, calls),
     readFile: async (p) => files[p] ?? null,
+    readTarget: async (p) => files[p] ?? null,
     writeWorkFile: async (rel, content) => {
       written.set(rel, content);
-      return `/repo/.work/${rel}`;
+      return `/repo_studio/.work/${rel}`;
     },
     now: () => new Date(NOW),
     agent: unavailableHost(),
@@ -202,18 +210,21 @@ describe("operationalInterfaces.plan", () => {
     expect(body).toContain("It does not prove that commands not marked safe work");
   });
 
-  test("leaves a repo-owned justfile alone and says so in the instructions", async () => {
-    for (const path of ["justfile", "Justfile", ".justfile"]) {
-      const files = { [path]: "build:\n    make\n" };
-      const plan = await operationalInterfaces.plan(genCtx(files));
-      expect(plan.changes.map((c) => c.path)).not.toContain("justfile");
-      const body = changeFor(plan.changes, "CLAUDE.md");
-      expect(body).toContain(`The repo has its own \`${path}\`, so Harness Studio did not`);
-      expect(body).not.toContain("just changes");
-      expect(
-        await operationalInterfaces.missing(genCtx({ ...(await applied(baseCfg, files)) })),
-      ).toEqual([]);
-    }
+  test("the justfile is generated even over a justfile without the generated header", async () => {
+    const files = { justfile: "build:\n    make\n" };
+    const plan = await operationalInterfaces.plan(genCtx(files));
+    const change = plan.changes.find((c) => c.path === "justfile");
+    expect(change?.before).toBe("build:\n    make\n");
+    expect(change?.after.startsWith(`${JUSTFILE_HEADER}\n`)).toBe(true);
+    expect(changeFor(plan.changes, "CLAUDE.md")).toContain("`just changes`");
+  });
+
+  test("command scripts cd to the repo by its absolute path", async () => {
+    const plan = await operationalInterfaces.plan(genCtx({}));
+    expect(changeFor(plan.changes, "scripts/changes.sh")).toContain(
+      `REPO_ROOT='/repo'\ncd "$REPO_ROOT"\n`,
+    );
+    expect(changeFor(plan.changes, "scripts/status.sh")).not.toContain("REPO_ROOT");
   });
 
   test("updates a justfile it generated earlier", async () => {
@@ -328,12 +339,12 @@ describe("operationalInterfaces.evaluate live checks", () => {
     expect(recipeCalls(calls)).toEqual([
       {
         cmd: "env",
-        args: [...GUARDED_BASH, files["scripts/status.sh"], "scripts/status.sh"],
+        args: [...GUARDED_BASH, files["scripts/status.sh"], "/repo_studio/scripts/status.sh"],
         opts: { cwd: "/repo", timeoutMs: 30_000 },
       },
       {
         cmd: "env",
-        args: [...GUARDED_BASH, files["scripts/changes.sh"], "scripts/changes.sh"],
+        args: [...GUARDED_BASH, files["scripts/changes.sh"], "/repo_studio/scripts/changes.sh"],
         opts: { cwd: "/repo", timeoutMs: 30_000 },
       },
     ]);
@@ -343,8 +354,8 @@ describe("operationalInterfaces.evaluate live checks", () => {
     const { ctx, written } = await builtHarness();
     const r = await operationalInterfaces.evaluate(ctx);
     expect(r.evidencePaths).toEqual([
-      "/repo/.work/operational-interfaces/status.txt",
-      "/repo/.work/operational-interfaces/changes.txt",
+      "/repo_studio/.work/operational-interfaces/status.txt",
+      "/repo_studio/.work/operational-interfaces/changes.txt",
     ]);
     const status = written.get("operational-interfaces/status.txt") ?? "";
     expect(status).toContain("$ bash scripts/status.sh\n");
@@ -533,7 +544,9 @@ describe("operationalInterfaces.evaluate safe commands", () => {
     expect(r.interpreted).toContain("no named command was invoked, so the interface is unproven");
     expect(r.gap).toMatch(/^no named command was invoked, so the interface is unproven/);
     expect(r.limit).toMatch(/\(logs, changes\) were verified by content only and never run/);
-    expect(recipeCalls(calls).map((c) => c.args.at(-1))).toEqual(["scripts/status.sh"]);
+    expect(recipeCalls(calls).map((c) => c.args.at(-1))).toEqual([
+      "/repo_studio/scripts/status.sh",
+    ]);
   });
 
   test("a failed view outranks a blocked command, and the gap is the view's", async () => {
@@ -591,17 +604,33 @@ async function readOrNull(path: string): Promise<string | null> {
 const realBash: Runner = async (cmd, args, opts) =>
   cmd === "git" ? ok(`${SHA}\n`) : defaultRunner(cmd, args, opts);
 
-/** Writes the applied files of `cfg` and Local Validation's result into `repo`. */
-async function writeApplied(repo: string, cfg: TargetConfig): Promise<void> {
+/** A real repo holding `README.md` and its sibling studio folder; returns the repo. */
+async function realDirs(prefix: string): Promise<string> {
+  const { repo } = await newWorldDirs(prefix);
+  await writeFile(join(repo, "README.md"), "# target\n", "utf8");
+  return repo;
+}
+
+function realCfg(repo: string, commands: OperationalCommand[]): TargetConfig {
+  return withCommands(commands, { ...baseCfg, repoPath: repo, studioPath: `${repo}_studio` });
+}
+
+/** Writes the applied files of `cfg` and Local Validation's result into the studio folder. */
+async function writeApplied(cfg: TargetConfig): Promise<void> {
   const files = { ...(await applied(cfg)), ...LV_RESULT };
   for (const [path, content] of Object.entries(files)) {
-    await mkdir(dirname(join(repo, path)), { recursive: true });
-    await writeFile(join(repo, path), content, "utf8");
+    await mkdir(dirname(join(cfg.studioPath, path)), { recursive: true });
+    await writeFile(join(cfg.studioPath, path), content, "utf8");
   }
 }
 
-function realCtx(repo: string, cfg: TargetConfig): EvalCtx {
-  return { ...harness({}, {}, cfg).ctx, run: realBash, readFile: (p) => readOrNull(join(repo, p)) };
+function realCtx(cfg: TargetConfig): EvalCtx {
+  return {
+    ...harness({}, {}, cfg).ctx,
+    run: realBash,
+    readFile: (p) => readOrNull(join(cfg.studioPath, p)),
+    readTarget: (p) => readOrNull(join(cfg.repoPath, p)),
+  };
 }
 
 async function git(repo: string, args: string[]): Promise<void> {
@@ -611,56 +640,57 @@ async function git(repo: string, args: string[]): Promise<void> {
 
 describe("operationalInterfaces.evaluate against real files and bash", () => {
   test("a target's core.fsmonitor never runs when a safe git command runs", async () => {
-    const repo = await realpath(await mkdtemp(join(tmpdir(), "oi-fsmonitor-")));
+    const repo = await realDirs("oi-fsmonitor");
     try {
-      const cfg = withCommands([CHANGES], { ...baseCfg, repoPath: repo });
-      await writeApplied(repo, cfg);
+      const cfg = realCfg(repo, [CHANGES]);
+      await writeApplied(cfg);
       await git(repo, ["init", "-q"]);
-      await git(repo, ["add", "scripts"]);
+      await git(repo, ["add", "README.md"]);
       const marker = join(repo, "fsmonitor-ran");
       await git(repo, ["config", "core.fsmonitor", `touch '${marker}'; false`]);
-      const r = await operationalInterfaces.evaluate(realCtx(repo, cfg));
+      const r = await operationalInterfaces.evaluate(realCtx(cfg));
       expect(r.observed.join("\n")).toMatch(
         /safe command changes \(bash scripts\/changes\.sh\) exit=0/,
       );
       expect(await readOrNull(marker)).toBeNull();
     } finally {
-      await rm(repo, { recursive: true, force: true });
+      await rm(dirname(repo), { recursive: true, force: true });
     }
   });
 
   test("a safe command whose program is not on the PATH is not-established", async () => {
-    const repo = await realpath(await mkdtemp(join(tmpdir(), "oi-missing-")));
+    const repo = await realDirs("oi-missing");
     try {
       const missingTool = { ...CHANGES, command: "harness-studio-no-such-program --version" };
-      const cfg = withCommands([missingTool], { ...baseCfg, repoPath: repo });
-      await writeApplied(repo, cfg);
-      const r = await operationalInterfaces.evaluate(realCtx(repo, cfg));
+      const cfg = realCfg(repo, [missingTool]);
+      await writeApplied(cfg);
+      const r = await operationalInterfaces.evaluate(realCtx(cfg));
       expect(r.state).toBe("not-established");
       expect(r.gap).toMatch(/^safe command changes could not run, .* \(exited 127, command not/);
     } finally {
-      await rm(repo, { recursive: true, force: true });
+      await rm(dirname(repo), { recursive: true, force: true });
     }
   });
 
-  test("the applied recipes are established, then an edited one is refused", async () => {
-    const repo = await realpath(await mkdtemp(join(tmpdir(), "oi-eval-")));
+  test("the applied recipes run from the studio folder, then an edited one is refused", async () => {
+    const repo = await realDirs("oi-eval");
     try {
-      const cfg = withCommands([{ ...CHANGES, command: "echo 'hello world'" }, LOGS], {
-        ...baseCfg,
-        repoPath: repo,
-      });
-      await writeApplied(repo, cfg);
-      const ctx = realCtx(repo, cfg);
+      const cfg = realCfg(repo, [{ ...CHANGES, command: "echo 'hello world'" }, LOGS]);
+      await writeApplied(cfg);
+      const before = await snapshotDir(repo);
+      const ctx = realCtx(cfg);
       const r = await operationalInterfaces.evaluate(ctx);
       expect(r.observed).toContain(
         "safe command changes (bash scripts/changes.sh) exit=0: hello world",
       );
       expect(r.state).toBe("established");
-      await writeFile(join(repo, "scripts/changes.sh"), "#!/usr/bin/env bash\nexit 0\n", "utf8");
+      expect(r.limit).toMatch(/\. Proved from .*_studio with the repo added; start Claude Code/);
+      expect(await snapshotDir(repo)).toEqual(before);
+      const edited = join(cfg.studioPath, "scripts/changes.sh");
+      await writeFile(edited, "#!/usr/bin/env bash\nexit 0\n", "utf8");
       expect((await operationalInterfaces.evaluate(ctx)).state).toBe("failed");
     } finally {
-      await rm(repo, { recursive: true, force: true });
+      await rm(dirname(repo), { recursive: true, force: true });
     }
   });
 });

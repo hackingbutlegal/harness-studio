@@ -7,6 +7,8 @@ import type { RunOptions, RunResult, Runner } from "@/lib/evidence/git";
 const cfg: TargetConfig = {
   id: "demo",
   repoPath: "/repo",
+  studioPath: "/repo_studio",
+  usage: "run-from-studio",
   label: "Demo",
   task: "run the demo",
   agentInstructionFile: "CLAUDE.md",

@@ -9,6 +9,7 @@ import type { HandlerDeps } from "@/lib/api/handlers";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision, type RunResult } from "@/lib/evidence/git";
 import { gitnexusBin } from "@/lib/settings-proposal/code-graph/bin";
+import { cloneDir } from "@/lib/settings-proposal/code-graph/clone";
 import { graphStatus, readGraphMeta, shortSha } from "@/lib/settings-proposal/code-graph/status";
 
 /** Upper bound on the whole code graph block, in characters, including the `[cut]` mark. */
@@ -54,12 +55,13 @@ const outputSchema = z.object({
 });
 
 /**
- * The argv after the CLI path for one concept: `query <concept> -r <repo> -l 5 -c <task>`.
- * `repo` is the target's absolute path, which gitnexus accepts in place of the registry
- * name and which cannot collide with another repo of the same basename.
+ * The argv after the CLI path for one concept: `query <concept> -r <clone> -l 5 -c <task>`.
+ * `clone` is the absolute path of the app's clone under the studio folder, which gitnexus
+ * accepts in place of the registry name and which cannot collide with another target's
+ * clone. Rendered paths are relative to the clone, so they read as repo paths.
  */
-export function queryArgv(concept: string, repo: string, task: string): string[] {
-  return ["query", concept, "-r", repo, "-l", QUERY_LIMIT, "-c", task];
+export function queryArgv(concept: string, clone: string, task: string): string[] {
+  return ["query", concept, "-r", clone, "-l", QUERY_LIMIT, "-c", task];
 }
 
 function oneLine(text: string): string {
@@ -140,9 +142,10 @@ async function queryConcept(
   cfg: TargetConfig,
   concept: string,
 ): Promise<{ text: string } | { error: string }> {
-  const argv = [gitnexusBin(), ...queryArgv(concept, cfg.repoPath, cfg.task)];
+  const clone = cloneDir(cfg);
+  const argv = [gitnexusBin(), ...queryArgv(concept, clone, cfg.task)];
   const result = await io.run(process.execPath, argv, {
-    cwd: cfg.repoPath,
+    cwd: clone,
     timeoutMs: QUERY_TIMEOUT_MS,
   });
   if (result.code !== 0) return { error: queryFailure(concept, result) };

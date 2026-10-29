@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { join, posix } from "node:path";
 
 import type {
   OperationalCommand,
@@ -64,12 +64,14 @@ function transcript(path: string, result: RunResult): string {
 
 /**
  * Runs a recipe's approved content, not the file, so nothing can change between the drift
- * check and the run. `$0` is the recipe's path, so its `cd` lands on the repo root. `env`
+ * check and the run. `$0` is the recipe's absolute path in the studio folder, where the
+ * file lives; the command itself runs in the repo, as a recipe started by hand would. `env`
  * forces `core.fsmonitor` off, so a git the recipe runs never starts a monitor program that
  * the target repo's config names.
  */
 async function runApproved(ctx: EvalCtx, path: string, content: string): Promise<Ran> {
-  const result = await ctx.run("env", [...GIT_GUARD_ENV, "bash", "-c", content, path], {
+  const script = join(ctx.cfg.studioPath, path);
+  const result = await ctx.run("env", [...GIT_GUARD_ENV, "bash", "-c", content, script], {
     cwd: ctx.cfg.repoPath,
     timeoutMs: RUN_TIMEOUT_MS,
   });

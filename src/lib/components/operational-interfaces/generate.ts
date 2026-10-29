@@ -6,54 +6,37 @@ import { oneLine, scriptPath } from "@/lib/components/operational-interfaces/scr
 
 const LAB_RECIPES = ["lab-up", "readiness", "stop"];
 
-function invocation(name: string, withJust: boolean): string {
-  const script = `\`bash ${scriptPath(name)}\``;
-  return withJust ? `${script} (\`just ${name}\`)` : script;
+function invocation(name: string): string {
+  return `\`bash ${scriptPath(name)}\` (\`just ${name}\`)`;
 }
 
-function commandLines(command: OperationalCommand, withJust: boolean): string[] {
+function commandLines(command: OperationalCommand): string[] {
   const runs =
     command.safe === true
       ? "marked safe, so the live check runs it"
       : "not marked safe, so the live check never runs it";
   return [
-    `- ${invocation(command.name, withJust)}: ${oneLine(command.description)}`,
+    `- ${invocation(command.name)}: ${oneLine(command.description)}`,
     `  - runs \`${oneLine(command.command)}\`; ${runs}`,
   ];
 }
 
-function labLine(withJust: boolean): string {
+function labLine(): string {
   const scripts = LAB_RECIPES.map((name) => `\`${scriptPath(name)}\``).join(", ");
-  if (!withJust) {
-    return `- Local Validation's recipes are ${scripts}; run each with \`bash\`.`;
-  }
   const recipes = LAB_RECIPES.map((name) => `\`just ${name}\``).join(", ");
   return `- ${recipes} run Local Validation's ${scripts}.`;
 }
 
-function recipeSection(
-  settings: OperationalInterfacesConfig,
-  repoJustfile: string | null,
-): string[] {
-  const withJust = repoJustfile === null;
-  const note =
-    repoJustfile === null
-      ? []
-      : [
-          "",
-          `The repo has its own \`${oneLine(repoJustfile)}\`, so Harness Studio did not ` +
-            "generate a justfile; run the scripts with `bash`.",
-        ];
+function recipeSection(settings: OperationalInterfacesConfig): string[] {
   return [
     "Named recipes for commands that are run often. Use a recipe instead of retyping its",
     "command. Each recipe runs from the repo root and execs exactly the argv shown, with no",
     "shell expansion; extra arguments are passed on.",
     "",
-    ...settings.commands.flatMap((command) => commandLines(command, withJust)),
-    `- ${invocation("status", withJust)}: the view recipe. It prints one line per component,`,
+    ...settings.commands.flatMap(commandLines),
+    `- ${invocation("status")}: the view recipe. It prints one line per component,`,
     "  `<component> <state> <ranAt>`, from `.work/results/*.json`.",
-    labLine(withJust),
-    ...note,
+    labLine(),
   ];
 }
 
@@ -84,19 +67,15 @@ const CHECK_SECTION = [
  *
  * Args:
  *   settings: The app-owned component config. Its values are inserted as one-line text.
- *   repoJustfile: Path of a justfile the repo owns, so none was generated; `null` otherwise.
  *
  * Returns:
  *   Markdown, deterministic for its inputs, without the surrounding markers.
  */
-export function instructionBody(
-  settings: OperationalInterfacesConfig,
-  repoJustfile: string | null,
-): string {
+export function instructionBody(settings: OperationalInterfacesConfig): string {
   return [
     "## Operational interfaces",
     "",
-    ...recipeSection(settings, repoJustfile),
+    ...recipeSection(settings),
     "",
     ...SOURCE_OF_TRUTH,
     "",

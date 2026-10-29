@@ -96,8 +96,9 @@ Claude Code session to check retrieval.
 2. **Canary.** The studio writes a thread that exists in no chat. Under `.work/memory/` it
    writes `thr-check/index.md`, `thr-check/evidence/E-check.md` (whose Observed response is a
    fresh value `harness-studio-nonce-<12 hex>`) and `index.md`, a copy of the real index with
-   one extra row for `thr-check-harness-studio`. The evidence lives under `.work/` because the
-   studio does not write into the repo during evaluation.
+   one extra row for `thr-check-harness-studio`. The evidence lives under the studio folder's
+   `.work/`: the app never writes into the repo, and the session starts in the studio folder
+   with the repo added, so `.work/memory/index.md` resolves there.
 3. **Run.** Task type `harness-check` (the policy's cheapest model), budget $0.30, tools
    `Read`, `Glob` and `Grep`, `dontAsk`, restricted, with a JSON schema for `tested`, `observed`
    and `source_path`. The prompt names `.work/memory/index.md` and asks what was tested in the

@@ -44,6 +44,8 @@ describe("deterministicToolsConfigSchema", () => {
     const target = {
       id: "demo",
       repoPath: "/repo",
+      studioPath: "/repo_studio",
+      usage: "run-from-studio",
       label: "Demo",
       task: "inventory",
       agentInstructionFile: "CLAUDE.md",

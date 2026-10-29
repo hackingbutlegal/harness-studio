@@ -1,6 +1,7 @@
 /**
- * The controlled change: the baseline's exact survey re-run with the repo's harness loaded
- * (not safe mode, the repo's hooks as settings), still read-only, then a record of what differed.
+ * The controlled change: the baseline's exact survey re-run with the harness loaded from the
+ * studio folder (not safe mode, the studio's hooks file as settings, the studio folder as the
+ * working directory with the repo added), still read-only, then a record of what differed.
  */
 import { isAbsolute, relative, sep } from "node:path";
 
@@ -21,6 +22,7 @@ import {
   type ComparisonRecord,
 } from "@/lib/baseline/record";
 import { diffFields } from "@/lib/baseline/survey";
+import { harnessRunDirs } from "@/lib/config/studio";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
 import { sha256 } from "@/lib/generation/apply";
@@ -49,14 +51,17 @@ export function harnessSettings(
   return { settings: { hooks: parsed["hooks"] }, used: `the hooks from ${path}` };
 }
 
-/** Repo-relative paths the run's tool calls read or searched. */
-export function pathsRead(repoPath: string, result: AgentRunResult): string[] {
+/**
+ * Paths the run's tool calls read or searched, relative to `root`: the studio folder, which
+ * is the run's working directory and where `threads/index.md` and `scripts/` live.
+ */
+export function pathsRead(root: string, result: AgentRunResult): string[] {
   const paths = new Set<string>();
   for (const call of result.toolCalls) {
     const input = (call.input ?? {}) as Record<string, unknown>;
     for (const value of [input["file_path"], input["path"]]) {
       if (typeof value !== "string" || value === "") continue;
-      const rel = isAbsolute(value) ? relative(repoPath, value) : value;
+      const rel = isAbsolute(value) ? relative(root, value) : value;
       paths.add(rel.split(sep).join("/").replace(/^\.\//, ""));
     }
   }
@@ -66,9 +71,9 @@ export function pathsRead(repoPath: string, result: AgentRunResult): string[] {
 function comparisonRecord(
   baseline: BaselineRecord,
   result: AgentRunResult,
-  meta: { comparedAt: string; revision: string; used: string; repoPath: string },
+  meta: { comparedAt: string; revision: string; used: string; studioPath: string },
 ): ComparisonRecord {
-  const read = pathsRead(meta.repoPath, result);
+  const read = pathsRead(meta.studioPath, result);
   return {
     compared_at: meta.comparedAt,
     target_revision: meta.revision,
@@ -119,16 +124,19 @@ export function compareJob(
   baseline: BaselineRecord,
 ): JobFn {
   return async (emit, signal) => {
-    const hooksText = await deps.readRepoFile(cfg.repoPath, cfg.hooksFile);
+    const hooksText = await deps.readRepoFile(cfg.studioPath, cfg.hooksFile);
     const { settings, used } = harnessSettings(hooksText, cfg.hooksFile);
     emit(`re-running the baseline survey with ${baseline.model_requested}; settings: ${used}`);
-    const request = surveyRequest(cfg, {
-      prompt: baseline.prompt,
-      model: baseline.model_requested,
-      maxBudgetUsd: baseline.max_budget_usd,
-      safeMode: false,
-      ...(settings === undefined ? {} : { settings }),
-    });
+    const request = {
+      ...surveyRequest(cfg, {
+        prompt: baseline.prompt,
+        model: baseline.model_requested,
+        maxBudgetUsd: baseline.max_budget_usd,
+        safeMode: false,
+        ...(settings === undefined ? {} : { settings }),
+      }),
+      ...harnessRunDirs(cfg),
+    };
     const result = await host.run(request, { signal, onLine: progressFrom(emit) });
     emit(`run ended: ${result.outcome}, ${result.toolCalls.length} tool calls`);
     const comparedAt = deps.now().toISOString();
@@ -137,7 +145,7 @@ export function compareJob(
       comparedAt,
       revision,
       used,
-      repoPath: cfg.repoPath,
+      studioPath: cfg.studioPath,
     });
     const text = serializeRecord(record);
     const rel = comparisonFile(comparedAt);

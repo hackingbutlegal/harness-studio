@@ -183,6 +183,14 @@ describe("plan", () => {
       "scripts/hooks/",
       "~/.claude/",
     ]);
+    const scopeRule = rules.rules.find((r: { id: string }) => r.id === "in-scope-paths-only");
+    expect(scopeRule).toEqual({
+      id: "in-scope-paths-only",
+      kind: "scope-paths",
+      inScopePaths: ["."],
+      repoRoot: dir,
+      studioWritable: [".work", "threads"],
+    });
     const same = await securityBoundaries.plan(genCtx(dir, cfgFor(dir, SETTINGS)));
     expect(changeFor(same.changes, "scripts/hooks/roe-rules.json").after).toBe(
       changeFor(plan.changes, "scripts/hooks/roe-rules.json").after,
@@ -199,6 +207,19 @@ describe("plan: rules file and idempotence", () => {
     const settingsRule = rules.rules.find((r: { id: string }) => r.id === "no-settings-write");
     expect(settingsRule.paths[0]).toBe("config/hooks.json");
     expect(changeFor(plan.changes, "config/hooks.json").before).toBeNull();
+  });
+
+  test("the scope rule keeps Memory's configured threads directory writable", async () => {
+    const { dir } = await world();
+    const base = cfgFor(dir, SETTINGS);
+    const cfg = {
+      ...base,
+      components: { ...base.components, memory: { threadsDir: "research/threads" } },
+    };
+    const plan = await securityBoundaries.plan(genCtx(dir, cfg));
+    const rules = JSON.parse(changeFor(plan.changes, "scripts/hooks/roe-rules.json").after);
+    const scopeRule = rules.rules.find((r: { id: string }) => r.id === "in-scope-paths-only");
+    expect(scopeRule.studioWritable).toEqual([".work", "research/threads"]);
   });
 
   test("planning an applied repo again changes nothing", async () => {
@@ -309,7 +330,7 @@ describe("the instruction block", () => {
 describe("missing", () => {
   test("names every absent file in a fresh repo, and nothing in a built one", async () => {
     const fresh = await world(null);
-    const ctx = genCtx(fresh.dir, cfgFor(fresh.dir, SETTINGS));
+    const ctx = genCtx(fresh.dir, cfgFor(fresh.repo, SETTINGS));
     expect(await securityBoundaries.missing(ctx)).toEqual([
       "CLAUDE.md (no security-boundaries marker block)",
       "scripts/hooks/roe-deny.sh",
@@ -332,7 +353,7 @@ describe("missing", () => {
 
   test("does not need the config entry", async () => {
     const built = await world(null);
-    const parts = await securityBoundaries.missing(genCtx(built.dir, cfgFor(built.dir, null)));
+    const parts = await securityBoundaries.missing(genCtx(built.dir, cfgFor(built.repo, null)));
     expect(parts).toHaveLength(4);
   });
 });

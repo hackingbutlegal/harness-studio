@@ -31,7 +31,8 @@ export type ProbeResult =
 
 /**
  * Pipes a crafted PostToolUse payload, with a Bearer token and a password in it, through the
- * generated ledger writer into a probe ledger, and reads the written line back.
+ * generated ledger writer in the studio folder into a probe ledger under `<studio>/.work`,
+ * and reads the written line back.
  *
  * The payload reaches the writer as a quoted positional parameter of `bash -c`, because the
  * process runner has no stdin option; no value is spliced into the command text.
@@ -41,7 +42,7 @@ export type ProbeResult =
  *   present or the mask is absent, `unwritten` when the writer did not run or wrote nothing.
  */
 export async function probeRedaction(ctx: EvalCtx): Promise<ProbeResult> {
-  const { repoPath } = ctx.cfg;
+  const { studioPath } = ctx.cfg;
   let path: string;
   try {
     path = await ctx.writeWorkFile(PROBE_WORK, "");
@@ -54,8 +55,9 @@ export async function probeRedaction(ctx: EvalCtx): Promise<ProbeResult> {
     };
   }
   const script = 'printf "%s" "$1" | bash "$2" "$3"';
-  const args = ["-c", script, "probe", PAYLOAD, LEDGER_SCRIPT, join(repoPath, ".work", PROBE_WORK)];
-  const result = await ctx.run("bash", args, { cwd: repoPath, timeoutMs: PROBE_TIMEOUT_MS });
+  const ledger = join(studioPath, ".work", PROBE_WORK);
+  const args = ["-c", script, "probe", PAYLOAD, LEDGER_SCRIPT, ledger];
+  const result = await ctx.run("bash", args, { cwd: studioPath, timeoutMs: PROBE_TIMEOUT_MS });
   const written = ((await ctx.readFile(`.work/${PROBE_WORK}`)) ?? "").trim();
   if (result.code !== 0 || written === "") {
     const wrote = written === "" ? "no line" : "a line";

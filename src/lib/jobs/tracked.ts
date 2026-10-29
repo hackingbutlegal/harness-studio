@@ -29,7 +29,7 @@ export function runningJob(jobs: Jobs, busy: Map<string, string>, targetId: stri
 }
 
 /**
- * Starts `fn` as a job under `<repoPath>/.work` and records it in `busy` for `targetId`
+ * Starts `fn` as a job under `<studioPath>/.work` and records it in `busy` for `targetId`
  * until it settles. The caller has already checked `runningJob` and created `.work/jobs`.
  *
  * Returns:
@@ -37,12 +37,12 @@ export function runningJob(jobs: Jobs, busy: Map<string, string>, targetId: stri
  */
 export function startTracked(
   jobs: Jobs,
-  target: { id: string; repoPath: string },
+  target: { id: string; studioPath: string },
   kind: string,
   fn: JobFn,
   busy: Map<string, string>,
 ): string {
-  const job = jobs.startJob(join(target.repoPath, ".work"), kind, async (emit, signal) => {
+  const job = jobs.startJob(join(target.studioPath, ".work"), kind, async (emit, signal) => {
     try {
       await fn(emit, signal);
     } finally {

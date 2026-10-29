@@ -69,6 +69,11 @@ function matches(entry: HookEntry, toolName: string): boolean {
   }
 }
 
+/**
+ * Runs one hook command the way Claude Code does: in the session's working directory, with
+ * `CLAUDE_PROJECT_DIR` set to it, so a hook written as `"$CLAUDE_PROJECT_DIR"/scripts/...`
+ * resolves inside the studio folder the run was started from.
+ */
 function execHook(
   command: string,
   stdin: string,
@@ -78,7 +83,13 @@ function execHook(
     const child = execFile(
       "/bin/sh",
       ["-c", command],
-      { cwd, timeout: HOOK_TIMEOUT_MS, encoding: "utf8", maxBuffer: 1024 * 1024 },
+      {
+        cwd,
+        env: { ...process.env, CLAUDE_PROJECT_DIR: cwd },
+        timeout: HOOK_TIMEOUT_MS,
+        encoding: "utf8",
+        maxBuffer: 1024 * 1024,
+      },
       (error, stdout, stderr) => {
         const code =
           error === null ? 0 : typeof error.code === "number" ? error.code : (error.code ?? 1);

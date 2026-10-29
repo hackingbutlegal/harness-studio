@@ -107,7 +107,7 @@ async function compareFn(
  *   baseline.
  *
  * Throws:
- *   Error when `.work/jobs` cannot be created inside the repo.
+ *   Error when `.work/jobs` cannot be created inside the studio folder.
  */
 export async function runBaseline(
   deps: HandlerDeps,
@@ -128,7 +128,7 @@ export async function runBaseline(
       ? captureFn(deps, cfg, host, req)
       : await compareFn(deps, cfg, host, req);
   if ("refused" in fn) return fn;
-  await deps.ensureRepoDir(cfg.repoPath, ".work/jobs");
+  await deps.ensureRepoDir(cfg.studioPath, ".work/jobs");
   const kind = BASELINE_JOB_KINDS[req.action];
   const jobId = startTracked(deps.jobs, cfg, kind, fn, busyMap(BUSY_KEY));
   return { jobId, detail: `${kind} job ${jobId} running` };

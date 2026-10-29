@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import { EXAMPLE_CONFIG as HOOKS_EXAMPLE } from "@/lib/components/hooks/config";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner } from "@/lib/evidence/git";
 import { waitForJob } from "@/lib/jobs/job-runner";
+import { cloneDir } from "@/lib/settings-proposal/code-graph/clone";
 import {
   fakeGitnexus,
   writeFakeIndex,
@@ -40,6 +42,7 @@ const GOOD_ENVELOPE = {
 
 let store: string;
 let repo: string;
+let studio: string;
 let requests: AgentRunRequest[];
 let script: (req: AgentRunRequest) => FakeScript;
 
@@ -47,6 +50,8 @@ function config(): TargetConfig {
   return {
     id: "demo",
     repoPath: repo,
+    studioPath: `${repo}_studio`,
+    usage: "run-from-studio",
     label: "Demo",
     task: "find input handling flaws",
     agentInstructionFile: "CLAUDE.md",
@@ -103,12 +108,13 @@ async function expectViewsShow(deps: HandlerDeps, jobId: string): Promise<void> 
 }
 
 async function record(component = "hooks"): Promise<ProposalRecord> {
-  return JSON.parse(await readFile(join(repo, recordFile(component as "hooks")), "utf8"));
+  return JSON.parse(await readFile(join(studio, recordFile(component as "hooks")), "utf8"));
 }
 
 beforeEach(async () => {
   store = await mkdtemp(join(tmpdir(), "hs-proposal-store-"));
   repo = await realpath(await mkdtemp(join(tmpdir(), "hs-proposal-repo-")));
+  studio = `${repo}_studio`;
   requests = [];
   script = () => ({ structuredOutput: GOOD_ENVELOPE, costUsd: 0.21 });
   await git("init", "-q");
@@ -124,11 +130,12 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(store, { recursive: true, force: true });
   await rm(repo, { recursive: true, force: true });
+  await rm(studio, { recursive: true, force: true });
 });
 
 describe("handleSettingsProposal", () => {
   test("runs a bounded sonnet request with the envelope schema and preserves the record", async () => {
-    await writeFakeIndex(repo);
+    await writeFakeIndex(config());
     const { deps, spawns } = makeDeps();
     const jobId = await propose(deps);
     const [req] = requests;
@@ -168,7 +175,7 @@ describe("handleSettingsProposal", () => {
     });
     expect(rec.sources["/job"]).toBe("agent");
     for (const file of ["prompt.md", "response.json", "tool-calls.jsonl", "code-graph.txt"]) {
-      await readFile(join(repo, ".work/settings-proposal/hooks", file), "utf8");
+      await readFile(join(studio, ".work/settings-proposal/hooks", file), "utf8");
     }
     await expectViewsShow(deps, jobId);
   });
@@ -177,9 +184,10 @@ describe("handleSettingsProposal", () => {
     const { deps, spawns } = makeDeps();
     await propose(deps);
     expect(spawns.map((s) => s.args[1])).toEqual(["analyze", "query", "query"]);
-    expect(await git("status", "--porcelain")).toBe("");
+    expect(await git("status", "--porcelain", "--untracked-files=all")).toBe("");
+    expect(existsSync(join(repo, ".gitnexus"))).toBe(false);
 
-    await rm(join(repo, ".gitnexus"), { recursive: true, force: true });
+    await rm(join(cloneDir(config()), ".gitnexus"), { recursive: true, force: true });
     const failing = makeDeps({
       analyze: { code: 1, stdout: "", stderr: "boom" },
       writeMeta: false,
@@ -192,7 +200,7 @@ describe("handleSettingsProposal", () => {
   });
 
   test("keeps invalid settings with their field errors and does not call them valid", async () => {
-    await writeFakeIndex(repo);
+    await writeFakeIndex(config());
     script = () => ({
       structuredOutput: { ...GOOD_ENVELOPE, settings: { job: "control", denyPatterns: ["("] } },
     });
@@ -206,7 +214,7 @@ describe("handleSettingsProposal", () => {
 
 describe("handleSettingsProposal output handling", () => {
   test("falls back to a JSON block in the reply text", async () => {
-    await writeFakeIndex(repo);
+    await writeFakeIndex(config());
     script = () => ({
       structuredOutput: undefined,
       resultText: "Here you go:\n```json\n" + JSON.stringify(GOOD_ENVELOPE) + "\n```",
@@ -219,7 +227,7 @@ describe("handleSettingsProposal output handling", () => {
   });
 
   test("preserves a run that ended over budget with no settings", async () => {
-    await writeFakeIndex(repo);
+    await writeFakeIndex(config());
     script = () => ({ outcome: "budget-exceeded", structuredOutput: undefined, resultText: "" });
     await propose(makeDeps().deps);
     const rec = await record();
@@ -289,10 +297,10 @@ describe("handleSettingsProposal refusals and trust", () => {
   });
 
   test("does not show a record that changed after the app wrote it", async () => {
-    await writeFakeIndex(repo);
+    await writeFakeIndex(config());
     const { deps } = makeDeps();
     await propose(deps);
-    const path = join(repo, recordFile("hooks"));
+    const path = join(studio, recordFile("hooks"));
     await writeFile(
       path,
       (await readFile(path, "utf8")).replace('"valid": true', '"valid": false'),
@@ -306,7 +314,7 @@ describe("handleSettingsProposal refusals and trust", () => {
 
 describe("promptView", () => {
   test("returns the copy variant with graph hints when an index exists", async () => {
-    await writeFakeIndex(repo);
+    await writeFakeIndex(config());
     const { deps, spawns } = makeDeps();
     const view = await promptView(deps, "demo", "hooks");
     expect(view.component).toBe("hooks");

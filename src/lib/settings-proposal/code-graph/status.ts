@@ -1,17 +1,25 @@
 /**
- * What the target's GitNexus index says about itself: the record under `.gitnexus/`, whether
- * it matches the repo's HEAD, and the summary the dashboard shows.
+ * What the target's GitNexus index says about itself: the record under `.gitnexus/` in the
+ * app's clone, whether it matches the repo's HEAD, and the summary the dashboard shows.
  */
 import { z } from "zod";
 
 import type { HandlerDeps } from "@/lib/api/handlers";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
+import { CLONE_REL } from "@/lib/settings-proposal/code-graph/clone";
 
+/** Where gitnexus writes its index, relative to the directory it indexes (the clone). */
 export const GRAPH_DIR = ".gitnexus";
 
-/** gitnexus 1.6 writes `gitnexus.json` and mirrors it to the older `meta.json`; either is read. */
-export const META_FILES = [`${GRAPH_DIR}/gitnexus.json`, `${GRAPH_DIR}/meta.json`] as const;
+/**
+ * The record files relative to the studio folder: gitnexus 1.6 writes `gitnexus.json` and
+ * mirrors it to the older `meta.json`; either is read.
+ */
+export const META_FILES = [
+  `${CLONE_REL}/${GRAPH_DIR}/gitnexus.json`,
+  `${CLONE_REL}/${GRAPH_DIR}/meta.json`,
+] as const;
 
 const count = z.number().int().nonnegative().optional();
 
@@ -63,19 +71,21 @@ export function shortSha(sha: string): string {
 }
 
 /**
- * Reads the index record, trying `gitnexus.json` then `meta.json` under `.gitnexus/`.
+ * Reads the index record from the clone, trying `gitnexus.json` then `meta.json` under
+ * `<studio>/.code-graph/src/.gitnexus/`.
  *
  * Returns:
  *   The parsed record, or `meta: null` with `reason` set when a record exists but is not
  *   valid JSON or not shaped like a gitnexus record; `reason` is null when no record exists.
  *
  * Throws:
- *   Error when a path passes through a symlink or resolves outside the repo.
+ *   Error when a path passes through a symlink or resolves outside the studio folder, or
+ *   when the studio folder does not exist.
  */
 export async function readGraphMeta(io: StatusIo, cfg: TargetConfig): Promise<GraphMetaRead> {
   for (const file of META_FILES) {
-    await io.assertNoSymlinkParts(cfg.repoPath, file);
-    const text = await io.readRepoFile(cfg.repoPath, file);
+    await io.assertNoSymlinkParts(cfg.studioPath, file);
+    const text = await io.readRepoFile(cfg.studioPath, file);
     if (text === null) continue;
     let raw: unknown;
     try {
@@ -99,8 +109,11 @@ export function graphStatus(meta: GraphMeta | null, head: string): GraphStatus {
   return meta.lastCommit === head ? "current" : "stale";
 }
 
-/** `readGraphMeta`, with a read that throws turned into an unusable record. */
-async function readOrReason(io: StatusIo, cfg: TargetConfig): Promise<GraphMetaRead> {
+/** `readGraphMeta`, with a read that throws turned into an unusable record naming why. */
+export async function readGraphMetaOrReason(
+  io: StatusIo,
+  cfg: TargetConfig,
+): Promise<GraphMetaRead> {
   try {
     return await readGraphMeta(io, cfg);
   } catch (error) {
@@ -125,7 +138,7 @@ function summarize(meta: GraphMeta | null): MetaSummary {
  * The dashboard summary: the record plus the repo's HEAD. Runs only `git rev-parse`.
  *
  * Returns:
- *   The view; when the record cannot be read at all (a symlinked `.gitnexus/`, say) the
+ *   The view; when the record cannot be read at all (a symlinked `.code-graph/`, say) the
  *   status is `missing` and `reason` says why.
  */
 export async function codeGraphView(
@@ -133,7 +146,7 @@ export async function codeGraphView(
   cfg: TargetConfig,
 ): Promise<CodeGraphView> {
   const headCommit = await targetRevision(cfg.repoPath, deps.run);
-  const read = await readOrReason(deps, cfg);
+  const read = await readGraphMetaOrReason(deps, cfg);
   return {
     status: graphStatus(read.meta, headCommit),
     ...summarize(read.meta),

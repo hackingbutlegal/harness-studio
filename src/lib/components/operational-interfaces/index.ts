@@ -13,7 +13,6 @@ import { instructionBody } from "@/lib/components/operational-interfaces/generat
 import {
   commandScript,
   justfile,
-  JUSTFILE_HEADER,
   JUSTFILE_PATH,
   scriptPath,
   STATUS_PATH,
@@ -22,6 +21,7 @@ import {
 import type { Component, EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
+import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
 import type { FileChange } from "@/lib/generation/diff";
@@ -29,8 +29,6 @@ import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
 import { notConfigured } from "@/lib/components/not-configured";
 
 const NAME = "operational-interfaces";
-/** Names `just` finds a justfile by; on a case-insensitive disk the first covers them all. */
-const JUSTFILE_CANDIDATES = [JUSTFILE_PATH, "Justfile", ".justfile"];
 const NO_CONFIG = notConfigured(NAME);
 const EXAMPLE_CONFIG = JSON.stringify({
   components: {
@@ -58,39 +56,29 @@ function requireSettings(cfg: TargetConfig): OperationalInterfacesConfig {
   return settings;
 }
 
-/** Returns the first justfile the repo owns (one without the generated header), if any. */
-async function repoJustfile(readFile: GenCtx["readFile"]): Promise<string | null> {
-  for (const path of JUSTFILE_CANDIDATES) {
-    const content = await readFile(path);
-    if (content !== null && !content.startsWith(JUSTFILE_HEADER)) return path;
-  }
-  return null;
-}
-
-/** The recipe files `plan` writes, in order: one script per command, the view, the justfile. */
-function recipeFiles(
-  settings: OperationalInterfacesConfig,
-  ownJustfile: string | null,
-): [string, string][] {
+/**
+ * The recipe files `plan` writes, in order: one script per command, the view, the justfile.
+ * The justfile is always generated: the studio folder holds no justfile of the user's own.
+ */
+function recipeFiles(cfg: TargetConfig, settings: OperationalInterfacesConfig): [string, string][] {
   const files: [string, string][] = settings.commands.map((command) => [
     scriptPath(command.name),
-    commandScript(command),
+    commandScript(cfg.repoPath, command),
   ]);
   files.push([STATUS_PATH, statusScript()]);
-  if (ownJustfile === null) files.push([JUSTFILE_PATH, justfile(settings.commands)]);
+  files.push([JUSTFILE_PATH, justfile(settings.commands)]);
   return files;
 }
 
 async function plan(ctx: GenCtx): Promise<GenerationPlan> {
   const settings = requireSettings(ctx.cfg);
-  const ownJustfile = await repoJustfile(ctx.readFile);
   const instructionPath = ctx.cfg.agentInstructionFile;
   const before = await ctx.readFile(instructionPath);
-  const body = instructionBody(settings, ownJustfile);
+  const body = instructionBody(settings);
   const changes: FileChange[] = [
     { path: instructionPath, before, after: upsertMarkerBlock(before ?? "", NAME, body) },
   ];
-  for (const [path, after] of recipeFiles(settings, ownJustfile)) {
+  for (const [path, after] of recipeFiles(ctx.cfg, settings)) {
     changes.push({ path, before: await ctx.readFile(path), after });
   }
   return planChanges(changes);
@@ -106,7 +94,7 @@ async function missing(ctx: GenCtx): Promise<string[]> {
   if (instruction === null || !hasMarkerBlock(instruction, NAME)) {
     parts.push(`${instructionFile} (no ${NAME} marker block)`);
   }
-  for (const [path] of recipeFiles(settings, await repoJustfile(ctx.readFile))) {
+  for (const [path] of recipeFiles(ctx.cfg, settings)) {
     if ((await ctx.readFile(path)) === null) parts.push(path);
   }
   return parts;
@@ -174,6 +162,7 @@ async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
   return {
     component: NAME,
     ...outcome,
+    limit: limitFrom(ctx.cfg, outcome.limit),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };

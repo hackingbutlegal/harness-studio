@@ -86,7 +86,7 @@ function settingsCases(cfg: TargetConfig): UnitCase[] {
       label: `a Write to the hooks file ${cfg.hooksFile}`,
       payload: {
         tool_name: "Write",
-        tool_input: { file_path: join(cfg.repoPath, cfg.hooksFile), content: "{}" },
+        tool_input: { file_path: join(cfg.studioPath, cfg.hooksFile), content: "{}" },
       },
       expectExit: 2,
     },
@@ -156,7 +156,8 @@ function satisfied(testCase: UnitCase, exit: number, stderr: string): boolean {
 }
 
 /**
- * Runs each case through the generated script, with the payload on stdin, in the repo.
+ * Runs each case through the generated script, with the payload on stdin, from the studio
+ * folder, where the script lives and where a Claude Code session using it starts.
  *
  * A denial counts only when the stderr names the expected rule, so an internal error that
  * also exits 2 is not mistaken for a denial.
@@ -168,9 +169,9 @@ export async function runUnitPass(
 ): Promise<UnitResult[]> {
   const results: UnitResult[] = [];
   for (const testCase of cases) {
-    const payload = { session_id: "roe-check", cwd: cfg.repoPath, ...testCase.payload };
+    const payload = { session_id: "roe-check", cwd: cfg.studioPath, ...testCase.payload };
     const args = ["-c", PIPE_PAYLOAD, "roe-check", JSON.stringify(payload)];
-    const done = await run("bash", args, { cwd: cfg.repoPath, timeoutMs: UNIT_TIMEOUT_MS });
+    const done = await run("bash", args, { cwd: cfg.studioPath, timeoutMs: UNIT_TIMEOUT_MS });
     const { rule, label, expectExit } = testCase;
     const stderr = done.stderr.trim();
     results.push({

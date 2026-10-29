@@ -11,6 +11,8 @@ function baseCfg(): TargetConfig {
   return {
     id: "t",
     repoPath: "/r",
+    studioPath: "/r_studio",
+    usage: "run-from-studio",
     label: "Target",
     task: "Do the thing",
     agentInstructionFile: "CLAUDE.md",

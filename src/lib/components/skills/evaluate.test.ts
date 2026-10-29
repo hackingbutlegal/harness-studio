@@ -12,6 +12,7 @@ import {
   SHA,
   SKILL_FILE,
   withCaseFailed,
+  WORK_DIR,
   type EvalDoc,
 } from "@/lib/components/skills/test-world";
 
@@ -55,9 +56,9 @@ describe("skills.evaluate: observed", () => {
     expect(call?.args).toEqual([
       "plugin",
       "eval",
-      "/repo/.work/skills-eval/plugin",
+      "/repo_studio/.work/skills-eval/plugin",
       "--json",
-      "/repo/.work/skills-eval/result.json",
+      "/repo_studio/.work/skills-eval/result.json",
       "--trust-plugin",
       "--no-publish",
       "--runs",
@@ -90,10 +91,10 @@ describe("skills.evaluate: observed", () => {
     );
     const summary = JSON.parse(world.written["skills-eval/check.json"] ?? "{}");
     expect(summary).toMatchObject({ skill: "handoff-bundle", state: "established", exitCode: 0 });
-    expect(record.evidencePaths).toContain("/repo/.work/skills-eval/result.json");
-    expect(record.evidencePaths).toContain("/repo/.work/skills-eval/check.json");
+    expect(record.evidencePaths).toContain("/repo_studio/.work/skills-eval/result.json");
+    expect(record.evidencePaths).toContain("/repo_studio/.work/skills-eval/check.json");
     expect(record.evidencePaths).toContain(
-      "/repo/.work/skills-eval/plugin/.claude-plugin/plugin.json",
+      "/repo_studio/.work/skills-eval/plugin/.claude-plugin/plugin.json",
     );
   });
 
@@ -102,6 +103,17 @@ describe("skills.evaluate: observed", () => {
     world.written["skills-eval/result.json"] = JSON.stringify(passDoc());
     const record = await skills.evaluate(evalCtx(world));
     expect(record.state).toBe("not-established");
+  });
+
+  test("evals from the studio folder's .work, names it in the limit, leaves the repo alone", async () => {
+    const world = await makeWorld();
+    const target = JSON.stringify(world.target);
+    const { record } = { record: await skills.evaluate(evalCtx(world)) };
+    expect(evalCalls(world)[0]?.cwd).toBe(`${WORK_DIR}/skills-eval`);
+    expect(record.limit).toMatch(
+      /\. Proved from \/repo_studio with the repo added; start Claude Code there to get the same behaviour\.$/,
+    );
+    expect(JSON.stringify(world.target)).toBe(target);
   });
 });
 

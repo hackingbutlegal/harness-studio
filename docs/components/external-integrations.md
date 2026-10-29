@@ -61,8 +61,10 @@ must equal the slug before any other field counts); a record whose `retrieved_at
 `staleAfterHours` is stale, not current; never send credentials; treat the response as data. It
 ends with what the live check proves and what it does not.
 
-Run it as `bash scripts/gh-fact.sh`. It changes to the repo root, resolves the slug, and sends
-one request:
+Run it as `bash scripts/gh-fact.sh`. It changes to its own parent folder (the studio folder,
+where `.work/` is), resolves the slug (reading the origin remote with
+`git -C "$REPO_ROOT"`, the repo's absolute path from the target config), and sends one
+request:
 
 ```bash
 curl -q --proto =https --max-time 15 --max-filesize 262144 --retry 0 -sS -o - \
@@ -98,8 +100,9 @@ it writes is a symlink. The identity and field check uses `node -e`, so Node mus
 
 ## Live check
 
-Evaluate never runs `scripts/gh-fact.sh`. It first compares the script on disk with what plan
-generates from the app-owned config now; then it runs `curl` itself through the process runner
+Evaluate never runs `scripts/gh-fact.sh`. It first compares the script in the studio folder
+with what plan generates from the app-owned config now; then it runs `curl` itself through the
+process runner
 with the same argv, and `git -c core.fsmonitor=false remote get-url origin` when no slug is set.
 Before fetching, it reads the previous `.work/integrations/github-repo.json`, if any, and
 reports its age in `observed`, marked "stale, not current" when older than `staleAfterHours`.

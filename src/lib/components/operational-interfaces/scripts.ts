@@ -2,11 +2,11 @@ import { tokenizeCommand } from "@/lib/adapters/probes";
 import { shellQuote } from "@/lib/components/local-validation/scripts";
 import type { OperationalCommand } from "@/lib/components/operational-interfaces/config";
 import { generatedMarker } from "@/lib/generation/header";
+import { repoRootLines } from "@/lib/generation/repo-root";
 import { STATUS_VIEW_SNIPPET } from "@/lib/components/operational-interfaces/view";
 
 const COMPONENT = "operational-interfaces";
 const HEADER = ["#!/usr/bin/env bash", generatedMarker(COMPONENT), "set -euo pipefail"];
-const CD_REPO = `cd "$(dirname "$0")/.."`;
 const LINE_BREAKING = /[\p{Cc}\u2028\u2029]/gu;
 
 /** Repo-relative path of the status view recipe. */
@@ -15,7 +15,7 @@ export const STATUS_PATH = "scripts/status.sh";
 /** Repo-relative path of the generated justfile. */
 export const JUSTFILE_PATH = "justfile";
 
-/** First line of every generated justfile; a justfile without it belongs to the repo. */
+/** First line of every generated justfile. */
 export const JUSTFILE_HEADER = generatedMarker(COMPONENT);
 
 /** Local Validation's recipes, which the justfile also names, with their doc comments. */
@@ -42,18 +42,22 @@ function script(lines: string[]): string {
 /**
  * Builds `scripts/<name>.sh` for one command.
  *
- * The script cds to the repo root and execs the argv `tokenizeCommand` makes of the
- * command, each token single-quoted, then `"$@"`. It runs the same argv the app would,
- * with no shell expansion, and exits with the command's own status.
+ * The script cds to the repo by its absolute path and execs the argv `tokenizeCommand`
+ * makes of the command, each token single-quoted, then `"$@"`. It runs the same argv the
+ * app would, with no shell expansion, and exits with the command's own status.
+ *
+ * Args:
+ *   repoPath: The absolute path of the target repo.
+ *   command: The configured command; its values are inserted as data.
  *
  * Throws:
  *   Error from `tokenizeCommand` when the command has an unterminated quote or is empty.
  */
-export function commandScript(command: OperationalCommand): string {
+export function commandScript(repoPath: string, command: OperationalCommand): string {
   const argv = tokenizeCommand(command.command).map(shellQuote).join(" ");
   return script([
     `# Recipe "${command.name}": ${oneLine(command.description)}`,
-    CD_REPO,
+    ...repoRootLines(repoPath),
     `exec ${argv} "$@"`,
   ]);
 }
@@ -64,7 +68,8 @@ export function statusScript(): string {
     "# View recipe: one line per component, <component> <state> <ranAt>, read from",
     "# .work/results/*.json, the same files the Studio UI reads. It needs Node, which runs",
     "# the studio on this machine.",
-    CD_REPO,
+    "# .work/ sits beside this script's folder (the studio folder), not in the repo.",
+    `cd "$(dirname "$0")/.."`,
     `exec node -e ${shellQuote(STATUS_VIEW_SNIPPET)}`,
   ]);
 }

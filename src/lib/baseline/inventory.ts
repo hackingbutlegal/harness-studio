@@ -11,6 +11,8 @@ import { hooksProblem, parseSettings, type HooksMap } from "@/lib/generation/hoo
 /** File reads the snapshot needs, scoped to one repo. */
 export interface InventoryIo {
   readFile: (rel: string) => Promise<string | null>;
+  /** Reads a file under the target repo. */
+  readTarget: (rel: string) => Promise<string | null>;
   /** Entry names of a repo directory, or null when it does not exist. */
   listDir: (rel: string) => Promise<string[] | null>;
 }
@@ -59,7 +61,11 @@ async function builtComponents(
   const built: string[] = [];
   for (const component of components) {
     try {
-      const missing = await component.missing({ cfg, readFile: io.readFile });
+      const missing = await component.missing({
+        cfg,
+        readFile: io.readFile,
+        readTarget: io.readTarget,
+      });
       if (missing.length === 0) built.push(component.name);
     } catch {
       // A component whose files cannot be checked is recorded as not built, never as built.

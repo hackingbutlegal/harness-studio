@@ -27,7 +27,7 @@ export function decisions(): readonly Decision[] {
       question: "What should the status view show?",
       why:
         "The view reads the same .work/ files the studio reads, so the UI and the files never " +
-        "disagree. It is generated; you decide only whether to keep an existing justfile.",
+        "disagree. It is generated, as is the justfile that names every recipe.",
     },
   ];
 }
