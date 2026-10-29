@@ -8,8 +8,8 @@ import type { ProposalRecord } from "@/lib/settings-proposal/record";
 import { api, errorText } from "@/ui/api";
 import { proposalStatus, proposalSummary } from "@/ui/proposal-text";
 import { useToken } from "@/ui/token-context";
-import { JobLog } from "@/ui/job-log";
-import { useJobEvents } from "@/ui/use-job-events";
+import { JobPanel } from "@/ui/job-log";
+import { useJobEvents, type JobFollow } from "@/ui/use-job-events";
 
 type Start = { start: () => void; busy: boolean; line: string | null };
 
@@ -18,14 +18,12 @@ function useProposalJob(
   targetId: string,
   component: string,
   onSettled: () => void,
-): Start & {
-  events: ReturnType<typeof useJobEvents>;
-} {
+): Start & { follow: JobFollow } {
   const { token } = useToken();
   const [line, setLine] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const events = useJobEvents(jobId, () => {
+  const follow = useJobEvents(jobId, () => {
     setBusy(false);
     setLine((current) => (current === null ? null : current.replace(/ running$/, " finished")));
     onSettled();
@@ -50,7 +48,7 @@ function useProposalJob(
       },
     );
   };
-  return { start, busy, line, events };
+  return { start, busy, line, follow };
 }
 
 /** Fetches the copy variant of the prompt and puts it on the clipboard, or shows it. */
@@ -127,7 +125,7 @@ export function ProposalActions({
       </div>
       {copy.note !== null && <p className="hint">{copy.note}</p>}
       <PromptPanel copy={copy} component={component} repoPath={repoPath} />
-      <JobLog line={job.line} events={job.events} />
+      <JobPanel line={job.line} follow={job.follow} />
     </div>
   );
 }

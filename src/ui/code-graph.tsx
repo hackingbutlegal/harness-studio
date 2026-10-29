@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { TargetView } from "@/lib/api/views";
 import { api, errorText } from "@/ui/api";
 import { codeGraphLine } from "@/ui/code-graph-line";
-import { JobLog } from "@/ui/job-log";
+import { JobPanel } from "@/ui/job-log";
 import { useToken } from "@/ui/token-context";
 import { useJobEvents } from "@/ui/use-job-events";
 
@@ -34,7 +34,7 @@ export function CodeGraphControls({
   const [line, setLine] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const events = useJobEvents(jobId, () => {
+  const follow = useJobEvents(jobId, () => {
     setBusy(false);
     // The server's detail line ends in "running" (see runCodeGraphIndex); the log says how it ended.
     setLine((current) => (current === null ? null : current.replace(/ running$/, " finished")));
@@ -72,12 +72,11 @@ export function CodeGraphControls({
           {busy ? "Indexing the code graph" : "Index code graph"}
         </button>
         <span className="hint">
-          Indexes the repo with GitNexus in a clone under the studio folder (.code-graph/), never in
-          the repo, so Claude&apos;s settings proposals can cite flows and symbols. The index goes
-          stale at the next commit; index again then, or let the automated build do it.
+          GitNexus index in a clone under the studio folder, never in the repo, so Claude&apos;s
+          proposals can cite flows and symbols. Goes stale at the next commit.
         </span>
       </div>
-      <JobLog line={line} events={events} />
+      <JobPanel line={line} follow={follow} />
     </div>
   );
 }

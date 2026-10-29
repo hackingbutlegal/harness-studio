@@ -203,7 +203,12 @@ function RowBody({
 }) {
   return (
     <div className="build-row__body">
-      <DecisionList decisions={row.decisions} compact />
+      {row.decisions.length > 0 && (
+        <div className="field">
+          <p className="eyebrow">What these settings decide</p>
+          <DecisionList decisions={row.decisions} compact />
+        </div>
+      )}
       {row.schema === null ? (
         <p className="hint">This component has no settings to fill in.</p>
       ) : (

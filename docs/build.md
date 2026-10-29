@@ -41,9 +41,11 @@ included, into "Edit as JSON". Neither saves anything: Save settings does.
 `/targets/<id>/auto` is the one-button version: **Build the harness with Claude** runs every
 recommended component's proposal in build order (each prompt sees the settings saved so far),
 saves what validates, keeps what you already saved, then plans and writes the files into the
-studio folder, with a live log of every step; the page says so under its title. Pick the model first (opus by default; sonnet is cheaper). Components
-left as proposals show their marked fields here afterwards; the dashboard and this page link
-to it.
+studio folder. The page shows the run as one row per component (waiting, proposing, saved,
+kept, or left for Build with the reason), the current phase, the spend so far and the elapsed
+time, then a summary with "Run the checks"; the raw log stays under it, collapsed. Pick the
+model first (opus by default; sonnet is cheaper). Components left as proposals show their
+marked fields here afterwards; the dashboard and this page link to it.
 
 In Local Validation's readiness list, each probe's `run` is a choice between a command and a URL; picking one swaps in that kind's fields.
 

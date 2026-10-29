@@ -10,6 +10,7 @@ import { api, errorText } from "@/ui/api";
 import { BaselineSheet } from "@/ui/baseline";
 import { CodeGraphControls, CodeGraphMeta } from "@/ui/code-graph";
 import { LabControls } from "@/ui/lab";
+import { shortGap } from "@/ui/gap-text";
 import { shortTime } from "@/ui/settings";
 import { Skeleton } from "@/ui/skeleton";
 import { StateMark, stateLabel } from "@/ui/state-mark";
@@ -62,7 +63,7 @@ function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
       <p className="fix-first__lead">
         Fix first: {title} is {stateLabel(top.state)}.
       </p>
-      <p className="fix-first__gap">{top.gap}</p>
+      <p className="fix-first__gap">{shortGap(top.gap)}</p>
       {dependents > 0 && (
         <p>
           {dependents === 1 ? "1 component depends" : `${dependents} components depend`} on it (
@@ -76,14 +77,26 @@ function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
 }
 
 function Tally({ summary }: { summary: Summary }) {
+  const total = COMPONENT_STATES.reduce((sum, state) => sum + summary.tuple[state], 0);
   return (
-    <ul className="tally" aria-label="Components by state">
-      {COMPONENT_STATES.map((state) => (
-        <li key={state}>
-          <strong>{summary.tuple[state]}</strong> <StateMark state={state} />
-        </li>
-      ))}
-    </ul>
+    <div className="field">
+      <div className="statebar" role="img" aria-label={`${total} components by state`}>
+        {COMPONENT_STATES.filter((state) => summary.tuple[state] > 0).map((state) => (
+          <span
+            key={state}
+            className={`statebar__seg statebar__seg--${state}`}
+            style={{ flex: summary.tuple[state] }}
+          />
+        ))}
+      </div>
+      <ul className="tally" aria-label="Components by state">
+        {COMPONENT_STATES.map((state) => (
+          <li key={state}>
+            <strong>{summary.tuple[state]}</strong> <StateMark state={state} />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -114,7 +127,15 @@ function RegisterRow({
         <StateMark state={row.state} />
       </td>
       <td className="register__gap">
-        {row.built ? (row.gap ?? "-") : <NotBuilt targetId={targetId} component={row.component} />}
+        {row.built ? (
+          row.gap === null ? (
+            "-"
+          ) : (
+            shortGap(row.gap)
+          )
+        ) : (
+          <NotBuilt targetId={targetId} component={row.component} />
+        )}
         {dependencies.length > 0 && (
           <p className="hint">
             Depends on {dependencies.join(", ")}, which {dependencies.length === 1 ? "is" : "are"}{" "}

@@ -214,8 +214,9 @@ is read only; paste the token into the field at the top to generate or run check
    the JSON editor. Nothing is saved until you press Save settings. **Build the harness with
    Claude** (linked from the dashboard and this page) does all of it in one run: every
    recommended component is proposed in build order with the decisions saved so far in its
-   prompt, valid proposals are saved, and the files are written, with a live log; you then
-   tweak on this page. Saving a target lands here. See [Guided build](docs/build.md).
+   prompt, valid proposals are saved, and the files are written; the page shows one row per
+   component as it goes, the spend so far, and the raw log underneath. You then tweak on this
+   page. Saving a target lands here. See [Guided build](docs/build.md).
 3. **Dashboard.** A target's page opens with **How to use this harness** (the mode and
    the exact command or copy step) and the single gap to fix first, then every
    component's state, its gap and its last check. **Evaluate all** runs the live check of

@@ -5,29 +5,37 @@ import { useCallback, useState } from "react";
 
 import type { ModelAlias } from "@/lib/agent/types";
 import type { TargetView } from "@/lib/api/views";
+import type { BuildComponentView } from "@/lib/build/view";
 import { api, errorText } from "@/ui/api";
-import { JobLog } from "@/ui/job-log";
+import { JobPanel, Spinner } from "@/ui/job-log";
+import { stagesOf, type Stages, type Step, type StepState } from "@/ui/job-stages";
 import { Skeleton } from "@/ui/skeleton";
 import { useToken } from "@/ui/token-context";
-import { useJobEvents } from "@/ui/use-job-events";
+import { useJobEvents, type JobFollow } from "@/ui/use-job-events";
 import { useLoad } from "@/ui/use-load";
+
+const STEP_WORD: Record<StepState, string> = {
+  waiting: "waiting",
+  proposing: "proposing",
+  saved: "saved",
+  kept: "kept",
+  left: "left for Build",
+  "not-run": "not run",
+};
 
 function useAutoBuild(targetId: string, onSettled: () => void) {
   const { token } = useToken();
   const [line, setLine] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [settled, setSettled] = useState(false);
-  const events = useJobEvents(jobId, () => {
+  const follow = useJobEvents(jobId, () => {
     setBusy(false);
-    setSettled(true);
     setLine((current) => (current === null ? null : current.replace(/ running$/, " finished")));
     onSettled();
   });
   const start = (model: ModelAlias) => {
     if (token === null) return;
     setBusy(true);
-    setSettled(false);
     setLine(null);
     api.autoBuild(token, targetId, model).then(
       (result) => {
@@ -45,76 +53,219 @@ function useAutoBuild(targetId: string, onSettled: () => void) {
       },
     );
   };
-  return { token, start, busy, settled, line, events };
+  return { token, start, busy, line, follow, started: jobId !== null };
+}
+
+/** The rows the job will propose, in build order, before its first step event says so. */
+function plannedSteps(rows: readonly BuildComponentView[]): Step[] {
+  return rows
+    .filter((row) => row.recommendation.include !== "no" && row.schema !== null)
+    .map((row) => ({
+      component: row.recommendation.component,
+      title: row.recommendation.title,
+      state: "waiting" as const,
+      detail: null,
+    }));
+}
+
+function StepGlyph({ state }: { state: StepState }) {
+  if (state === "proposing") return <Spinner />;
+  return (
+    <svg viewBox="0 0 16 16" className="step__glyph" aria-hidden="true">
+      {state === "waiting" && (
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeDasharray="2.5 2" />
+      )}
+      {state === "saved" && <circle cx="8" cy="8" r="6.5" fill="currentColor" />}
+      {state === "kept" && (
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" />
+      )}
+      {state === "left" && (
+        <path
+          d="M8 2.5 14 13H2z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+      )}
+      {state === "not-run" && <path d="M4 8h8" stroke="currentColor" strokeWidth="2" />}
+    </svg>
+  );
+}
+
+function StepList({ steps }: { steps: readonly Step[] }) {
+  return (
+    <ol className="steps" aria-label="Components in build order">
+      {steps.map((step, index) => (
+        <li key={`${index}-${step.component}`} className={`step step--${step.state}`}>
+          <span className="step__mark">
+            <StepGlyph state={step.state} />
+          </span>
+          <span className="step__number mono">{index + 1}</span>
+          <span className="step__title">{step.title || "…"}</span>
+          <span className="step__state">{STEP_WORD[step.state]}</span>
+          {step.detail !== null && <span className="step__detail hint">{step.detail}</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function phaseLine(stages: Stages): string | null {
+  const detail = stages.phaseDetail === null ? "" : `: ${stages.phaseDetail}`;
+  switch (stages.phase) {
+    case "indexing":
+      return `Indexing the code graph${detail}`;
+    case "planning":
+      return `Planning files${detail}`;
+    case "writing":
+      if (stages.written === null) return "Writing files";
+      return stages.written === 0 ? `No files written${detail}` : `Wrote ${stages.written} files`;
+    default:
+      return null;
+  }
+}
+
+function count(steps: readonly Step[], state: StepState): number {
+  return steps.filter((step) => step.state === state).length;
+}
+
+function Outcome({ stages, follow, id }: { stages: Stages; follow: JobFollow; id: string }) {
+  if (follow.state === null || follow.state === "running") return null;
+  const { steps } = stages;
+  const parts = [
+    `${count(steps, "saved")} saved`,
+    `${count(steps, "kept")} kept`,
+    `${count(steps, "left")} left for Build`,
+    `${stages.written ?? 0} files written`,
+  ];
+  return (
+    <div className="outcome">
+      <p className="outcome__lead">
+        {follow.state === "done" ? "Harness built." : `Build ${follow.state}.`}{" "}
+        <span className="outcome__counts">{parts.join(", ")}.</span>
+      </p>
+      <div className="actions">
+        <Link href={`/targets/${id}`} className="button">
+          Run the checks
+        </Link>
+        <Link href={`/targets/${id}/build`} className="button button--quiet">
+          Review on Build
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function StageCard({
+  run,
+  planned,
+  id,
+}: {
+  run: ReturnType<typeof useAutoBuild>;
+  planned: Step[];
+  id: string;
+}) {
+  const stages = stagesOf(run.follow.events, run.follow.state ?? "running");
+  const steps = stages.steps.length > 0 ? stages.steps : planned;
+  const phase = phaseLine(stages);
+  const spent = stages.costUsd === null ? null : `$${stages.costUsd.toFixed(2)} spent so far`;
+  return (
+    <section className="sheet" aria-label="Build progress">
+      <JobPanel line={run.line} follow={run.follow} aside={spent} logOpen={false}>
+        <StepList steps={steps} />
+        {phase !== null && <p className="phase">{phase}</p>}
+        <Outcome stages={stages} follow={run.follow} id={id} />
+      </JobPanel>
+    </section>
+  );
+}
+
+function RunCard({
+  view,
+  run,
+  model,
+  setModel,
+}: {
+  view: TargetView;
+  run: ReturnType<typeof useAutoBuild>;
+  model: ModelAlias;
+  setModel: (model: ModelAlias) => void;
+}) {
+  const blocked = run.token === null || run.busy || !view.claude.available;
+  return (
+    <section className="sheet" aria-labelledby="auto-heading">
+      <h2 id="auto-heading">Run</h2>
+      <div className="actions">
+        <label htmlFor="auto-model">Model</label>
+        <select
+          id="auto-model"
+          className="input"
+          value={model}
+          onChange={(event) => setModel(event.target.value as ModelAlias)}
+          disabled={run.busy}
+        >
+          {view.autoBuild.models.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="button"
+          disabled={blocked}
+          onClick={() => run.start(model)}
+        >
+          {run.busy ? "Building" : "Build the harness with Claude"}
+        </button>
+      </div>
+      <p className="hint">
+        {view.claude.available
+          ? "Roughly $0.05 to $0.30 per component on sonnet, several times that on opus, " +
+            "capped per component. A stale code graph is indexed first."
+          : `Claude Code is unavailable: ${view.claude.reason ?? "unknown reason"}`}
+      </p>
+      {run.token === null && <p className="hint">Paste the token at the top to run.</p>}
+      <details className="how">
+        <summary>How it works</summary>
+        <p>
+          Every recommended component is proposed in build order, each prompt seeing the settings
+          saved so far. Settings you already saved are kept. A proposal that fails validation is
+          left on the Build page with its fields marked. The files of every component with settings
+          are written together at the end.
+        </p>
+      </details>
+    </section>
+  );
 }
 
 function AutoBuildBody({ view, reload }: { view: TargetView; reload: () => void }) {
   const run = useAutoBuild(view.config.id, reload);
   const [model, setModel] = useState<ModelAlias>(view.autoBuild.defaultModel);
+  const fetchBuild = useCallback(() => api.buildView(view.config.id), [view.config.id]);
+  const [build] = useLoad(fetchBuild);
+  const planned = build.status === "ready" ? plannedSteps(build.data.components) : [];
   const id = encodeURIComponent(view.config.id);
-  const blocked = run.token === null || run.busy || !view.claude.available;
   return (
     <>
       <section className="field hero">
-        <Link href={`/targets/${id}`}>{view.config.label}</Link>
+        <Link href={`/targets/${id}`} className="crumb">
+          {view.config.label}
+        </Link>
         <h1>Build the harness with Claude</h1>
-        <p className="hint">
-          Files are written to <code className="mono">{view.config.studioPath}</code>; the repo is
-          never changed.
-        </p>
-        <p>
-          One run proposes settings for every recommended component in build order, each prompt
-          seeing the settings saved so far. It saves what validates, then writes the files. Settings
-          you already saved are kept. A proposal that fails validation is left on the Build page
-          with its fields marked.
+        <p className="lead">
+          Proposes settings for every recommended component, saves what validates, and writes the
+          files to the studio folder. The repo is only read.
         </p>
       </section>
-      <section className="sheet" aria-labelledby="auto-heading">
-        <h2 id="auto-heading">Run</h2>
-        <div className="actions">
-          <label htmlFor="auto-model">Model</label>
-          <select
-            id="auto-model"
-            className="input"
-            value={model}
-            onChange={(event) => setModel(event.target.value as ModelAlias)}
-            disabled={run.busy}
-          >
-            {view.autoBuild.models.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="button"
-            disabled={blocked}
-            onClick={() => run.start(model)}
-          >
-            {run.busy ? "Building" : "Build the harness with Claude"}
-          </button>
-          <span className="hint">
-            {view.claude.available
-              ? `Roughly $0.05 to $0.30 per component on sonnet, several times that on opus; budget ` +
-                `capped per component. The code graph is indexed first when it is stale.`
-              : `Claude Code is unavailable: ${view.claude.reason ?? "unknown reason"}`}
-          </span>
-        </div>
-        {run.token === null && <p className="hint">Paste the token at the top to run.</p>}
-        <JobLog line={run.line} events={run.events} />
-        {run.settled && (
-          <p>
-            Review the settings on <Link href={`/targets/${id}/build`}>Build</Link>, or see each
-            component&apos;s state on the <Link href={`/targets/${id}`}>dashboard</Link>.
-          </p>
-        )}
-      </section>
+      <RunCard view={view} run={run} model={model} setModel={setModel} />
+      {run.started && <StageCard run={run} planned={planned} id={id} />}
     </>
   );
 }
 
-/** The automated build page: one button, a model picker, and the live job log. */
+/** The automated build page: one button, a model picker, and the run shown as stages. */
 export function AutoBuildPage({ targetId }: { targetId: string }) {
   const fetchView = useCallback(() => api.target(targetId), [targetId]);
   const [view, reload] = useLoad(fetchView);

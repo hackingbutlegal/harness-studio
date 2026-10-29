@@ -9,7 +9,7 @@ import type { BaselineRecord } from "@/lib/baseline/record";
 import { api, errorText } from "@/ui/api";
 import { shortTime } from "@/ui/settings";
 import { useToken } from "@/ui/token-context";
-import { JobLog } from "@/ui/job-log";
+import { JobPanel } from "@/ui/job-log";
 import { useJobEvents } from "@/ui/use-job-events";
 
 function ClaudeLine({ claude }: { claude: TargetView["claude"] }) {
@@ -176,7 +176,7 @@ export function BaselineSheet({ view, onSettled }: { view: TargetView; onSettled
   const [line, setLine] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const events = useJobEvents(jobId, () => {
+  const follow = useJobEvents(jobId, () => {
     setBusy(false);
     // The server's detail line ends in "running" (see runBaseline); the log says how it ended.
     setLine((current) => (current === null ? null : current.replace(/ running$/, " finished")));
@@ -215,7 +215,7 @@ export function BaselineSheet({ view, onSettled }: { view: TargetView; onSettled
       {error !== undefined && <p className="notice notice--error">{error}</p>}
       <BaselineFiles targetId={view.config.id} files={files} />
       <CaptureControls view={view} busy={busy} start={start} />
-      <JobLog line={line} events={events} />
+      <JobPanel line={line} follow={follow} />
       <h3>Compared with the baseline</h3>
       <DeltaLines text={view.summary.baseline} />
     </section>

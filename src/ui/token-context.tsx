@@ -65,7 +65,10 @@ export function TokenControl() {
   if (token !== null) {
     return (
       <div className="token token--set">
-        <span>Token set for this tab</span>
+        <span className="pill pill--ready">
+          <span className="dot" />
+          Ready to run
+        </span>
         <button type="button" className="button button--quiet" onClick={() => setToken(null)}>
           Forget token
         </button>
