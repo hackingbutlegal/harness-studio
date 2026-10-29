@@ -208,9 +208,12 @@ calls the authorization, job stream and job runner functions directly.
 src/
   instrumentation.ts       prints the per-launch token and UI link when the server starts
   app/
-    api/                   route files: onboard, plan, apply, lab, evaluate, evaluate-all,
-                           baseline, code-graph, jobs/[id], targets
-    page.tsx, layout.tsx   start page and shell; targets/[id] and targets/[id]/[component] pages
+    api/                   route files: onboard, plan, apply, build/plan, build/apply, lab,
+                           evaluate, evaluate-all, baseline, code-graph, settings-proposal,
+                           auto-build, jobs/[id], targets (+ /build, /file,
+                           /settings-proposal-prompt)
+    page.tsx, layout.tsx   start page and shell; targets/[id], targets/[id]/[component],
+                           targets/[id]/build and targets/[id]/auto pages
   lib/
     api/                   handlers, JSON/HTTP mapping, lab actions, SSE stream, path-confined fs
                            (repo-fs.ts), gen-context.ts (GenCtx: studio folder writes, repo reads),
@@ -236,7 +239,10 @@ src/
     report/                evaluation summary (dependency order, tuple, top gap) and report
     safety/                session token and request authorization
     settings-proposal/     proposing component settings with Claude Code: envelope, schema caps,
-                           validation, and code-graph/ (pinned gitnexus: status, index job, query)
+                           validation, prompt, job, and code-graph/ (pinned gitnexus run in a
+                           shared clone under <studio>/.code-graph: clone, status, index, query)
+    auto-build/            the one-button build: propose every recommended component in order,
+                           save what validates, write the files, as one job
   ui/                      client components and their pure helpers (API client, token, diff,
                            studio-usage-text.ts: the mode texts and the commands the dashboard shows)
 ```
