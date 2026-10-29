@@ -17,9 +17,34 @@ import { writeFileAtomic } from "@/lib/fs/atomic";
 
 export type JobState = "running" | "done" | "error" | "cancelled";
 
+/**
+ * Structured detail on an event, for pages that show a job as stages rather than lines. A
+ * `step` is one component of the automated build; a `phase` is a stage of the whole job.
+ */
+export type JobEventMeta =
+  | {
+      kind: "step";
+      component: string;
+      title: string;
+      index: number;
+      total: number;
+      state: "proposing" | "saved" | "kept" | "left";
+      detail?: string;
+      /** Spend so far, after this step when it has ended. */
+      costUsd?: number;
+    }
+  | {
+      kind: "phase";
+      phase: "indexing" | "planning" | "writing" | "done";
+      detail?: string;
+      costUsd?: number;
+      written?: number;
+    };
+
 export interface JobEvent {
   at: string;
   message: string;
+  meta?: JobEventMeta;
 }
 
 export interface Job {
@@ -33,7 +58,9 @@ export interface Job {
   error?: string;
 }
 
-export type JobFn = (emit: (message: string) => void, signal: AbortSignal) => Promise<void>;
+export type Emit = (message: string, meta?: JobEventMeta) => void;
+
+export type JobFn = (emit: Emit, signal: AbortSignal) => Promise<void>;
 
 interface JobEntry {
   job: Job;
@@ -103,9 +130,10 @@ function notify(entry: JobEntry, event: JobEvent): void {
   }
 }
 
-function emitEvent(entry: JobEntry, message: string): void {
+function emitEvent(entry: JobEntry, message: string, meta?: JobEventMeta): void {
   if (entry.settled) return;
   const event: JobEvent = { at: new Date().toISOString(), message };
+  if (meta !== undefined) event.meta = meta;
   entry.job.events.push(event);
   notify(entry, event);
   schedulePersist(entry);
@@ -135,7 +163,7 @@ function settle(entry: JobEntry, failure: { error: string } | undefined): void {
 async function run(entry: JobEntry, fn: JobFn): Promise<void> {
   let failure: { error: string } | undefined;
   try {
-    await fn((message) => emitEvent(entry, message), entry.controller.signal);
+    await fn((message, meta) => emitEvent(entry, message, meta), entry.controller.signal);
   } catch (error) {
     failure = { error: describeError(error) };
   }

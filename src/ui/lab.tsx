@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { LabAction } from "@/lib/api/lab";
 import { api, errorText } from "@/ui/api";
 import { useToken } from "@/ui/token-context";
+import { JobPanel } from "@/ui/job-log";
 import { useJobEvents } from "@/ui/use-job-events";
 
 const ACTIONS: { action: LabAction; label: string }[] = [
@@ -38,7 +39,7 @@ export function LabControls({ targetId }: { targetId: string }) {
       setBusy(false);
     }
   };
-  const events = useJobEvents(jobId, () => {
+  const follow = useJobEvents(jobId, () => {
     setJobId(null);
     void act("status");
   });
@@ -62,7 +63,7 @@ export function LabControls({ targetId }: { targetId: string }) {
           </button>
         ))}
       </div>
-      {line !== null && <p className="mono">{line}</p>}
+      <JobPanel line={line} follow={follow} />
       {probe !== null && (
         <>
           <h3>Probe output</h3>
@@ -70,13 +71,6 @@ export function LabControls({ targetId }: { targetId: string }) {
             <code>{probe}</code>
           </pre>
         </>
-      )}
-      {events.length > 0 && (
-        <ol className="list-plain joblog mono">
-          {events.map((event, index) => (
-            <li key={`${event.at}-${index}`}>{event.message}</li>
-          ))}
-        </ol>
       )}
     </section>
   );

@@ -98,6 +98,12 @@ index job on the target, a model outside the band, Claude Code unavailable. Canc
 before the next component and skips the file write. The target view's `autoBuild` field
 lists the models in the band and the default.
 
+Its events carry an optional `meta` object beside `message`, so the page can show the run as
+stages: `{ kind: "step", component, title, index, total, state, detail?, costUsd? }` with
+`state` one of `proposing`, `saved`, `kept` or `left`, once per component transition, and
+`{ kind: "phase", phase, detail?, costUsd?, written? }` with `phase` one of `indexing`,
+`planning`, `writing` or `done`. `costUsd` is the spend so far. Other jobs emit no `meta`.
+
 **Confirm** stores the config under `~/.harness-studio/targets/<id>.json`. Two fields name
 where the app writes and how the result is used: `studioPath`, the absolute path of the
 sibling folder `<repo-dir>_studio`, which confirm refuses when it is any other value, inside

@@ -1,4 +1,5 @@
 import type { ResultRecord } from "@/lib/evidence/record";
+import { cleanGap } from "@/ui/gap-text";
 import { shortTime } from "@/ui/settings";
 import { StateMark } from "@/ui/state-mark";
 
@@ -27,7 +28,7 @@ export function RecordView({ record }: { record: ResultRecord }) {
   return (
     <div className="field">
       <StateMark state={record.state} size="large" />
-      {record.gap !== null && <p className="fix-first__gap">{record.gap}</p>}
+      {record.gap !== null && <p className="fix-first__gap">{cleanGap(record.gap)}</p>}
       <dl className="meta">
         <div>
           <dt>Checked at</dt>

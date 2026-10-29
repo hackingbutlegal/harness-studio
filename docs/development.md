@@ -186,8 +186,11 @@ interface Adapter {
 ## Architecture and project layout
 
 The UI is client components under `src/ui/` that call the JSON API; they hold no state the
-`.work/` files and the app-owned config do not. Pure helpers there have unit tests; the pages
-were checked in a browser.
+`.work/` files and the app-owned config do not. Pure helpers there have unit tests (for
+example `job-stages.ts`, which folds a job's events into the automated build's rows, and
+`gap-text.ts`, which strips terminal codes from a gap and shortens it for the register); the
+pages were checked in a browser. Every job is shown through `JobPanel` in `job-log.tsx`: the
+job's state and elapsed time, the detail line, the page's own content, and the raw log.
 
 Styling is one plain stylesheet, `src/app/globals.css`, with no CSS framework. Every size
 resolves to a token declared at its top: type steps of 12, 14, 16, 20, 24, 30 and 36 px with

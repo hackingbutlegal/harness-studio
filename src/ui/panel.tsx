@@ -194,7 +194,9 @@ function Panel({
   return (
     <>
       <section className="field hero">
-        <Link href={`/targets/${encodeURIComponent(view.config.id)}`}>{view.config.label}</Link>
+        <Link href={`/targets/${encodeURIComponent(view.config.id)}`} className="crumb">
+          {view.config.label}
+        </Link>
         <h1>{component.title}</h1>
       </section>
       <div
