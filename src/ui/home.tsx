@@ -50,7 +50,7 @@ function TargetRow({ item }: { item: TargetListItem }) {
 
 function TargetList({ targets }: { targets: TargetListItem[] }) {
   if (targets.length === 0) {
-    return <p>No targets yet. Point the studio at a repo below to make the first one.</p>;
+    return <p>No targets yet. Onboard a repo below to add the first one.</p>;
   }
   return (
     <div className="scroll-x">

@@ -3,8 +3,8 @@ import type { Candidate, DraftConfig } from "@/lib/onboarding/detect";
 const COMPOSE_PREFIX = "compose:";
 const NO_RUNTIME_KEY = "no-runtime";
 const NO_RUNTIME_LABEL =
-  "No managed runtime — the studio never starts or stops it; you run it yourself, " +
-  "or there is nothing to run";
+  "No managed runtime: you run the app yourself, or there is nothing to run. " +
+  "The studio starts and stops nothing.";
 const UNSUPPORTED_KINDS: readonly Candidate["kind"][] = [
   "dockerfile",
   "dev-script",
@@ -51,7 +51,7 @@ export function unsupportedLines(draft: DraftConfig): string[] {
   const lines: string[] = [];
   for (const candidate of draft.candidates) {
     if (!UNSUPPORTED_KINDS.includes(candidate.kind)) continue;
-    const line = `Found but not supported yet: ${candidate.kind} ${candidate.path}`;
+    const line = `Detected but not supported yet: ${candidate.kind} ${candidate.path}`;
     if (!lines.includes(line)) lines.push(line);
   }
   return lines;

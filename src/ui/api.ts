@@ -32,8 +32,8 @@ export class ApiError extends Error {
 }
 
 const REJECTED_TOKEN =
-  "The server did not accept the token. Paste the token the running server printed, from the " +
-  "field at the top of the page; a token from an earlier launch no longer works.";
+  "The server did not accept the token. Paste the token the running server printed into the " +
+  "field at the top of the page. A token from an earlier launch no longer works.";
 
 /** Fired on `window` when the server rejects the tab's token, so the header can drop it. */
 export const TOKEN_REJECTED_EVENT = "harness-studio:token-rejected";
@@ -49,7 +49,7 @@ function messageOf(status: number, body: unknown): string {
     if (typeof record.error === "string") return record.error;
     if (typeof record.reason === "string") return record.reason;
   }
-  return `request failed with HTTP ${status}`;
+  return `The request failed with HTTP ${status}.`;
 }
 
 async function parse<T>(res: Response): Promise<T> {

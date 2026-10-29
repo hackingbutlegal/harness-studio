@@ -168,7 +168,7 @@ function PlanReview({
   return (
     <div className="field">
       {paths.length === 0 ? (
-        <p>Nothing to change: the repo already matches.</p>
+        <p>Nothing to change: the studio folder already matches.</p>
       ) : (
         paths.map((path) => <DiffBlock key={path} path={path} diff={plan.diffs[path] ?? ""} />)
       )}

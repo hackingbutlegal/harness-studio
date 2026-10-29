@@ -153,7 +153,7 @@ function PromptPanel({
       />
       <p className="hint">
         Copy the text above, paste it into Claude Code in {repoPath}, and paste the JSON it returns
-        into the JSON editor.
+        into the settings editor (Edit as JSON on the Build page).
       </p>
     </>
   );
@@ -164,7 +164,7 @@ function NoteList({ title, items }: { title: string; items: readonly string[] })
     <section>
       <h4>{title}</h4>
       {items.length === 0 ? (
-        <p className="hint">(none)</p>
+        <p className="hint">None recorded.</p>
       ) : (
         <ul>
           {items.map((item, index) => (

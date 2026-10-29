@@ -14,8 +14,14 @@ import { shortTime } from "@/ui/settings";
 import { Skeleton } from "@/ui/skeleton";
 import { StateMark, stateLabel } from "@/ui/state-mark";
 import { StudioUsageSheet } from "@/ui/studio-usage";
+import { titlesFor } from "@/ui/titles";
 import { useToken } from "@/ui/token-context";
 import { useLoad } from "@/ui/use-load";
+
+const RUNTIME_LABELS: Record<string, string> = {
+  compose: "Docker Compose",
+  "no-runtime": "No managed runtime",
+};
 
 function buildHref(targetId: string, component?: string): string {
   const base = `/targets/${encodeURIComponent(targetId)}/build`;
@@ -27,9 +33,12 @@ function BuildPrompt({ view }: { view: TargetView }) {
   if (built >= recommended) return null;
   return (
     <p className="fix-first__build">
-      Build the harness: {built} of {recommended} recommended components built.{" "}
-      <Link href={buildHref(view.config.id)}>Open Build</Link> or{" "}
-      <Link href={`/targets/${encodeURIComponent(view.config.id)}/auto`}>build it with Claude</Link>
+      {built} of {recommended} recommended components are built.{" "}
+      <Link href={buildHref(view.config.id)}>Open Build</Link>, or{" "}
+      <Link href={`/targets/${encodeURIComponent(view.config.id)}/auto`}>
+        build the rest with Claude
+      </Link>
+      .
     </p>
   );
 }
@@ -39,12 +48,14 @@ function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
   if (top === null) {
     return (
       <section className="fix-first" aria-label="Top gap">
-        <p className="fix-first__lead">Nothing to fix first: every component is established.</p>
+        <p className="fix-first__lead">
+          Nothing to fix first: every component is established or not needed.
+        </p>
         <BuildPrompt view={view} />
       </section>
     );
   }
-  const title = view.components.find((c) => c.name === top.component)?.title ?? top.component;
+  const [title] = titlesFor(view.components, [top.component]);
   const dependents = top.dependents.length;
   return (
     <section className="fix-first" aria-label="Top gap">
@@ -55,7 +66,8 @@ function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
       {dependents > 0 && (
         <p>
           {dependents === 1 ? "1 component depends" : `${dependents} components depend`} on it (
-          {top.dependents.join(", ")}). Their checks are unproven until this is fixed.
+          {titlesFor(view.components, top.dependents).join(", ")}). Their checks are unproven until
+          this is fixed.
         </p>
       )}
       <BuildPrompt view={view} />
@@ -83,7 +95,15 @@ function NotBuilt({ targetId, component }: { targetId: string; component: string
   );
 }
 
-function RegisterRow({ row, targetId }: { row: SummaryRow; targetId: string }) {
+function RegisterRow({
+  row,
+  targetId,
+  dependencies,
+}: {
+  row: SummaryRow;
+  targetId: string;
+  dependencies: string[];
+}) {
   const href = `/targets/${encodeURIComponent(targetId)}/${row.component}`;
   return (
     <tr>
@@ -95,8 +115,11 @@ function RegisterRow({ row, targetId }: { row: SummaryRow; targetId: string }) {
       </td>
       <td className="register__gap">
         {row.built ? (row.gap ?? "-") : <NotBuilt targetId={targetId} component={row.component} />}
-        {row.unprovenDependencies.length > 0 && (
-          <p className="hint">Depends on {row.unprovenDependencies.join(", ")}, not established.</p>
+        {dependencies.length > 0 && (
+          <p className="hint">
+            Depends on {dependencies.join(", ")}, which {dependencies.length === 1 ? "is" : "are"}{" "}
+            not established.
+          </p>
         )}
       </td>
       <td>
@@ -106,7 +129,15 @@ function RegisterRow({ row, targetId }: { row: SummaryRow; targetId: string }) {
   );
 }
 
-function Register({ summary, targetId }: { summary: Summary; targetId: string }) {
+function Register({
+  summary,
+  view,
+  targetId,
+}: {
+  summary: Summary;
+  view: TargetView;
+  targetId: string;
+}) {
   return (
     <div className="scroll-x">
       <table className="register">
@@ -120,7 +151,12 @@ function Register({ summary, targetId }: { summary: Summary; targetId: string })
         </thead>
         <tbody>
           {summary.rows.map((row) => (
-            <RegisterRow key={row.component} row={row} targetId={targetId} />
+            <RegisterRow
+              key={row.component}
+              row={row}
+              targetId={targetId}
+              dependencies={titlesFor(view.components, row.unprovenDependencies)}
+            />
           ))}
         </tbody>
       </table>
@@ -185,7 +221,7 @@ function TargetHeader({ view, onSettled }: { view: TargetView; onSettled: () => 
         </div>
         <div>
           <dt>Runtime</dt>
-          <dd>{config.orchestration.adapter}</dd>
+          <dd>{RUNTIME_LABELS[config.orchestration.adapter] ?? config.orchestration.adapter}</dd>
         </div>
         <CodeGraphMeta view={view} />
       </dl>
@@ -215,7 +251,7 @@ export function Dashboard({ targetId }: { targetId: string }) {
       <section className="sheet" aria-labelledby="components-heading">
         <h2 id="components-heading">Components</h2>
         <Tally summary={summary} />
-        <Register summary={summary} targetId={targetId} />
+        <Register summary={summary} view={view.data} targetId={targetId} />
         <EvaluateAll targetId={targetId} onDone={reload} />
       </section>
       <BaselineSheet view={view.data} onSettled={reload} />

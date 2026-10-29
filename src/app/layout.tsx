@@ -12,7 +12,8 @@ const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" });
 export const metadata = {
   title: "Harness Studio",
   description:
-    "Generate Claude harness components into a repo and prove each one with a live check.",
+    "Generate Claude harness components into a studio folder beside a repo and prove each " +
+    "one with a live check.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
