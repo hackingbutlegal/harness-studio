@@ -69,6 +69,22 @@ function jobSection(settings: Settings): string[] {
         "- it refuses to write through a symlink and never blocks: a failure is a note on stderr",
         "  and exit 0",
       ];
+    case "handoff":
+      return [
+        'Job: handoff. "Write a handoff before you stop" is advice the agent can skip; this hook',
+        "holds the session open until the handoff for it exists.",
+        "",
+        "- event: `Stop`, no matcher",
+        `- script: \`bash ${scriptPath("handoff")}\``,
+        `- when you try to end a turn and \`${settings.handoffDir}/<session_id>.md\` is missing or`,
+        "  empty, the hook exits 2 with that path and the sections to write: `# Session handoff`,",
+        "  `## Done`, `## Verification evidence`, `## Open questions`, `## Next step`; write the",
+        "  file, then end again",
+        "- the second stop of a turn is always allowed (`stop_hook_active`), so a session can end",
+        "  even if the hook is ignored; the live check reports that as failed",
+        `- before starting, read the newest file under \`${settings.handoffDir}/\`: it is the previous`,
+        "  session's handoff, and its Next step is where to begin",
+      ];
   }
 }
 
@@ -88,6 +104,12 @@ function proofOf(settings: Settings): string {
       return (
         "asks Claude to run one command and proves that the PostToolUse hook ran and that " +
         "the log gained a line with that call's tool_use_id"
+      );
+    case "handoff":
+      return (
+        "starts a one-turn session with this hook and proves that the Stop hook exited 2 while " +
+        `\`${settings.handoffDir}/<session_id>.md\` was missing, that the agent then wrote it, ` +
+        "and that the next stop was allowed"
       );
   }
 }

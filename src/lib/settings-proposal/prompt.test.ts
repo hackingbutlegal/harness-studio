@@ -89,7 +89,7 @@ describe("proposalPrompt", () => {
 
   test("decision options and defaults are spelled out when present", () => {
     const prompt = proposalPrompt({ component: hooks, cfg }, "run");
-    expect(prompt).toContain("Options: control, enrich, observe. Default: control.");
+    expect(prompt).toContain("Options: control, enrich, observe, handoff. Default: control.");
     expect(prompt).toContain("Default: sudo true.");
   });
 

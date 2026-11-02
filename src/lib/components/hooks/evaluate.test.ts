@@ -11,6 +11,7 @@ import { hooks } from "@/lib/components/hooks";
 import type { HooksConfig } from "@/lib/components/hooks/config";
 import { allowFor } from "@/lib/components/hooks/control";
 import { needlesOf } from "@/lib/components/hooks/enrich";
+import { handoffPath } from "@/lib/components/hooks/handoff";
 import { evalCtx, makeRepo, readRepoFile, writeRepoFile } from "@/lib/components/hooks/test-world";
 import { snapshotDir } from "@/lib/components/test-world-dirs";
 import type { TargetConfig } from "@/lib/config/target-config";
@@ -184,6 +185,7 @@ describe("shared refusals", () => {
     ["control", { job: "control" }, "scripts/hooks/control.sh"],
     ["enrich", { job: "enrich" }, "scripts/hooks/enrich.sh"],
     ["observe", { job: "observe" }, "scripts/hooks/observe.sh"],
+    ["handoff", { job: "handoff" }, "scripts/hooks/handoff.sh"],
   ] as const)("a tampered %s script is failed, not run", async (_job, entry, script) => {
     const cfg = await makeRepo(entry, { "threads/index.md": CONTEXT });
     const original = (await readRepoFile(cfg.studioPath, script)) ?? "";
@@ -381,5 +383,119 @@ describe("observe evaluation", () => {
     });
     expect(record.state).toBe("failed");
     expect(record.interpreted[0]).toContain("wrote no line");
+  });
+});
+
+const HANDOFF_ENTRY: HooksConfig = { job: "handoff" };
+const HANDOFF = "# Session handoff\n\n## Done\n- replied ready\n\n## Next step\n- none\n";
+
+/** The agent of a well-behaved run: it reads the path out of the block reason and writes it. */
+const obeys: FakeScript = {
+  resultText: "ready",
+  afterStopBlock: ({ reason }) => {
+    const match = /write the session handoff to (\S+) with/.exec(reason);
+    return [{ name: "Write", input: { file_path: match?.[1] ?? "", content: HANDOFF } }];
+  },
+};
+
+/** `obeys`, writing under the run's working directory as Claude Code's absolute paths would. */
+function obeysIn(req: AgentRunRequest, dir = "handoffs"): FakeScript {
+  return {
+    ...obeys,
+    afterStopBlock: ({ sessionId }) => [
+      {
+        name: "Write",
+        input: { file_path: join(req.cwd, handoffPath(dir, sessionId)), content: HANDOFF },
+      },
+    ],
+  };
+}
+
+describe("handoff evaluation: established", () => {
+  const entry = HANDOFF_ENTRY;
+
+  test("is established when the first stop is blocked, the agent writes the file and the next stop passes", async () => {
+    const cfg = await makeRepo(entry);
+    const { record, calls } = await evaluateWith(cfg, (req) => obeysIn(req));
+    expect(record.state).toBe("established");
+    expect(record.gap).toBeNull();
+    expect(record.observed[0]).toContain("Stop hook exited 2");
+    expect(record.observed[0]).toContain("before ending, write the session handoff to handoffs/");
+    expect(record.observed[1]).toContain("Stop hook exited 0");
+    expect(record.observed[2]).toMatch(/handoffs\/.+\.md exists with \d+ characters/);
+    expect(record.observed[3]).toContain("the stream shows a Write to handoffs/");
+    expect(record.interpreted[0]).toContain("blocked the first stop");
+    const [req] = calls;
+    expect(req).toMatchObject({ tools: ["Read", "Write"], permissionMode: "dontAsk" });
+    expect(req?.prompt).toBe("Reply with the single word ready.");
+    expect(req?.settings).toMatchObject({
+      permissions: { allow: ["Edit(handoffs/*)"] },
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "bash scripts/hooks/handoff.sh" }] }] },
+    });
+    const saved = JSON.parse(
+      (await readRepoFile(cfg.studioPath, ".work/hooks/check-handoff.json")) ?? "",
+    ) as { handoffPath: string; handoffContent: string };
+    expect(saved.handoffContent).toBe(HANDOFF);
+    expect(await readRepoFile(cfg.studioPath, saved.handoffPath)).toBe(HANDOFF);
+  });
+
+  test("the block reason alone tells the agent where to write", async () => {
+    const cfg = await makeRepo(entry);
+    const { record } = await evaluateWith(cfg, (req) => ({
+      ...obeys,
+      afterStopBlock: (block) => {
+        const [call] = obeys.afterStopBlock?.(block) ?? [];
+        const rel = String(call?.input["file_path"]);
+        return [{ name: "Write", input: { file_path: join(req.cwd, rel), content: HANDOFF } }];
+      },
+    }));
+    expect(record.state).toBe("established");
+  });
+
+  test("a custom directory is used for the path, the permission and the reason", async () => {
+    const cfg = await makeRepo({ job: "handoff", handoffDir: "notes/sessions" });
+    const { record, calls } = await evaluateWith(cfg, (req) => obeysIn(req, "notes/sessions"));
+    expect(record.state).toBe("established");
+    expect(calls[0]?.settings).toMatchObject({
+      permissions: { allow: ["Edit(notes/sessions/*)"] },
+    });
+    expect(record.observed[0]).toContain("notes/sessions/");
+  });
+
+  test("the handoff written by the check stays in the studio folder, not the repo", async () => {
+    const cfg = await makeRepo(entry);
+    const before = await snapshotDir(cfg.repoPath);
+    await evaluateWith(cfg, (req) => obeysIn(req));
+    expect(await snapshotDir(cfg.repoPath)).toEqual(before);
+  });
+});
+
+describe("handoff evaluation: not established", () => {
+  const entry = HANDOFF_ENTRY;
+
+  test("is failed when the agent ignores the block and ends without the file", async () => {
+    const cfg = await makeRepo(entry);
+    const { record } = await evaluateWith(cfg, { resultText: "ready" });
+    expect(record.state).toBe("failed");
+    expect(record.observed[0]).toContain("Stop hook exited 2");
+    expect(record.observed[1]).toContain("Stop hook exited 0");
+    expect(record.interpreted[0]).toContain("ended without writing handoffs/");
+  });
+
+  test("is not-established when the stream reports no Stop hook", async () => {
+    const cfg = await makeRepo(entry);
+    const { record } = await evaluateWith(cfg, { resultText: "ready", skipHooks: true });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toContain("no Stop hook");
+  });
+
+  test("is not-established when the run ended before any hook", async () => {
+    const cfg = await makeRepo(entry);
+    const { record } = await evaluateWith(cfg, {
+      skipHooks: true,
+      outcome: "budget-exceeded",
+    });
+    expect(record.state).toBe("not-established");
+    expect(record.gap).toContain("did not complete");
   });
 });

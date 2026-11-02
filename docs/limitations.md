@@ -29,6 +29,9 @@ Part of the [Harness Studio](../README.md) documentation.
   listed with an error; onboard the repo again. The `.work/` directory, generated files and
   `.git/info/exclude` entries that version left under the repo are not removed by the app.
 - The Skills check runs `claude plugin eval` with `--ablation none`; there is no baseline arm.
+- The Hooks `handoff` job gates the first stop of a turn only. In an interactive session the
+  file is written at the end of the first turn and later turns do not update it; the check runs
+  one turn.
 - `components_built` in a baseline is file presence at capture time; it says nothing about
   whether those components were established then.
 - `POST /api/evaluate` and `POST /api/evaluate-all` run synchronously in the request; they

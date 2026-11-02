@@ -1,6 +1,7 @@
 import { checkControl } from "@/lib/components/hooks/control";
 import { checkEnrich } from "@/lib/components/hooks/enrich";
 import { missingParts } from "@/lib/components/hooks/generate";
+import { checkHandoff } from "@/lib/components/hooks/handoff";
 import { checkObserve } from "@/lib/components/hooks/observe";
 import { notEstablished, truncate, type Outcome } from "@/lib/components/hooks/probe";
 import { hookScript, scriptPath } from "@/lib/components/hooks/script";
@@ -59,6 +60,8 @@ async function runCheck(ctx: EvalCtx, settings: Settings): Promise<Outcome> {
       return checkObserve(ctx, settings);
     case "enrich":
       return checkEnrich(ctx, settings);
+    case "handoff":
+      return checkHandoff(ctx, settings);
   }
 }
 

@@ -14,6 +14,7 @@ import {
 const CONTROL: HooksConfig = { job: "control" };
 const ENRICH: HooksConfig = { job: "enrich", contextFile: "threads/index.md" };
 const OBSERVE: HooksConfig = { job: "observe" };
+const HANDOFF: HooksConfig = { job: "handoff" };
 
 function changeAt(changes: { path: string; after: string }[], path: string): string {
   const change = changes.find((c) => c.path === path);
@@ -47,6 +48,7 @@ describe.each([
   ["control", CONTROL, "PreToolUse", "Bash", "scripts/hooks/control.sh"],
   ["enrich", ENRICH, "SessionStart", undefined, "scripts/hooks/enrich.sh"],
   ["observe", OBSERVE, "PostToolUse", undefined, "scripts/hooks/observe.sh"],
+  ["handoff", HANDOFF, "Stop", undefined, "scripts/hooks/handoff.sh"],
 ] as const)("%s plan", (job, entry, event, matcher, script) => {
   test("proposes the instruction block, the script and the hooks file", async () => {
     const cfg = await makeRepo(entry, {}, false);

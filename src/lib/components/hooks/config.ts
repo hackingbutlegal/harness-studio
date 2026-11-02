@@ -57,11 +57,15 @@ export const DEFAULT_CONTEXT_FILE = "threads/index.md";
 /** Relative to the repo: where the observe hook appends events when `logFile` is omitted. */
 export const DEFAULT_OBSERVE_LOG = ".work/hooks/observed.jsonl";
 
+/** Relative to the repo: where the handoff hook expects `<session_id>.md` when `handoffDir` is omitted. */
+export const DEFAULT_HANDOFF_DIR = "handoffs";
+
 /**
  * App-owned settings for Hooks: the user picks one job. `control` denies Bash commands that
  * match a pattern (exit 2, reason on stderr); `enrich` loads a file into context at session
- * start; `observe` appends every tool event to a log. Telemetry owns the ledger, so the
- * default job is `control`.
+ * start; `observe` appends every tool event to a log; `handoff` keeps a session from ending
+ * until it has written a handoff file. Telemetry owns the ledger, so the default job is
+ * `control`.
  */
 export const hooksConfigSchema = z.discriminatedUnion("job", [
   z
@@ -85,6 +89,13 @@ export const hooksConfigSchema = z.discriminatedUnion("job", [
       job: z.literal("observe"),
       /** Repo-relative JSON Lines file the PostToolUse hook appends to. */
       logFile: repoRelativePath.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      job: z.literal("handoff"),
+      /** Repo-relative directory where the Stop hook expects `<session_id>.md` before it allows the stop. */
+      handoffDir: repoRelativePath.optional(),
     })
     .strict(),
 ]);

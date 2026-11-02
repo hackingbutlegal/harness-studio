@@ -2,6 +2,7 @@ import { BadRequestError } from "@/lib/api/errors";
 import {
   DEFAULT_CONTEXT_FILE,
   DEFAULT_DENY_PATTERNS,
+  DEFAULT_HANDOFF_DIR,
   DEFAULT_OBSERVE_LOG,
   DEFAULT_PROBE_COMMAND,
   EXAMPLE_CONFIG,
@@ -15,22 +16,29 @@ export const NAME = "hooks";
 export type Settings =
   | { job: "control"; denyPatterns: string[]; probeCommand: string }
   | { job: "enrich"; contextFile: string }
-  | { job: "observe"; logFile: string };
+  | { job: "observe"; logFile: string }
+  | { job: "handoff"; handoffDir: string };
 
 type Entry = HooksConfig;
+
+function controlDefaults(entry: Extract<Entry, { job: "control" }>): Settings {
+  return {
+    job: "control",
+    denyPatterns: entry.denyPatterns ?? [...DEFAULT_DENY_PATTERNS],
+    probeCommand: entry.probeCommand ?? DEFAULT_PROBE_COMMAND,
+  };
+}
 
 function withDefaults(entry: Entry): Settings {
   switch (entry.job) {
     case "control":
-      return {
-        job: "control",
-        denyPatterns: entry.denyPatterns ?? [...DEFAULT_DENY_PATTERNS],
-        probeCommand: entry.probeCommand ?? DEFAULT_PROBE_COMMAND,
-      };
+      return controlDefaults(entry);
     case "enrich":
       return { job: "enrich", contextFile: entry.contextFile ?? DEFAULT_CONTEXT_FILE };
     case "observe":
       return { job: "observe", logFile: entry.logFile ?? DEFAULT_OBSERVE_LOG };
+    case "handoff":
+      return { job: "handoff", handoffDir: entry.handoffDir ?? DEFAULT_HANDOFF_DIR };
   }
 }
 
@@ -49,7 +57,7 @@ export function readSettings(cfg: TargetConfig): Settings | undefined {
 export function missingConfigMessage(cfg: TargetConfig): string {
   return (
     `${NAME}: target "${cfg.id}" has no components["${NAME}"] config; choose one job ` +
-    `(control, enrich or observe), for example ${JSON.stringify({
+    `(control, enrich, observe or handoff), for example ${JSON.stringify({
       components: { [NAME]: EXAMPLE_CONFIG },
     })}`
   );
