@@ -224,7 +224,7 @@ describe("memory.plan", () => {
     expect(index).toContain("| threads/thr-001/index.md |");
   });
 
-  test("the instruction block states the pointer and the four rules", async () => {
+  test("the instruction block states the pointer and the rules", async () => {
     const claude = file(await built(), "CLAUDE.md");
     expect(claude.startsWith("# Demo\n")).toBe(true);
     expect(claude).toContain("<!-- harness-studio:memory -->");
@@ -235,6 +235,8 @@ describe("memory.plan", () => {
     expect(claude).toContain("update the thread's row in the index");
     expect(claude).toContain("Cite the path of each record");
     expect(claude).toContain("Preserve only the atomic re-test, not every request");
+    expect(claude).toContain("Keep each index row to one line");
+    expect(claude).toContain("Do not record what the repo already says");
     for (const line of claude.split("\n")) expect(line.length).toBeLessThanOrEqual(100);
   });
 });

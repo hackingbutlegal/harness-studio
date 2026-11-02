@@ -100,6 +100,14 @@ precisely preserved blocker counts as a good outcome. The app is target-agnostic
 target configs; [Using it with your own target](#using-it-with-your-own-target) shows how to
 write one.
 
+This is a different kind of check from a harness scorer that reads the files. A scorer can
+tell you that `CLAUDE.md` has a "Definition of Done" heading and that `init.sh` starts with
+`set -e`; it cannot tell you whether the agent obeys either. Harness Studio asks the running
+agent to do the thing and records what happened: a deny hook is established when a real
+`PreToolUse` call was refused, a skill when the Skill tool fired on the right request, memory
+when a fresh session's stream shows it reading the evidence file. Structure is cheap to fake
+and cheap to check; behavior is what the harness is for.
+
 ## Readiness outcomes
 
 Each readiness probe has a kind: `reach` (the app answers), `tool` (a needed tool works) or
@@ -462,7 +470,7 @@ replaced in place on later runs, plus its own files:
 | Memory                 | `threads/index.md`, `threads/thr-001/index.md`, `threads/thr-001/evidence/E-001.md`                |
 | Hooks                  | `scripts/hooks/<job>.sh` and one entry in `<hooksFile>`                                            |
 | Telemetry              | `scripts/hooks/ledger-append.sh`, `scripts/decision.sh`, `.work/telemetry/schema.md`, hook entries |
-| Skills                 | `.claude/skills/<name>/SKILL.md`                                                                   |
+| Skills                 | `.claude/skills/handoff-bundle/SKILL.md`                                                           |
 | Model Routing          | `.work/model-policy.json`                                                                          |
 | Security Boundaries    | `scripts/hooks/roe-deny.sh`, `scripts/hooks/roe-rules.json`, one `PreToolUse` entry                |
 
