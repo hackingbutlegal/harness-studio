@@ -68,9 +68,11 @@ also formats Markdown. No new dependencies without a stated reason; everything i
   a test exists for a path, break the code once to see it fail.
 - Docstrings on non-trivial exports say what, args, returns, throws. No commented-out code.
   Errors name the operation, the input and a fix.
-- Docs: each component has `docs/components/<name>.md`; shared facts live in `README.md`,
-  `docs/api.md`, `docs/generated-files.md`, `docs/safety.md`, `docs/limitations.md`. Update
-  them in the same change as the code. Plain language, no superlatives.
+- Docs: each component has `docs/components/<name>.md`; shared facts live in `docs/install.md`,
+  `docs/ui.md`, `docs/api.md`, `docs/generated-files.md`, `docs/safety.md`,
+  `docs/limitations.md`. `README.md` is the short introduction for someone new to harness
+  engineering: it links to the docs and does not repeat them. Update docs in the same change
+  as the code. Plain language, no superlatives.
 - Commits: imperative subject under 72 characters with a `feat:`, `fix:`, `docs:` or `chore:`
   prefix. Work on a branch and open a PR; never push to `main`.
 - Claude Code facts that cost real runs to learn (2.1.312): use `--strict-mcp-config` or the

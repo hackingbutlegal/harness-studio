@@ -1,10 +1,10 @@
 # Harness Studio walkthrough: a compose target
 
-Part of the [Harness Studio](../README.md) documentation. The README has a
-[short version](../README.md#using-it-with-your-own-target) of this walkthrough.
+Part of the [Harness Studio](../README.md) documentation. The [quick start](quick-start.md)
+is the short version of this walkthrough, against a scratch repo with no runtime.
 
 The routes are called in this order. The examples assume the `HS` and `TOKEN` variables from
-[Install and run](../README.md#install-and-run). Status codes and refusal shapes are listed in
+[Install and run](install.md). Status codes and refusal shapes are listed in
 the [API reference](api.md).
 
 | Step | Route                                     | Tier       | Purpose                                        |

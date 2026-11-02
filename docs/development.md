@@ -1,7 +1,38 @@
 # Harness Studio development
 
-Part of the [Harness Studio](../README.md) documentation. The `pnpm` scripts are listed in the
-README's [Scripts](../README.md#scripts) table.
+Part of the [Harness Studio](../README.md) documentation.
+
+## Scripts
+
+| Script              | Command                    | Purpose                     |
+| ------------------- | -------------------------- | --------------------------- |
+| `pnpm dev`          | `next dev -H 127.0.0.1`    | Dev server on loopback      |
+| `pnpm build`        | `next build`               | Production build            |
+| `pnpm start`        | `next start -H 127.0.0.1`  | Serve the build on loopback |
+| `pnpm test`         | `vitest run`               | Run the test suite          |
+| `pnpm lint`         | `oxlint --deny-warnings .` | Lint; any warning fails     |
+| `pnpm format`       | `oxfmt .`                  | Format in place             |
+| `pnpm format:check` | `oxfmt --check .`          | Check formatting            |
+| `pnpm typecheck`    | `tsc --noEmit`             | Type check                  |
+
+## Contributing
+
+1. Create a feature branch; do not push to `main`. Open a pull request that describes what the
+   diff does.
+2. The repo has no CI, so the local gates are the only check. Run them before committing:
+
+   ```bash
+   pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build
+   ```
+
+3. Commit subjects are imperative, at most 72 characters, one logical change per commit, with
+   a type prefix as in the history (`feat:`, `fix:`, `docs:`, `chore:`).
+4. New behavior comes with tests, including the error paths the code handles. When a test
+   exists for a path, break the code once to see it fail.
+5. Docs change in the same commit as the code: the component's page under `docs/components/`
+   and any shared page that states the fact.
+6. By opening a pull request you agree that your contribution is licensed under the MIT
+   license in [LICENSE](../LICENSE).
 
 ## Toolchain
 

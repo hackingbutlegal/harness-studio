@@ -5,10 +5,12 @@ Part of the [Harness Studio](../README.md) documentation.
 ## In the studio folder (through plan and apply)
 
 Every path below is relative to the studio folder `<repo-dir>_studio` next to the target repo.
-The repo itself is only read; see the README's
-[What gets generated](../README.md#what-gets-generated) for the two ways to use the folder.
-Scripts start with `REPO_ROOT="<repoPath>"` and `cd "$REPO_ROOT"`, so they act on the repo
-when run from the studio folder.
+The repo itself is only read; the [two ways to use the folder](#two-ways-to-use-the-folder) are
+at the end of this section. Every component adds one marker block to the studio folder's
+`<agentInstructionFile>` (which imports the repo's own instruction file when there is one),
+replaced in place on later runs. Hook entries are merged into `<hooksFile>` by identity (event,
+matcher, command) without touching other keys. Scripts start with `REPO_ROOT="<repoPath>"` and
+`cd "$REPO_ROOT"`, so they act on the repo when run from the studio folder.
 
 | Path                     | Content                                                                           |
 | ------------------------ | --------------------------------------------------------------------------------- |
@@ -64,6 +66,18 @@ The other components document their own files:
 `scripts/hooks/roe-rules.json`). Every component adds a marker block to the instruction file,
 and Hooks, Telemetry and Security Boundaries merge entries into the hooks file by identity
 `(event, matcher, command)`.
+
+### Two ways to use the folder
+
+Chosen per target at onboarding and shown on the dashboard:
+
+- **Run from studio** (default): `cd <repo-dir>_studio && claude --add-dir <repo>`. The
+  instruction file, hooks and skills load from the studio folder; the repo stays untouched.
+- **Copy into repo**: copy the files you approve into the repo yourself. The app never writes
+  there, and its checks prove the studio copy, not the one in the repo.
+
+In both modes the live checks run from the studio folder with the repo added, and every result
+says so in its limit.
 
 ## Under `<studio>/.work/` (evidence and state)
 
