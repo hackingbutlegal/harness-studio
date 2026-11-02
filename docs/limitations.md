@@ -2,6 +2,14 @@
 
 Part of the [Harness Studio](../README.md) documentation.
 
+## Roadmap
+
+Next: more adapters (Dockerfile, dev script, package task), evaluate runs as jobs with
+progress, network-level isolation for agent runs, and the Oracles / Routing / Research-state
+panel once the workshop chapters exist.
+
+## Known limitations
+
 - Only the `compose` and `no-runtime` adapters exist. Dockerfile, dev-script, package task and
   Makefile candidates are detected and reported, but cannot be selected.
 - Agent runs (the baseline and the six agent-dependent checks) are host processes running as

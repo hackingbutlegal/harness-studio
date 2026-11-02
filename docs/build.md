@@ -18,10 +18,7 @@ and reason, answer its decisions in a form, then preview the chosen components t
 write them. It uses the routes under [The combined plan](#the-combined-plan). A line under the
 title names where the files go: the studio folder `<repo-dir>_studio` next to the repo; the
 repo is never changed. The dashboard's **How to use this harness** sheet says how to run what
-was written (see the README's [What gets generated](../README.md#what-gets-generated)). A line under the
-title names where the files go: the studio folder `<repo-dir>_studio` next to the repo; the
-repo is never changed. The dashboard's **How to use this harness** sheet says how to run what
-was written (see the README's [What gets generated](../README.md#what-gets-generated)).
+was written (see [generated files](generated-files.md#two-ways-to-use-the-folder)).
 
 Every checked component needs saved settings before Preview is enabled. "Use the proposed
 settings for N components" saves each checked component's proposal as its settings in one
