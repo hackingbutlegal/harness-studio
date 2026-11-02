@@ -232,3 +232,90 @@ describe("shellQuote", () => {
     expect(shellQuote("it's $x")).toBe(`'it'\\''s $x'`);
   });
 });
+
+describe("handoff script", () => {
+  const settings: Settings = { job: "handoff", handoffDir: "handoffs" };
+  const stop = (sessionId: string, active = false) =>
+    JSON.stringify({ hook_event_name: "Stop", session_id: sessionId, stop_hook_active: active });
+
+  test("blocks the first stop with exit 2, naming the path and the sections", async () => {
+    const ran = await runScript(settings, await tmp(), stop("abc-123"));
+    expect(ran.code).toBe(2);
+    expect(ran.stderr).toContain(
+      "write the session handoff to handoffs/abc-123.md with these sections:",
+    );
+    for (const section of [
+      "# Session handoff",
+      "## Done",
+      "## Verification evidence",
+      "## Open questions",
+      "## Next step",
+    ]) {
+      expect(ran.stderr).toContain(section);
+    }
+    expect(ran.stderr.endsWith("Then end again.\n")).toBe(true);
+  });
+
+  test("allows the stop once the session's file exists with content", async () => {
+    const dir = await tmp();
+    await mkdir(join(dir, "handoffs"));
+    await writeFile(join(dir, "handoffs/abc-123.md"), "# Session handoff\n");
+    expect(await runScript(settings, dir, stop("abc-123"))).toEqual({
+      code: 0,
+      stdout: "",
+      stderr: "",
+    });
+  });
+
+  test("still blocks when the file is empty or belongs to another session", async () => {
+    const dir = await tmp();
+    await mkdir(join(dir, "handoffs"));
+    await writeFile(join(dir, "handoffs/abc-123.md"), "");
+    await writeFile(join(dir, "handoffs/other.md"), "# Session handoff\n");
+    expect((await runScript(settings, dir, stop("abc-123"))).code).toBe(2);
+  });
+
+  test("does not accept a symlink as the handoff", async () => {
+    const dir = await tmp();
+    await mkdir(join(dir, "handoffs"));
+    await writeFile(join(dir, "real.md"), "# Session handoff\n");
+    await symlink(join(dir, "real.md"), join(dir, "handoffs/abc-123.md"));
+    const ran = await runScript(settings, dir, stop("abc-123"));
+    expect(ran.code).toBe(2);
+    expect(ran.stderr).toContain("is a symlink and is not accepted");
+  });
+
+  test("always allows the second stop of a turn", async () => {
+    const ran = await runScript(settings, await tmp(), stop("abc-123", true));
+    expect(ran).toEqual({ code: 0, stdout: "", stderr: "" });
+  });
+
+  test("ignores another event", async () => {
+    const other = JSON.stringify({ hook_event_name: "SessionEnd", session_id: "abc-123" });
+    expect(await runScript(settings, await tmp(), other)).toEqual({
+      code: 0,
+      stdout: "",
+      stderr: "",
+    });
+  });
+
+  test.each([
+    ["input that is not JSON", "not json"],
+    ["empty input", ""],
+    ["a stop without a session id", JSON.stringify({ hook_event_name: "Stop" })],
+    ["a session id with a path in it", stop("../../etc/passwd")],
+  ])("lets the session end with a note on %s, never a block", async (_name, stdin) => {
+    const ran = await runScript(settings, await tmp(), stdin);
+    expect(ran.code).toBe(0);
+    expect(ran.stderr).toContain("could not evaluate the stop");
+  });
+
+  test("a directory with quotes cannot break the script", async () => {
+    const dir = await tmp();
+    const odd = "hand'offs";
+    await mkdir(join(dir, odd));
+    await writeFile(join(dir, odd, "abc-123.md"), "x\n");
+    const ran = await runScript({ job: "handoff", handoffDir: odd }, dir, stop("abc-123"));
+    expect(ran.code).toBe(0);
+  });
+});

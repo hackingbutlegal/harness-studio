@@ -23,16 +23,18 @@ function describe(): string {
   return (
     "Hooks make one behavior deterministic where instructions only ask for it. You pick one " +
     "job. Control denies Bash commands that match a pattern, enrich loads a file into every " +
-    "session's context, observe appends every tool call to a log. It generates one script " +
+    "session's context, observe appends every tool call to a log, handoff holds a session open " +
+    "until it has written a handoff file. It generates one script " +
     "under scripts/hooks/, merges one hook entry into the hooks file without touching other " +
     "hooks or keys, and adds a short instruction block. The live check runs Claude Code with " +
     "that hook and passes only when the stream reports the hook and the effect is seen: a " +
-    "denied command, the file's line in the agent's answer, or a new log line. It proves one " +
+    "denied command, the file's line in the agent's answer, a new log line, or a blocked stop " +
+    "followed by the handoff file. It proves one " +
     "event on one input, not other matchers or concurrent calls."
   );
 }
 
-/** The Hooks component: one deterministic hook for control, enrichment or observation. */
+/** The Hooks component: one deterministic hook for control, enrichment, observation or handoff. */
 export const hooks: Component = {
   name: NAME,
   title: "Hooks",

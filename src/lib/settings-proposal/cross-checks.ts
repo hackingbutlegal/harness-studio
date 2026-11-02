@@ -16,7 +16,7 @@ import type { MemoryConfig } from "@/lib/components/memory/config";
 import type { ModelRoutingConfig } from "@/lib/components/model-routing/config";
 import type { OperationalInterfacesConfig } from "@/lib/components/operational-interfaces/config";
 import type { SecurityBoundariesConfig } from "@/lib/components/security-boundaries/config";
-import type { SkillsConfig } from "@/lib/components/skills/config";
+import { SKILL_NAME } from "@/lib/components/skills/config";
 import type { CrossCheckId } from "@/lib/components/types";
 import type { DetectedFacts, TargetConfig } from "@/lib/config/target-config";
 
@@ -299,14 +299,13 @@ const threadsDirOutsideBuild: Check = async (settings) => {
   ];
 };
 
-const skillDirFree: Check = async (settings, io) => {
-  const name = (settings as SkillsConfig).name;
-  if (name === undefined || !(await io.exists(`.claude/skills/${name}`))) return [];
+const skillDirFree: Check = async (_settings, io) => {
+  if (!(await io.exists(`.claude/skills/${SKILL_NAME}`))) return [];
   return [
     {
-      pointer: "/name",
+      pointer: "",
       level: "warning",
-      message: `.claude/skills/${name} already exists; the generated skill would replace it`,
+      message: `.claude/skills/${SKILL_NAME} already exists; the generated skill would replace it`,
     },
   ];
 };

@@ -4,8 +4,6 @@ import { evalArgs, scaffoldFiles } from "@/lib/components/skills/scaffold";
 import type { Settings } from "@/lib/components/skills/settings";
 
 const SETTINGS: Settings = {
-  name: "handoff-bundle",
-  description: undefined,
   shouldTrigger: "Package this finding for review.",
   shouldNotTrigger: "Explain docker compose profiles.",
   maxCostUsd: 0.5,

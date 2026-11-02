@@ -91,6 +91,7 @@ describe("buildView", () => {
       "control",
       "enrich",
       "observe",
+      "handoff",
     ]);
     expect(hooks?.saved).toBeNull();
     expect(hooks?.missing.length).toBeGreaterThan(0);

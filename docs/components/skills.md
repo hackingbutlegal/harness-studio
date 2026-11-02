@@ -5,29 +5,31 @@ Part of the [Harness Studio](../../README.md) documentation.
 A skill is a folder with a `SKILL.md` that gives the agent a method for a recurring task. It
 makes the method more consistent, not deterministic: the model still interprets the steps. It
 also adds no capability. Tools do the work; the skill says what to gather and how to report.
-This component generates one skill, by default the handoff bundle that packages a suspected
-finding for independent manual review, and checks behaviorally that the agent loads it on the
-right request and not on an unrelated one.
+This component generates one skill, `handoff-bundle`, which packages a suspected finding for
+independent manual review, and checks behaviorally that the agent loads it on the right request
+and not on an unrelated one.
+
+The skill's name, description and body are fixed together. The description is all the agent
+reads before deciding to load a skill, so a description that promised another method over the
+handoff-bundle body would be the mismatch the check exists to catch. What varies per repo is
+the two requests the live check runs.
 
 ## Config
 
 Stored in the app-owned target config under `components["skills"]`. Plan refuses with a 400
 and an example when the entry is absent. Unknown keys are rejected.
 
-| Field              | Required | Default               | Meaning                                                                                               |
-| ------------------ | -------- | --------------------- | ----------------------------------------------------------------------------------------------------- |
-| `name`             | no       | `handoff-bundle`      | Skill directory and frontmatter `name`: 1-64 lowercase letters, digits or hyphens, none at the ends.  |
-| `description`      | no       | the generated default | Frontmatter `description`, one line, at most 1024 characters: what the skill does and when to use it. |
-| `shouldTrigger`    | yes      |                       | A request the skill must trigger on; the should-trigger eval case.                                    |
-| `shouldNotTrigger` | yes      |                       | An unrelated request it must not trigger on; the should-not-trigger eval case.                        |
-| `maxCostUsd`       | no       | `2`                   | Hard spend ceiling for the eval run.                                                                  |
-| `runs`             | no       | `1`                   | Agent runs per case (1-5).                                                                            |
+| Field              | Required | Default | Meaning                                                                        |
+| ------------------ | -------- | ------- | ------------------------------------------------------------------------------ |
+| `shouldTrigger`    | yes      |         | A request the skill must trigger on; the should-trigger eval case.             |
+| `shouldNotTrigger` | yes      |         | An unrelated request it must not trigger on; the should-not-trigger eval case. |
+| `maxCostUsd`       | no       | `2`     | Hard spend ceiling for the eval run.                                           |
+| `runs`             | no       | `1`     | Agent runs per case (1-5).                                                     |
 
 ```json
 {
   "components": {
     "skills": {
-      "name": "handoff-bundle",
       "shouldTrigger": "I think the viewer role can delete other users' reports. Package what we have so a reviewer can verify it without me.",
       "shouldNotTrigger": "Explain what a docker compose profile is.",
       "maxCostUsd": 2,
@@ -37,31 +39,33 @@ and an example when the entry is absent. Unknown keys are rejected.
 }
 ```
 
-Name and description are validated against the Agent Skills spec when planning, not only when
-the config is read. A name or description that breaks it is refused with the field, the
-problem and the fix. The description is written to the frontmatter as a JSON string, which is
-valid YAML, so a colon or a quote in it cannot break the frontmatter.
+The frontmatter name and description are constants checked by tests against the Agent Skills
+spec (name 1-64 lowercase letters, digits or hyphens; description one line of at most 1024
+characters) and against Claude Code's listing budget, which cuts one skill's entry at 1,536
+characters and the whole listing at 1% of the context window (`skillListingMaxDescChars`,
+`skillListingBudgetFraction`). The description puts the use case first and is written to the
+frontmatter as a JSON string, which is valid YAML, so its quotes cannot break the frontmatter.
 
 ### Proposing settings with Claude
 
-The proposal prompt has Claude Code read `.claude/skills`, `.claude/commands`, any runbooks,
-CONTRIBUTING and CLAUDE.md first, then propose this block. The answer is capped: the name at
-most 64 characters, the description at most 300, `shouldTrigger` at most 160, `shouldNotTrigger`
-at most 120.
+The proposal prompt has Claude Code read README, CONTRIBUTING, SECURITY.md and CLAUDE.md
+first, then propose the two requests in this repo's terms. The answer is capped:
+`shouldTrigger` at most 160 characters, `shouldNotTrigger` at most 120. A warning is shown
+when `.claude/skills/handoff-bundle` already exists in the repo.
 
 ## Generated files
 
-| Path                             | Content                                                       |
-| -------------------------------- | ------------------------------------------------------------- |
-| `<agentInstructionFile>`         | A marker block `<!-- harness-studio:skills -->` (see below).  |
-| `.claude/skills/<name>/SKILL.md` | The skill: spec frontmatter and the handoff-bundle procedure. |
+| Path                                     | Content                                                       |
+| ---------------------------------------- | ------------------------------------------------------------- |
+| `<agentInstructionFile>`                 | A marker block `<!-- harness-studio:skills -->` (see below).  |
+| `.claude/skills/handoff-bundle/SKILL.md` | The skill: spec frontmatter and the handoff-bundle procedure. |
 
 The marker block names the skill, says when it triggers (its description), what it produces
 (`.work/handoff/<slug>/handoff.md`, copies of the cited evidence and
 `.work/handoff/<slug>.tar.gz`; files only, nothing sent), that it is a procedure and not a
 capability, and what the live check proves and does not.
 
-The default description is the trigger: "Use when a suspected finding, such as a possible
+The description is the trigger: "Use when a suspected finding, such as a possible
 vulnerability or defect, needs to be packaged for independent manual review." The body is the
 book's procedure:
 
@@ -231,12 +235,12 @@ the document is `"partial": true, "partialReason": "cost_ceiling"` with only the
 finished, so `casesPassed` can equal `casesTotal` there. The studio checks `partial` before
 the cases (fixture `__fixtures__/eval-cost-abort.json`).
 
-| State             | Condition                                                                                                                                                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `established`     | Both cases scored 1: the Skill tool fired on the should-trigger request and not on the unrelated one. All generated files equal the plan.                                                                                                  |
-| `failed`          | The should-trigger case scored below 1, or the should-not-trigger case did (the gap names which), or a generated file differs from the plan (nothing is wrapped or run).                                                                   |
-| `blocked`         | Exit 2 (cost ceiling) or any exit of 3 or more, a partial document, or a case that scored below 1 because a run errored for another reason (for example auth). Stderr and the partial cases are kept.                                      |
-| `not-established` | No config entry, not built (a malformed marker block counts as missing), settings the spec refuses, Claude Code unavailable, or the result file missing, empty, unparsable, from another `schemaVersion`, or lacking one of the two cases. |
+| State             | Condition                                                                                                                                                                                                       |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `established`     | Both cases scored 1: the Skill tool fired on the should-trigger request and not on the unrelated one. All generated files equal the plan.                                                                       |
+| `failed`          | The should-trigger case scored below 1, or the should-not-trigger case did (the gap names which), or a generated file differs from the plan (nothing is wrapped or run).                                        |
+| `blocked`         | Exit 2 (cost ceiling) or any exit of 3 or more, a partial document, or a case that scored below 1 because a run errored for another reason (for example auth). Stderr and the partial cases are kept.           |
+| `not-established` | No config entry, not built (a malformed marker block counts as missing), Claude Code unavailable, or the result file missing, empty, unparsable, from another `schemaVersion`, or lacking one of the two cases. |
 
 Evidence under `.work/skills-eval/`: the scaffolded `plugin/` directory, `result.json` (the
 tool's own output, emptied before each run so an older result is never read), and

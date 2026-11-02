@@ -81,7 +81,10 @@ also formats Markdown. No new dependencies without a stated reason; everything i
   schema's caps must bound the whole answer well under that; built-in plugin hooks fire even
   with `--setting-sources ""`, so match generated hook names rather than counting hooks;
   `--restricted` confines file tools to `cwd` plus `--add-dir`, which is how a check running
-  from the studio folder still reads the repo.
+  from the studio folder still reads the repo; a `Stop` hook fires in `-p` mode (2.1.316), exit
+  2 continues the agent with stderr as the reason, the stream carries it as `hook_name: Stop`,
+  and an `Edit(<dir>/*)` permission lets `Write` create a file under `dontAsk`; Claude Code
+  cuts a skill's listing entry at 1,536 characters (`skillListingMaxDescChars`), not 150.
 - GitNexus facts (1.6.12): `analyze` only writes `.gitnexus/` into the directory it indexes,
   so the app indexes a `git clone --shared` of the repo; `--index-only` skips its CLAUDE.md,
   AGENTS.md and skills injection; `query -r` takes an absolute path; resolving the package

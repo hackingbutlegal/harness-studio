@@ -84,6 +84,9 @@ The marker block tells the agent to:
 - Update the thread's row in the index when it finishes.
 - Answer "what was tested" from the records and cite their paths.
 - Preserve only the atomic re-test, not every request.
+- Keep each index row to one line; detail belongs in the thread and its records.
+- Do not record what the repo already says (structure, code, history); record what was tested,
+  observed and left open, which a later session cannot derive.
 
 ## Live check
 

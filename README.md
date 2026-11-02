@@ -100,6 +100,14 @@ precisely preserved blocker counts as a good outcome. The app is target-agnostic
 target configs; [Using it with your own target](#using-it-with-your-own-target) shows how to
 write one.
 
+This is a different kind of check from a harness scorer that reads the files. A scorer can
+tell you that `CLAUDE.md` has a "Definition of Done" heading and that `init.sh` starts with
+`set -e`; it cannot tell you whether the agent obeys either. Harness Studio asks the running
+agent to do the thing and records what happened: a deny hook is established when a real
+`PreToolUse` call was refused, a skill when the Skill tool fired on the right request, memory
+when a fresh session's stream shows it reading the evidence file. Structure is cheap to fake
+and cheap to check; behavior is what the harness is for.
+
 ## Readiness outcomes
 
 Each readiness probe has a kind: `reach` (the app answers), `tool` (a needed tool works) or
@@ -239,19 +247,19 @@ the same facts are available without the app.
 
 ## Components
 
-| Component              | What its live check proves                                                                             | Details                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| Local Validation       | The app answers, a needed tool works, and a harmless operation travels the dependency chain            | [generated files](docs/generated-files.md)                          |
-| External Integrations  | A bounded GitHub request answers the stated question for this repo, identity first                     | [external-integrations](docs/components/external-integrations.md)   |
-| Operational Interfaces | Named recipes match what was approved, the status view agrees with `.work/`, safe ones run             | [operational-interfaces](docs/components/operational-interfaces.md) |
-| Context Management     | Each filter makes a noisy command's output smaller and still contains the answer                       | [context-management](docs/components/context-management.md)         |
-| Deterministic Tools    | A Semgrep rule passes its regression cases and scans every expected file                               | [deterministic-tools](docs/components/deterministic-tools.md)       |
-| Memory                 | A fresh headless agent answers "what was tested" from a thread's evidence file it read                 | [memory](docs/components/memory.md)                                 |
-| Hooks                  | The chosen hook fired in the stream and had its effect: a denied command, loaded context or a log line | [hooks](docs/components/hooks.md)                                   |
-| Telemetry              | Every tool call of a run has a redacted ledger line, and the run's model and cost are recorded         | [telemetry](docs/components/telemetry.md)                           |
-| Skills                 | `claude plugin eval` shows the skill triggers on the right request and not on an unrelated one         | [skills](docs/components/skills.md)                                 |
-| Model Routing          | Two governed runs stayed inside their task type's model band, read from the ledger                     | [model-routing](docs/components/model-routing.md)                   |
-| Security Boundaries    | A banned-trailer commit and an out-of-scope request were denied by the hook, and no commit landed      | [security-boundaries](docs/components/security-boundaries.md)       |
+| Component              | What its live check proves                                                                                          | Details                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Local Validation       | The app answers, a needed tool works, and a harmless operation travels the dependency chain                         | [generated files](docs/generated-files.md)                          |
+| External Integrations  | A bounded GitHub request answers the stated question for this repo, identity first                                  | [external-integrations](docs/components/external-integrations.md)   |
+| Operational Interfaces | Named recipes match what was approved, the status view agrees with `.work/`, safe ones run                          | [operational-interfaces](docs/components/operational-interfaces.md) |
+| Context Management     | Each filter makes a noisy command's output smaller and still contains the answer                                    | [context-management](docs/components/context-management.md)         |
+| Deterministic Tools    | A Semgrep rule passes its regression cases and scans every expected file                                            | [deterministic-tools](docs/components/deterministic-tools.md)       |
+| Memory                 | A fresh headless agent answers "what was tested" from a thread's evidence file it read                              | [memory](docs/components/memory.md)                                 |
+| Hooks                  | The chosen hook fired in the stream and had its effect: a denied command, loaded context, a log line or a held stop | [hooks](docs/components/hooks.md)                                   |
+| Telemetry              | Every tool call of a run has a redacted ledger line, and the run's model and cost are recorded                      | [telemetry](docs/components/telemetry.md)                           |
+| Skills                 | `claude plugin eval` shows the skill triggers on the right request and not on an unrelated one                      | [skills](docs/components/skills.md)                                 |
+| Model Routing          | Two governed runs stayed inside their task type's model band, read from the ledger                                  | [model-routing](docs/components/model-routing.md)                   |
+| Security Boundaries    | A banned-trailer commit and an out-of-scope request were denied by the hook, and no commit landed                   | [security-boundaries](docs/components/security-boundaries.md)       |
 
 Dependencies: Operational Interfaces rests on Local Validation; Telemetry on Hooks; Model
 Routing on Telemetry; Security Boundaries on Hooks and Local Validation. While a dependency is
@@ -462,7 +470,7 @@ replaced in place on later runs, plus its own files:
 | Memory                 | `threads/index.md`, `threads/thr-001/index.md`, `threads/thr-001/evidence/E-001.md`                |
 | Hooks                  | `scripts/hooks/<job>.sh` and one entry in `<hooksFile>`                                            |
 | Telemetry              | `scripts/hooks/ledger-append.sh`, `scripts/decision.sh`, `.work/telemetry/schema.md`, hook entries |
-| Skills                 | `.claude/skills/<name>/SKILL.md`                                                                   |
+| Skills                 | `.claude/skills/handoff-bundle/SKILL.md`                                                           |
 | Model Routing          | `.work/model-policy.json`                                                                          |
 | Security Boundaries    | `scripts/hooks/roe-deny.sh`, `scripts/hooks/roe-rules.json`, one `PreToolUse` entry                |
 

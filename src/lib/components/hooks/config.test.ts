@@ -5,7 +5,7 @@ import { EXAMPLE_CONFIG, hooksConfigSchema } from "@/lib/components/hooks/config
 describe("hooksConfigSchema", () => {
   test("accepts the example and each bare job", () => {
     expect(hooksConfigSchema.safeParse(EXAMPLE_CONFIG).success).toBe(true);
-    for (const job of ["control", "enrich", "observe"]) {
+    for (const job of ["control", "enrich", "observe", "handoff"]) {
       expect(hooksConfigSchema.safeParse({ job }).success).toBe(true);
     }
   });
@@ -25,6 +25,11 @@ describe("hooksConfigSchema", () => {
       expect(hooksConfigSchema.safeParse({ job: "enrich", contextFile }).success).toBe(false);
     },
   );
+
+  test("rejects a handoff directory outside the repo", () => {
+    expect(hooksConfigSchema.safeParse({ job: "handoff", handoffDir: "/tmp" }).success).toBe(false);
+    expect(hooksConfigSchema.safeParse({ job: "handoff", handoffDir: "notes" }).success).toBe(true);
+  });
 
   test("rejects a log file outside the repo", () => {
     expect(hooksConfigSchema.safeParse({ job: "observe", logFile: "../x.jsonl" }).success).toBe(

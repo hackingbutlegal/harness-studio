@@ -115,6 +115,48 @@ describe("fakeRunner hooks", () => {
   });
 });
 
+describe("fakeRunner Stop hooks", () => {
+  it("fires Stop once with stop_hook_active false when nothing blocks", async () => {
+    const run = fakeRunner({ toolCalls: [] });
+    const result = await run(request(command("Stop", "cat > stop.json")));
+    const payload = JSON.parse(await readFile(join(repo, "stop.json"), "utf8"));
+    expect(payload).toMatchObject({ hook_event_name: "Stop", stop_hook_active: false });
+    expect(result.hooks.filter((h) => h.event === "Stop")).toHaveLength(1);
+  });
+
+  it("continues after a Stop block: runs afterStopBlock calls, then fires Stop again as active", async () => {
+    const gate = `test -f handoff.md || { echo "write handoff.md" >&2; exit 2; }`;
+    const run = fakeRunner({
+      afterStopBlock: ({ reason }) => [
+        { name: "Write", input: { file_path: join(repo, "handoff.md"), content: reason } },
+      ],
+    });
+    const result = await run(request(command("Stop", gate)));
+    const stops = result.hooks.filter((h) => h.event === "Stop");
+    expect(stops.map((h) => h.exitCode)).toEqual([2, 0]);
+    expect(stops[0]?.stderr).toBe("write handoff.md\n");
+    expect(result.toolCalls.map((c) => c.name)).toEqual(["Write"]);
+    expect(result.toolResults[0]?.isError).toBe(false);
+    expect(await readFile(join(repo, "handoff.md"), "utf8")).toBe("write handoff.md\n");
+  });
+
+  it("does not continue a second time when the agent ignores the block", async () => {
+    const run = fakeRunner({ toolCalls: [] });
+    const result = await run(request(command("Stop", "exit 2")));
+    expect(result.hooks.filter((h) => h.event === "Stop").map((h) => h.exitCode)).toEqual([2, 2]);
+    expect(result.toolCalls).toEqual([]);
+  });
+
+  it("refuses a Write outside the run's directories", async () => {
+    const run = fakeRunner({
+      toolCalls: [{ name: "Write", input: { file_path: "/tmp/elsewhere.md", content: "x" } }],
+    });
+    const result = await run(request());
+    expect(result.toolResults[0]).toMatchObject({ isError: true });
+    expect(result.toolResults[0]?.content).toContain("outside the run's directories");
+  });
+});
+
 describe("fakeRunner results", () => {
   it("skips hooks when the script says so", async () => {
     const run = fakeRunner({ skipHooks: true, toolCalls: [{ name: "Bash", input: {} }] });

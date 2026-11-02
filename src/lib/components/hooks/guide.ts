@@ -1,6 +1,7 @@
 import {
   DEFAULT_CONTEXT_FILE,
   DEFAULT_DENY_PATTERNS,
+  DEFAULT_HANDOFF_DIR,
   DEFAULT_OBSERVE_LOG,
   DEFAULT_PROBE_COMMAND,
   EXAMPLE_CONFIG,
@@ -17,9 +18,10 @@ export function decisions(): readonly Decision[] {
       question: "Which one job should the hook do?",
       why:
         "A hook is deterministic where instructions are advice. Control denies a command, " +
-        "enrich loads context at session start, observe records every tool call. One job keeps " +
-        "the live check able to prove it.",
-      options: ["control", "enrich", "observe"],
+        "enrich loads context at session start, observe records every tool call, handoff holds " +
+        "a session open until it has written its handoff. One job keeps the live check able to " +
+        "prove it.",
+      options: ["control", "enrich", "observe", "handoff"],
       default: "control",
     },
     {
@@ -45,6 +47,14 @@ export function decisions(): readonly Decision[] {
       question: "Observe: where is the event log written?",
       why: "One JSON line per tool call. It can hold command details, so keep it out of git.",
       default: DEFAULT_OBSERVE_LOG,
+    },
+    {
+      question: "Handoff: which directory holds the per-session handoff files?",
+      why:
+        "The Stop hook blocks the first stop of a turn until <dir>/<session_id>.md exists, and " +
+        "the next session reads the newest file there before starting. One file per session " +
+        "means a check or a stray run never overwrites a real handoff.",
+      default: DEFAULT_HANDOFF_DIR,
     },
   ];
 }

@@ -260,13 +260,4 @@ describe("skills.evaluate: not-established", () => {
     expect(record.state).toBe("not-established");
     expect(record.gap).toContain('components["skills"]');
   });
-
-  test("settings that break the spec are refused, not run", async () => {
-    const cfg = cfgWith({ ...SETTINGS, description: "x".repeat(1025) });
-    const world = await makeWorld({}, cfgWith(SETTINGS));
-    const record = await skills.evaluate(evalCtx(world, cfg));
-    expect(record.state).toBe("not-established");
-    expect(record.gap).toContain("settings refused");
-    expect(evalCalls(world)).toHaveLength(0);
-  });
 });

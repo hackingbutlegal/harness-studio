@@ -49,11 +49,20 @@ export function runSettings(settings: Settings, allow: string): SettingsJson {
   return { ...mergeHooks({}, [wantedHook(settings)]), permissions: { allow: [allow] } };
 }
 
-/** Runs one governed Claude Code session for the check, from the studio folder. */
+/**
+ * Runs one governed Claude Code session for the check, from the studio folder.
+ *
+ * Args:
+ *   ctx: The evaluation context.
+ *   prompt: What the agent is asked to do.
+ *   settings: Inline settings: the hook entry and the permission the probe needs.
+ *   tools: Built-in tools the run may use; `Bash` alone when omitted.
+ */
 export function runProbe(
   ctx: EvalCtx,
   prompt: string,
   settings: SettingsJson,
+  tools: readonly string[] = ["Bash"],
 ): Promise<AgentRunResult> {
   const taskType = "harness-check";
   return ctx.agent.run({
@@ -63,7 +72,7 @@ export function runProbe(
     prompt,
     model: ctx.agent.modelFor(taskType),
     maxBudgetUsd: MAX_BUDGET_USD,
-    tools: ["Bash"],
+    tools,
     permissionMode: "dontAsk",
     settings,
     timeoutMs: RUN_TIMEOUT_MS,

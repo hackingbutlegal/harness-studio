@@ -1,17 +1,11 @@
 import { BadRequestError } from "@/lib/api/errors";
-import {
-  DEFAULT_MAX_COST_USD,
-  DEFAULT_SKILL_NAME,
-  EXAMPLE_CONFIG,
-} from "@/lib/components/skills/config";
+import { DEFAULT_MAX_COST_USD, EXAMPLE_CONFIG } from "@/lib/components/skills/config";
 import type { TargetConfig } from "@/lib/config/target-config";
 
 export const NAME = "skills";
 
-/** The component's config with defaults applied; `description` stays unset for the default. */
+/** The component's config with defaults applied. */
 export type Settings = {
-  name: string;
-  description: string | undefined;
   shouldTrigger: string;
   shouldNotTrigger: string;
   maxCostUsd: number;
@@ -30,8 +24,6 @@ export function readSettings(cfg: TargetConfig): Settings | undefined {
   const entry = cfg.components?.[NAME];
   if (entry === undefined) return undefined;
   return {
-    name: entry.name ?? DEFAULT_SKILL_NAME,
-    description: entry.description,
     shouldTrigger: entry.shouldTrigger,
     shouldNotTrigger: entry.shouldNotTrigger,
     maxCostUsd: entry.maxCostUsd ?? DEFAULT_MAX_COST_USD,
