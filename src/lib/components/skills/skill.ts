@@ -1,49 +1,19 @@
-import { BadRequestError } from "@/lib/api/errors";
-import { MAX_DESCRIPTION_CHARS, SKILL_NAME_PATTERN } from "@/lib/components/skills/config";
-import { NAME, type Settings } from "@/lib/components/skills/settings";
-
-const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/;
-const MARKER_PATTERN = /<!-- \/?harness-studio/;
+import { SKILL_NAME } from "@/lib/components/skills/config";
 
 /** Repo-relative path of the generated skill. */
-export function skillPath(settings: Pick<Settings, "name">): string {
-  return `.claude/skills/${settings.name}/SKILL.md`;
-}
+export const SKILL_PATH = `.claude/skills/${SKILL_NAME}/SKILL.md`;
 
-/** The description used when the config sets none: when to use the skill, not how it works. */
-export const DEFAULT_DESCRIPTION =
+/**
+ * The frontmatter description: when to use the skill, with the key use case first, because
+ * the description is all the agent reads before loading and Claude Code cuts a listing entry
+ * at `LISTING_ENTRY_CHARS`.
+ */
+export const DESCRIPTION =
   "Use when a suspected finding, such as a possible vulnerability or defect, needs to be " +
   "packaged for independent manual review. Collects the tested versions, source paths, " +
   "hypothesis, evidence for and against, assumptions and open questions into a handoff " +
   "bundle (handoff.md plus copies of the evidence in a tar.gz) that a human can inspect " +
   "without this session. Nothing is sent or published.";
-
-/**
- * Checks the frontmatter fields against the Agent Skills spec.
- *
- * Throws:
- *   BadRequestError naming the field, the value's problem and the fix.
- */
-export function validateFrontmatter(name: string, description: string): void {
-  if (!SKILL_NAME_PATTERN.test(name)) {
-    throw new BadRequestError(
-      `${NAME}: skill name ${JSON.stringify(name)} is invalid; use 1-64 lowercase letters, ` +
-        "digits or hyphens, not starting or ending with a hyphen",
-    );
-  }
-  if (description.trim() === "" || LINE_BREAK.test(description)) {
-    throw new BadRequestError(
-      `${NAME}: the description for skill "${name}" must be one non-empty line; ` +
-        "describe what the skill does and when to use it",
-    );
-  }
-  if (description.length > MAX_DESCRIPTION_CHARS) {
-    throw new BadRequestError(
-      `${NAME}: the description for skill "${name}" is ${description.length} characters; ` +
-        `the Agent Skills spec allows at most ${MAX_DESCRIPTION_CHARS}; shorten it`,
-    );
-  }
-}
 
 const PROCEDURE = [
   "# Handoff bundle",
@@ -110,40 +80,20 @@ const PROCEDURE = [
   "State plainly that nothing was sent or published and that a human judges and sends.",
 ].join("\n");
 
-/**
- * Renders the skill file: spec frontmatter and the handoff-bundle procedure.
- *
- * Throws:
- *   BadRequestError if the name or description breaks the Agent Skills spec.
- */
-export function skillMarkdown(settings: Settings): string {
-  const description = settings.description ?? DEFAULT_DESCRIPTION;
-  validateFrontmatter(settings.name, description);
-  return [
-    "---",
-    `name: ${settings.name}`,
-    `description: ${JSON.stringify(description)}`,
-    "---",
-    "",
-    PROCEDURE,
-    "",
-  ].join("\n");
+/** Renders the skill file: spec frontmatter and the handoff-bundle procedure. */
+export function skillMarkdown(): string {
+  const frontmatter = ["---", `name: ${SKILL_NAME}`, `description: ${JSON.stringify(DESCRIPTION)}`];
+  return [...frontmatter, "---", "", PROCEDURE, ""].join("\n");
 }
 
-/**
- * Builds the Skills section for the target's agent instruction file.
- *
- * Throws:
- *   BadRequestError if the skill name or description would put a marker in the section.
- */
-export function instructionBody(settings: Settings): string {
-  const description = settings.description ?? DEFAULT_DESCRIPTION;
-  const body = [
+/** Builds the Skills section for the target's agent instruction file. */
+export function instructionBody(): string {
+  return [
     "## Skills",
     "",
-    `Generated: \`${skillPath(settings)}\`, the skill \`${settings.name}\`.`,
+    `Generated: \`${SKILL_PATH}\`, the skill \`${SKILL_NAME}\`.`,
     "",
-    `- when it triggers: ${description}`,
+    `- when it triggers: ${DESCRIPTION}`,
     "- what it produces: `.work/handoff/<slug>/handoff.md`, copies of the cited evidence, and",
     "  `.work/handoff/<slug>.tar.gz`. It writes files only; nothing is sent or published, and a",
     "  human judges and sends.",
@@ -157,11 +107,4 @@ export function instructionBody(settings: Settings): string {
     "request it should not. It proves that the Skill tool fired on the first and not on the",
     "second in that run. It does not prove the procedure is followed or that a bundle is good.",
   ].join("\n");
-  if (MARKER_PATTERN.test(body)) {
-    throw new BadRequestError(
-      `${NAME}: the description for skill "${settings.name}" contains a harness-studio marker; ` +
-        "remove it so the generated marker block stays well-formed",
-    );
-  }
-  return body;
 }

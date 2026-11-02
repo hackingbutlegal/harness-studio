@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { BadRequestError } from "@/lib/api/errors";
+import { SKILL_NAME } from "@/lib/components/skills/config";
 import { buildPlan, missingParts } from "@/lib/components/skills/generate";
 import {
   caseLines,
@@ -17,7 +17,7 @@ import {
   RESULT_FILE,
   scaffoldFiles,
 } from "@/lib/components/skills/scaffold";
-import { skillPath } from "@/lib/components/skills/skill";
+import { SKILL_PATH } from "@/lib/components/skills/skill";
 import {
   missingConfigMessage,
   NAME,
@@ -168,19 +168,14 @@ function interpretRun(run: Run, text: string): Outcome {
   return verdictOutcome(judgeCases(result), result, runLines(run));
 }
 
-async function driftedPaths(ctx: EvalCtx): Promise<string[] | string> {
-  try {
-    const plan = await buildPlan(ctx);
-    return plan.changes.filter((c) => c.before !== c.after).map((c) => c.path);
-  } catch (error) {
-    if (error instanceof BadRequestError) return `settings refused: ${error.message}`;
-    throw error;
-  }
+async function driftedPaths(ctx: EvalCtx): Promise<string[]> {
+  const plan = await buildPlan(ctx);
+  return plan.changes.filter((c) => c.before !== c.after).map((c) => c.path);
 }
 
 async function summarize(ctx: EvalCtx, settings: Settings, run: Run, outcome: Outcome) {
   const summary = {
-    skill: settings.name,
+    skill: SKILL_NAME,
     state: outcome.state,
     argv: run.args,
     exitCode: run.result.code,
@@ -242,13 +237,12 @@ export async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
     );
   }
   const drift = await driftedPaths(ctx);
-  if (typeof drift === "string") return finish(ctx, notEstablished([drift], drift));
   if (drift.length > 0) return finish(ctx, drifted(drift));
   const availability = await ctx.agent.availability();
   if (!availability.available) {
     const reason = `Claude Code is unavailable: ${availability.reason ?? "no reason given"}`;
     return finish(ctx, notEstablished([reason], reason));
   }
-  const skill = (await ctx.readFile(skillPath(settings))) ?? "";
+  const skill = (await ctx.readFile(SKILL_PATH)) ?? "";
   return finish(ctx, await runEval(ctx, settings, skill));
 }

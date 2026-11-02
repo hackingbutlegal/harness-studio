@@ -1,4 +1,4 @@
-import { instructionBody, skillMarkdown, skillPath } from "@/lib/components/skills/skill";
+import { instructionBody, SKILL_PATH, skillMarkdown } from "@/lib/components/skills/skill";
 import { NAME, readSettings, requireSettings } from "@/lib/components/skills/settings";
 import type { GenCtx } from "@/lib/components/types";
 import { planChanges, type GenerationPlan } from "@/lib/generation/apply";
@@ -8,17 +8,16 @@ import { notConfigured } from "@/lib/components/not-configured";
 /** Builds the plan: the instruction block and the skill file. Writes nothing. */
 export async function buildPlan(ctx: GenCtx): Promise<GenerationPlan> {
   const { cfg, readFile } = ctx;
-  const settings = requireSettings(cfg);
+  requireSettings(cfg);
   const instructionPath = cfg.agentInstructionFile;
   const instructionBefore = await readFile(instructionPath);
-  const skill = skillPath(settings);
   return planChanges([
     {
       path: instructionPath,
       before: instructionBefore,
-      after: upsertMarkerBlock(instructionBefore ?? "", NAME, instructionBody(settings)),
+      after: upsertMarkerBlock(instructionBefore ?? "", NAME, instructionBody()),
     },
-    { path: skill, before: await readFile(skill), after: skillMarkdown(settings) },
+    { path: SKILL_PATH, before: await readFile(SKILL_PATH), after: skillMarkdown() },
   ]);
 }
 
@@ -38,15 +37,13 @@ function markerProblem(instruction: string | null): string | undefined {
  * Reads files only; never runs a process.
  */
 export async function missingParts(ctx: GenCtx): Promise<string[]> {
-  const settings = readSettings(ctx.cfg);
-  if (settings === undefined) {
+  if (readSettings(ctx.cfg) === undefined) {
     return [notConfigured(NAME)];
   }
   const parts: string[] = [];
   const instructionFile = ctx.cfg.agentInstructionFile;
   const problem = markerProblem(await ctx.readFile(instructionFile));
   if (problem !== undefined) parts.push(`${instructionFile} (${problem})`);
-  const skill = skillPath(settings);
-  if ((await ctx.readFile(skill)) === null) parts.push(skill);
+  if ((await ctx.readFile(SKILL_PATH)) === null) parts.push(SKILL_PATH);
   return parts;
 }

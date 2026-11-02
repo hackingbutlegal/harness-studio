@@ -1,3 +1,4 @@
+import { SKILL_NAME } from "@/lib/components/skills/config";
 import { NAME, type Settings } from "@/lib/components/skills/settings";
 
 export const EVAL_PLUGIN_NAME = "harness-studio-skills-eval";
@@ -19,8 +20,8 @@ function promptFile(request: string): string {
   );
 }
 
-function triggerGrader(skillName: string): string {
-  const pattern = `"skill"\\s*:\\s*"(?:[\\w-]+:)?${skillName}"`;
+function triggerGrader(): string {
+  const pattern = `"skill"\\s*:\\s*"(?:[\\w-]+:)?${SKILL_NAME}"`;
   return ["---", "type: tool_used", "tool: Skill", `input_match: '${pattern}'`, "---", ""].join(
     "\n",
   );
@@ -34,7 +35,7 @@ function neverGrader(): string {
  * The files of the throwaway plugin that wraps the generated skill, relative to `.work/`.
  *
  * Args:
- *   settings: The component settings; `name` must already be validated.
+ *   settings: The component settings.
  *   skillContent: The exact content of the repo's skill file.
  */
 export function scaffoldFiles(settings: Settings, skillContent: string): ScaffoldFile[] {
@@ -42,11 +43,11 @@ export function scaffoldFiles(settings: Settings, skillContent: string): Scaffol
   const manifest = `${JSON.stringify({ name: EVAL_PLUGIN_NAME, description: NAME }, null, 2)}\n`;
   return [
     { rel: `${root}/.claude-plugin/plugin.json`, content: manifest },
-    { rel: `${root}/skills/${settings.name}/SKILL.md`, content: skillContent },
+    { rel: `${root}/skills/${SKILL_NAME}/SKILL.md`, content: skillContent },
     { rel: `${root}/evals/${TRIGGER_CASE}/prompt.md`, content: promptFile(settings.shouldTrigger) },
     {
       rel: `${root}/evals/${TRIGGER_CASE}/graders/skill-used.md`,
-      content: triggerGrader(settings.name),
+      content: triggerGrader(),
     },
     {
       rel: `${root}/evals/${NO_TRIGGER_CASE}/prompt.md`,

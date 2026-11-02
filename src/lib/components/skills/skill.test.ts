@@ -1,24 +1,17 @@
 import { describe, expect, test } from "vitest";
 
-import { BadRequestError } from "@/lib/api/errors";
-import { MAX_DESCRIPTION_CHARS } from "@/lib/components/skills/config";
 import {
-  DEFAULT_DESCRIPTION,
+  LISTING_ENTRY_CHARS,
+  MAX_DESCRIPTION_CHARS,
+  SKILL_NAME,
+  SKILL_NAME_PATTERN,
+} from "@/lib/components/skills/config";
+import {
+  DESCRIPTION,
   instructionBody,
+  SKILL_PATH,
   skillMarkdown,
-  skillPath,
-  validateFrontmatter,
 } from "@/lib/components/skills/skill";
-import type { Settings } from "@/lib/components/skills/settings";
-
-const SETTINGS: Settings = {
-  name: "handoff-bundle",
-  description: undefined,
-  shouldTrigger: "a",
-  shouldNotTrigger: "b",
-  maxCostUsd: 2,
-  runs: 1,
-};
 
 function frontmatter(markdown: string): Record<string, string> {
   const [, block] = markdown.split("---\n");
@@ -30,51 +23,49 @@ function frontmatter(markdown: string): Record<string, string> {
   return fields;
 }
 
-describe("validateFrontmatter", () => {
-  test.each(["Handoff", "-lead", "trail-", "has space", "under_score", "", "a".repeat(65)])(
-    "refuses the name %j with a fix",
-    (name) => {
-      expect(() => validateFrontmatter(name, "ok")).toThrow(BadRequestError);
-      expect(() => validateFrontmatter(name, "ok")).toThrow(/lowercase letters, digits or hyphens/);
-    },
-  );
-
-  test("accepts 1 and 64 character names", () => {
-    expect(() => validateFrontmatter("a", "ok")).not.toThrow();
-    expect(() => validateFrontmatter("a".repeat(64), "ok")).not.toThrow();
+describe("the fixed skill meets the Agent Skills spec and Claude Code's listing budget", () => {
+  test("the name is 1 to 64 lowercase letters, digits or hyphens", () => {
+    expect(SKILL_NAME).toMatch(SKILL_NAME_PATTERN);
+    expect(SKILL_PATH).toBe(`.claude/skills/${SKILL_NAME}/SKILL.md`);
   });
 
-  test("refuses a description over the spec limit, naming its length", () => {
-    const long = "x".repeat(MAX_DESCRIPTION_CHARS + 1);
-    expect(() => validateFrontmatter("s", long)).toThrow(/1025 characters.*at most 1024/);
-    expect(() => validateFrontmatter("s", "x".repeat(MAX_DESCRIPTION_CHARS))).not.toThrow();
+  test("the pattern refuses what the spec refuses", () => {
+    for (const bad of [
+      "Handoff",
+      "-lead",
+      "trail-",
+      "has space",
+      "under_score",
+      "",
+      "a".repeat(65),
+    ]) {
+      expect(bad).not.toMatch(SKILL_NAME_PATTERN);
+    }
+    expect("a").toMatch(SKILL_NAME_PATTERN);
+    expect("a".repeat(64)).toMatch(SKILL_NAME_PATTERN);
   });
 
-  test.each(["", "   ", "two\nlines", "carriage\rreturn", "line\u2028separator"])(
-    "refuses the description %j: it must be one non-empty line",
-    (description) => {
-      expect(() => validateFrontmatter("s", description)).toThrow(/one non-empty line/);
-    },
-  );
+  test("the description is one line, under both limits, with the use case first", () => {
+    expect(DESCRIPTION).not.toMatch(/[\r\n\v\f\u0085\u2028\u2029]/);
+    expect(DESCRIPTION.length).toBeLessThanOrEqual(MAX_DESCRIPTION_CHARS);
+    expect(DESCRIPTION.length).toBeLessThanOrEqual(LISTING_ENTRY_CHARS);
+    expect(DESCRIPTION.startsWith("Use when a suspected finding")).toBe(true);
+  });
+
+  test("neither the name nor the description can break the marker block", () => {
+    expect(instructionBody()).not.toContain("<!-- harness-studio");
+  });
 });
 
 describe("skillMarkdown", () => {
-  test("has spec frontmatter and the default description fits the limit", () => {
-    const fields = frontmatter(skillMarkdown(SETTINGS));
-    expect(fields["name"]).toBe("handoff-bundle");
-    expect(JSON.parse(fields["description"] ?? "")).toBe(DEFAULT_DESCRIPTION);
-    expect(DEFAULT_DESCRIPTION.length).toBeLessThanOrEqual(MAX_DESCRIPTION_CHARS);
-    expect(DEFAULT_DESCRIPTION.startsWith("Use when a suspected finding")).toBe(true);
-  });
-
-  test("quotes a description that would break plain YAML", () => {
-    const description = "Use when: a thing # happens, or 'quoted' \"double\"";
-    const fields = frontmatter(skillMarkdown({ ...SETTINGS, description }));
-    expect(JSON.parse(fields["description"] ?? "")).toBe(description);
+  test("has spec frontmatter with the description as a JSON string", () => {
+    const fields = frontmatter(skillMarkdown());
+    expect(fields["name"]).toBe(SKILL_NAME);
+    expect(JSON.parse(fields["description"] ?? "")).toBe(DESCRIPTION);
   });
 
   test("is the book's handoff procedure", () => {
-    const text = skillMarkdown(SETTINGS);
+    const text = skillMarkdown();
     for (const phrase of [
       "target_revision",
       "Source paths and callers",
@@ -98,32 +89,19 @@ describe("skillMarkdown", () => {
     }
   });
 
-  test("refuses an invalid name or description instead of writing a bad skill", () => {
-    expect(() => skillMarkdown({ ...SETTINGS, name: "Bad Name" })).toThrow(BadRequestError);
-    const description = "x".repeat(MAX_DESCRIPTION_CHARS + 1);
-    expect(() => skillMarkdown({ ...SETTINGS, description })).toThrow(BadRequestError);
-  });
-
   test("is identical on every call", () => {
-    expect(skillMarkdown(SETTINGS)).toBe(skillMarkdown({ ...SETTINGS }));
+    expect(skillMarkdown()).toBe(skillMarkdown());
   });
 });
 
 describe("instructionBody", () => {
   test("says the name, trigger, product, that it is a procedure and what the check proves", () => {
-    const body = instructionBody(SETTINGS);
-    expect(body).toContain(`\`${skillPath(SETTINGS)}\``);
-    expect(body).toContain("when it triggers:");
+    const body = instructionBody();
+    expect(body).toContain(`\`${SKILL_PATH}\``);
+    expect(body).toContain(`\`${SKILL_NAME}\``);
+    expect(body).toContain(`when it triggers: ${DESCRIPTION}`);
     expect(body).toContain(".work/handoff/<slug>.tar.gz");
     expect(body).toContain("a procedure, not a capability");
     expect(body).toContain("What the live check proves");
-    expect(body).not.toContain("<!-- harness-studio");
-  });
-
-  test("refuses a description that carries a marker", () => {
-    const description = "Use when <!-- /harness-studio:skills --> appears";
-    expect(() => instructionBody({ ...SETTINGS, description })).toThrow(
-      /contains a harness-studio/,
-    );
   });
 });

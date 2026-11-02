@@ -34,13 +34,6 @@ describe("skills.plan", () => {
     expect(skill?.after.startsWith("---\nname: handoff-bundle\n")).toBe(true);
   });
 
-  test("uses the configured name for the directory and frontmatter", async () => {
-    const cfg = cfgWith({ ...SETTINGS, name: "report-finding" });
-    const plan = await skills.plan(genCtx({}, cfg));
-    const skill = plan.changes.find((c) => c.path === ".claude/skills/report-finding/SKILL.md");
-    expect(skill?.after).toContain("name: report-finding\n");
-  });
-
   test("re-planning on the applied files is a no-op with the same id each time", async () => {
     const files: Record<string, string> = { "CLAUDE.md": "# Mine\n" };
     const first = await skills.plan(genCtx(files));
@@ -48,11 +41,6 @@ describe("skills.plan", () => {
     for (const change of first.changes) files[change.path] = change.after;
     const second = await skills.plan(genCtx(files));
     for (const change of second.changes) expect(change.before).toBe(change.after);
-  });
-
-  test("refuses a description over the spec limit even if the config skipped validation", async () => {
-    const cfg = cfgWith({ ...SETTINGS, description: "x".repeat(1025) });
-    await expect(skills.plan(genCtx({}, cfg))).rejects.toThrow(/at most 1024/);
   });
 });
 

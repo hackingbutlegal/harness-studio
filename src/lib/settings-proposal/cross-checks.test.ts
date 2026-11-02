@@ -167,7 +167,7 @@ describe("warnings", () => {
     expect(
       await runCrossChecks(["threads-dir-outside-build"], { threadsDir: "threads" }, ioWith([])),
     ).toEqual([]);
-    const skills = { name: "handoff-bundle" };
+    const skills = {};
     expect(
       await runCrossChecks(["skill-dir-free"], skills, ioWith([".claude/skills/handoff-bundle"])),
     ).toHaveLength(1);

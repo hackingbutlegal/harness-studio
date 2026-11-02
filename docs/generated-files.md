@@ -58,7 +58,7 @@ The other components document their own files:
 [Hooks](components/hooks.md) (`scripts/hooks/<job>.sh` and the hooks file),
 [Telemetry](components/telemetry.md) (`scripts/hooks/ledger-append.sh`, `scripts/decision.sh`,
 `.work/telemetry/schema.md`),
-[Skills](components/skills.md) (`.claude/skills/<name>/SKILL.md`),
+[Skills](components/skills.md) (`.claude/skills/handoff-bundle/SKILL.md`),
 [Model Routing](components/model-routing.md) (`.work/model-policy.json`) and
 [Security Boundaries](components/security-boundaries.md) (`scripts/hooks/roe-deny.sh`,
 `scripts/hooks/roe-rules.json`). Every component adds a marker block to the instruction file,
