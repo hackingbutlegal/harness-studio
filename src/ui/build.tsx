@@ -14,6 +14,7 @@ import { needsSettings, withProposals } from "@/ui/build-proposals";
 import { DecisionList } from "@/ui/decisions";
 import { messageErrors, type JsonSchema } from "@/ui/schema-form";
 import { SchemaForm } from "@/ui/schema-form-fields";
+import { componentFromHash } from "@/ui/session-token";
 import { Skeleton } from "@/ui/skeleton";
 import { hasSavedSettings, withSettings } from "@/lib/config/component-settings";
 import { diffLineKind, parsePastedSettings } from "@/ui/settings";
@@ -439,8 +440,8 @@ function useBuildActions(view: BuildView, reloadView: () => void) {
 
 function useScrollToHash(view: BuildView) {
   useEffect(() => {
-    const component = window.location.hash.slice(1);
-    if (component === "") return;
+    const component = componentFromHash(window.location.hash);
+    if (component === null) return;
     document.getElementById(component)?.scrollIntoView();
   }, [view]);
 }

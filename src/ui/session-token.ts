@@ -15,6 +15,17 @@ export function tokenFromHash(hash: string): string | null {
   return token !== null && TOKEN_PATTERN.test(token) ? token : null;
 }
 
+/**
+ * Extracts the component id from a fragment such as `#settings`, for scrolling to a row.
+ *
+ * Returns:
+ *   The id, or null when the fragment is empty or is a `token=` link rather than an id.
+ */
+export function componentFromHash(hash: string): string | null {
+  const id = hash.startsWith("#") ? hash.slice(1) : hash;
+  return id === "" || id.startsWith("token=") ? null : id;
+}
+
 /** Returns true when `value` has the token's shape (64 lowercase hex characters). */
 export function isTokenShaped(value: string): boolean {
   return TOKEN_PATTERN.test(value);

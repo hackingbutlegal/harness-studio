@@ -29,11 +29,18 @@ export function TokenProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const fromHash = tokenFromHash(window.location.hash);
-    if (fromHash !== null) {
-      saveToken(fromHash);
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    }
     setTokenState(fromHash ?? loadToken());
+    if (fromHash === null) return;
+    saveToken(fromHash);
+    // Effects run children first, so this runs before the app router installs its patched
+    // `history.replaceState`. Stripping the fragment now leaves the router holding the old
+    // URL, and its next state update writes the fragment back. Deferring one task lets the
+    // patched call update the router's URL as well.
+    const timer = setTimeout(() => {
+      const { pathname, search } = window.location;
+      window.history.replaceState(window.history.state, "", pathname + search);
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {

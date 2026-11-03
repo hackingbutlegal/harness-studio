@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { isTokenShaped, tokenFromHash } from "@/ui/session-token";
+import { componentFromHash, isTokenShaped, tokenFromHash } from "@/ui/session-token";
 
 const TOKEN = "a".repeat(64);
 
@@ -23,5 +23,18 @@ describe("isTokenShaped", () => {
     expect(isTokenShaped(TOKEN)).toBe(true);
     expect(isTokenShaped(` ${TOKEN}`)).toBe(false);
     expect(isTokenShaped("g".repeat(64))).toBe(false);
+  });
+});
+
+describe("componentFromHash", () => {
+  test("returns the component id with or without the leading #", () => {
+    expect(componentFromHash("#settings")).toBe("settings");
+    expect(componentFromHash("settings")).toBe("settings");
+  });
+
+  test("ignores an empty fragment and a token link", () => {
+    expect(componentFromHash("")).toBeNull();
+    expect(componentFromHash("#")).toBeNull();
+    expect(componentFromHash(`#token=${TOKEN}`)).toBeNull();
   });
 });
