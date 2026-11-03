@@ -16,6 +16,8 @@ import type {
   AgentRunResult,
   AgentRunner,
   ClaudeAvailability,
+  PluginEvalRequest,
+  PluginEvalRunner,
   RunOutcome,
 } from "@/lib/agent/types";
 import { hooksProblem } from "@/lib/generation/hooks-file";
@@ -27,9 +29,10 @@ export const DEFAULT_TIMEOUT_MS = 180_000;
 /** After SIGTERM, how long the child gets before SIGKILL. */
 const KILL_GRACE_MS = 5000;
 const MAX_STDERR_CHARS = 20_000;
+const MAX_EXEC_OUTPUT_BYTES = 16 * 1024 * 1024;
 const SEMVER_PREFIX = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/;
 
-/** What `claude --version` (or any short command) produced. */
+/** What `claude --version` (or any command run to completion) produced. */
 export interface ExecOutput {
   /** Exit code, or null when the process did not exit normally. */
   exitCode: number | null;
@@ -41,19 +44,32 @@ export interface ExecOutput {
   timedOut: boolean;
 }
 
-/** Runs a command without a shell; resolves for every outcome, never rejects. */
+export interface ExecOptions {
+  /** Hard wall-clock limit; the child is killed when it passes. */
+  timeoutMs: number;
+  /** Working directory; the app's own when omitted. */
+  cwd?: string;
+}
+
+/** Runs a command without a shell to completion; resolves for every outcome, never rejects. */
 export type ExecFn = (
   command: string,
   args: readonly string[],
-  timeoutMs: number,
+  options: ExecOptions,
 ) => Promise<ExecOutput>;
 
-const execNoShell: ExecFn = (command, args, timeoutMs) =>
+const execNoShell: ExecFn = (command, args, options) =>
   new Promise((resolve) => {
     execFile(
       command,
       [...args],
-      { timeout: timeoutMs, encoding: "utf8" },
+      {
+        cwd: options.cwd,
+        timeout: options.timeoutMs,
+        killSignal: "SIGKILL",
+        maxBuffer: MAX_EXEC_OUTPUT_BYTES,
+        encoding: "utf8",
+      },
       (error, stdout, stderr) => {
         if (error === null) {
           resolve({ exitCode: 0, stdout, stderr, errorCode: null, timedOut: false });
@@ -96,7 +112,8 @@ function availabilityFrom(out: ExecOutput): ClaudeAvailability {
 
 /** Builds an availability check over an injected process boundary. */
 export function createClaudeAvailability(exec: ExecFn): () => Promise<ClaudeAvailability> {
-  return async () => availabilityFrom(await exec(CLAUDE_BIN, ["--version"], VERSION_TIMEOUT_MS));
+  return async () =>
+    availabilityFrom(await exec(CLAUDE_BIN, ["--version"], { timeoutMs: VERSION_TIMEOUT_MS }));
 }
 
 /** Reports whether `claude` is on `PATH` and which version answers. */
@@ -410,3 +427,68 @@ export function createClaudeRunner(spawnFn: SpawnFn): AgentRunner {
 
 /** Runs one headless Claude Code session. */
 export const claudeRunner: AgentRunner = createClaudeRunner(spawnNoShell);
+
+/**
+ * Builds the argv for one `claude plugin eval`. `--ablation none` keeps the Skill grader in
+ * the score: under `with-without`, graders marked with-only, including `tool_used: Skill`,
+ * become a plugin-fired indicator instead of part of the score.
+ *
+ * Args:
+ *   req: The eval request.
+ *
+ * Returns:
+ *   Arguments for `claude`, without the program name.
+ */
+export function buildPluginEvalArgv(req: PluginEvalRequest): string[] {
+  return [
+    "plugin",
+    "eval",
+    req.pluginDir,
+    "--json",
+    req.resultPath,
+    "--trust-plugin",
+    "--no-publish",
+    "--runs",
+    String(req.runs),
+    "--max-cost-usd",
+    String(req.maxCostUsd),
+    "--ablation",
+    "none",
+    "--model",
+    req.model,
+  ];
+}
+
+function refuseBadEval(req: PluginEvalRequest): void {
+  if (!Number.isInteger(req.runs) || req.runs < 1) {
+    throw new Error(`plugin eval: runs must be a positive integer, got ${req.runs}`);
+  }
+  if (!Number.isFinite(req.maxCostUsd) || req.maxCostUsd <= 0) {
+    throw new Error(`plugin eval: maxCostUsd must be a positive number, got ${req.maxCostUsd}`);
+  }
+  if (!Number.isFinite(req.timeoutMs) || req.timeoutMs <= 0) {
+    throw new Error(`plugin eval: timeoutMs must be a positive number, got ${req.timeoutMs}`);
+  }
+}
+
+/**
+ * Builds the plugin-eval runner over an injected process boundary.
+ *
+ * The runner throws for a non-positive `runs`, `maxCostUsd` or `timeoutMs` without spawning,
+ * else runs `claude` with `buildPluginEvalArgv(req)` in `req.cwd` and kills it on timeout.
+ *
+ * Args:
+ *   exec: Runs the command to completion; `node:child_process.execFile` without a shell by
+ *     default.
+ */
+export function createPluginEval(exec: ExecFn): PluginEvalRunner {
+  return async (req) => {
+    refuseBadEval(req);
+    const argv = buildPluginEvalArgv(req);
+    const out = await exec(CLAUDE_BIN, argv, { cwd: req.cwd, timeoutMs: req.timeoutMs });
+    return { argv, exitCode: out.exitCode, stderr: out.stderr, timedOut: out.timedOut };
+  };
+}
+
+/** Runs one `claude plugin eval` with the user's installed Claude Code. */
+export const claudePluginEval: PluginEvalRunner = createPluginEval(execNoShell);

@@ -1002,7 +1002,8 @@ input[type="radio"] {
 }
 
 .job__log > summary,
-.how > summary {
+.how > summary,
+.fold > summary {
   cursor: pointer;
   width: fit-content;
   font-size: var(--text-sm);
@@ -1011,7 +1012,8 @@ input[type="radio"] {
   color: var(--ink);
 }
 
-.job__log[open] > summary {
+.job__log[open] > summary,
+.fold[open] > summary {
   margin-bottom: var(--space-2);
 }
 

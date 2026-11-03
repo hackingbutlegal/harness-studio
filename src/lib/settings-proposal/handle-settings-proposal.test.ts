@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -210,6 +210,44 @@ describe("handleSettingsProposal", () => {
     expect(Object.keys(rec.errors)).toEqual(["/denyPatterns/0"]);
     expect(rec.settings).toEqual({ job: "control", denyPatterns: ["("] });
   });
+});
+
+describe("handleSettingsProposal cross-check paths", () => {
+  const cases = [
+    { kind: "an existing file", contextFile: "CLAUDE.md", ok: true },
+    { kind: "an existing directory", contextFile: "real-docs", ok: true },
+    { kind: "a file through a symlink inside the repo", contextFile: "docs/context.md", ok: true },
+    {
+      kind: "a file through a symlink leaving the repo",
+      contextFile: "away/context.md",
+      ok: false,
+    },
+    { kind: "a path under a regular file", contextFile: "a.ts/context.md", ok: false },
+    { kind: "a missing file", contextFile: "nope.md", ok: false },
+  ];
+
+  test.each(cases)(
+    "preserves the record when the enrich context file is $kind",
+    async ({ contextFile, ok }) => {
+      await writeFakeIndex(config());
+      await mkdir(join(repo, "real-docs"));
+      await writeFile(join(repo, "real-docs", "context.md"), "# ctx\n", "utf8");
+      await symlink("real-docs", join(repo, "docs"));
+      await mkdir(join(store, "outside"));
+      await writeFile(join(store, "outside", "context.md"), "# away\n", "utf8");
+      await symlink(join(store, "outside"), join(repo, "away"));
+      script = () => ({
+        structuredOutput: { ...GOOD_ENVELOPE, settings: { job: "enrich", contextFile } },
+      });
+      await propose(makeDeps().deps);
+      const rec = await record();
+      expect(rec.settings).toEqual({ job: "enrich", contextFile });
+      expect({ valid: rec.valid, errors: rec.errors }).toEqual({
+        valid: ok,
+        errors: ok ? {} : { "/contextFile": `${contextFile} does not exist in the repo` },
+      });
+    },
+  );
 });
 
 describe("handleSettingsProposal output handling", () => {

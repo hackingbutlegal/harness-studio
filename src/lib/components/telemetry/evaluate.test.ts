@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { createAgentHost, DEFAULT_POLICY, type AgentHost } from "@/lib/agent/policy";
-import { fakeHost, unavailableHost } from "@/lib/agent/fake-runner";
+import { fakeHost, noPluginEval, unavailableHost } from "@/lib/agent/fake-runner";
 import type { AgentRunRequest } from "@/lib/agent/types";
 import { telemetry } from "@/lib/components/telemetry";
 import { wantedHooks } from "@/lib/components/telemetry/generate";
@@ -123,6 +123,7 @@ describe("evaluate: not observed", () => {
       },
       async () => ({ available: true, version: "fake", reason: null }),
       DEFAULT_POLICY,
+      noPluginEval(),
     );
     const record = await telemetry.evaluate(evalCtx(repo, cfg, host));
     expect(record.state).toBe("not-established");

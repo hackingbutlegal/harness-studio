@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { FAKE_MODEL_IDS, fakeHost, fakeRunner, unavailableHost } from "@/lib/agent/fake-runner";
 import { PolicyRefusal } from "@/lib/agent/policy";
-import type { AgentRunRequest, SettingsJson } from "@/lib/agent/types";
+import type { AgentRunRequest, PluginEvalRequest, SettingsJson } from "@/lib/agent/types";
 
 let repo: string;
 
@@ -218,5 +218,30 @@ describe("hosts", () => {
       reason: "no claude here",
     });
     await expect(host.run(request())).rejects.toThrow("unavailable");
+  });
+
+  it("neither host runs a plugin eval unless the test scripts one", async () => {
+    const evalRequest: PluginEvalRequest = {
+      taskType: "harness-check",
+      pluginDir: join(repo, ".work/skills-eval/plugin"),
+      resultPath: join(repo, ".work/skills-eval/result.json"),
+      cwd: join(repo, ".work/skills-eval"),
+      runs: 1,
+      maxCostUsd: 0.5,
+      model: "haiku",
+      timeoutMs: 60_000,
+    };
+    await expect(fakeHost({}).pluginEval(evalRequest)).rejects.toThrow("without a scripted eval");
+    await expect(unavailableHost().pluginEval(evalRequest)).rejects.toThrow("unavailable");
+    const seen: PluginEvalRequest[] = [];
+    const scripted = fakeHost({}, [], async (req) => {
+      seen.push(req);
+      return { argv: [], exitCode: 0, stderr: "", timedOut: false };
+    });
+    await scripted.pluginEval(evalRequest);
+    await expect(async () =>
+      scripted.pluginEval({ ...evalRequest, model: "opus" }),
+    ).rejects.toThrow(PolicyRefusal);
+    expect(seen).toEqual([evalRequest]);
   });
 });

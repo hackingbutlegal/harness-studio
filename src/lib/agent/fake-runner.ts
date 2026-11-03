@@ -19,6 +19,7 @@ import type {
   AgentRunner,
   HookRun,
   PermissionDenial,
+  PluginEvalRunner,
   ToolCall,
   ToolResult,
 } from "@/lib/agent/types";
@@ -465,6 +466,15 @@ export function fakeRunner(script: ScriptFor, calls: AgentRunRequest[] = []): Ag
   };
 }
 
+/** A plugin-eval runner for tests that never expect one; reaching it is the failure. */
+export function noPluginEval(
+  reason = "plugin eval attempted without a scripted eval",
+): PluginEvalRunner {
+  return async () => {
+    throw new Error(reason);
+  };
+}
+
 /** An agent host for tests where Claude Code is absent: every check must report that. */
 export function unavailableHost(reason = "claude is not installed in this test"): AgentHost {
   return createAgentHost(
@@ -473,14 +483,23 @@ export function unavailableHost(reason = "claude is not installed in this test")
     },
     async () => ({ available: false, version: null, reason }),
     DEFAULT_POLICY,
+    noPluginEval("plugin eval attempted while Claude Code is unavailable"),
   );
 }
 
-/** An agent host over a scripted runner that reports Claude Code as available. */
-export function fakeHost(script: ScriptFor, calls: AgentRunRequest[] = []): AgentHost {
+/**
+ * An agent host over a scripted runner that reports Claude Code as available. The plugin
+ * eval refuses unless the test scripts one.
+ */
+export function fakeHost(
+  script: ScriptFor,
+  calls: AgentRunRequest[] = [],
+  pluginEval: PluginEvalRunner = noPluginEval(),
+): AgentHost {
   return createAgentHost(
     fakeRunner(script, calls),
     async () => ({ available: true, version: "fake", reason: null }),
     DEFAULT_POLICY,
+    pluginEval,
   );
 }

@@ -28,9 +28,20 @@ async function check(
   return { world, record };
 }
 
-function docWorld(doc: EvalDoc, code = 0) {
-  return { eval: { code, stderr: "", result: JSON.stringify(doc) } };
+function docWorld(doc: EvalDoc, exitCode = 0) {
+  return { eval: { exitCode, stderr: "", result: JSON.stringify(doc) } };
 }
+
+const EVAL_REQUEST = {
+  taskType: "harness-check",
+  pluginDir: "/repo_studio/.work/skills-eval/plugin",
+  resultPath: "/repo_studio/.work/skills-eval/result.json",
+  cwd: "/repo_studio/.work/skills-eval",
+  runs: 1,
+  maxCostUsd: 2,
+  model: "haiku",
+  timeoutMs: 600_000,
+};
 
 describe("skills.evaluate: observed", () => {
   test("established when the skill fired on the request and not on the unrelated one", async () => {
@@ -50,35 +61,25 @@ describe("skills.evaluate: observed", () => {
     expect(evalCalls(world)).toHaveLength(1);
   });
 
-  test("runs claude plugin eval on the scaffolded plugin with the policy's model", async () => {
+  test("asks the agent boundary for the eval of the scaffolded plugin with the policy's model", async () => {
+    const { world, record } = await check();
+    expect(evalCalls(world)).toEqual([EVAL_REQUEST]);
+    expect(record.observed[0]).toBe(
+      "claude plugin eval /repo_studio/.work/skills-eval/plugin --json " +
+        "/repo_studio/.work/skills-eval/result.json --trust-plugin --no-publish --runs 1 " +
+        "--max-cost-usd 2 --ablation none --model haiku",
+    );
+  });
+
+  test("never sends claude to the generic process runner", async () => {
     const { world } = await check();
-    const [call] = evalCalls(world);
-    expect(call?.args).toEqual([
-      "plugin",
-      "eval",
-      "/repo_studio/.work/skills-eval/plugin",
-      "--json",
-      "/repo_studio/.work/skills-eval/result.json",
-      "--trust-plugin",
-      "--no-publish",
-      "--runs",
-      "1",
-      "--max-cost-usd",
-      "2",
-      "--ablation",
-      "none",
-      "--model",
-      "haiku",
-    ]);
-    expect(call?.timeoutMs).toBe(600_000);
+    expect(world.calls.map((c) => c.cmd)).toEqual(["git"]);
   });
 
   test("passes the configured runs and cost ceiling", async () => {
     const cfg = cfgWith({ ...SETTINGS, runs: 3, maxCostUsd: 0.4 });
     const { world } = await check({}, true, cfg);
-    const args = evalCalls(world)[0]?.args ?? [];
-    expect(args[args.indexOf("--runs") + 1]).toBe("3");
-    expect(args[args.indexOf("--max-cost-usd") + 1]).toBe("0.4");
+    expect(evalCalls(world)[0]).toMatchObject({ runs: 3, maxCostUsd: 0.4 });
   });
 
   test("scaffolds an exact copy of the repo skill and writes the evidence files", async () => {
@@ -90,7 +91,12 @@ describe("skills.evaluate: observed", () => {
       SETTINGS.shouldTrigger,
     );
     const summary = JSON.parse(world.written["skills-eval/check.json"] ?? "{}");
-    expect(summary).toMatchObject({ skill: "handoff-bundle", state: "established", exitCode: 0 });
+    expect(summary).toMatchObject({
+      skill: "handoff-bundle",
+      state: "established",
+      exitCode: 0,
+      timedOut: false,
+    });
     expect(record.evidencePaths).toContain("/repo_studio/.work/skills-eval/result.json");
     expect(record.evidencePaths).toContain("/repo_studio/.work/skills-eval/check.json");
     expect(record.evidencePaths).toContain(
@@ -99,7 +105,7 @@ describe("skills.evaluate: observed", () => {
   });
 
   test("a stale result from an earlier run is not read when this run writes none", async () => {
-    const world = await makeWorld({ eval: { code: 0, stderr: "", result: undefined } });
+    const world = await makeWorld({ eval: { exitCode: 0, stderr: "", result: undefined } });
     world.written["skills-eval/result.json"] = JSON.stringify(passDoc());
     const record = await skills.evaluate(evalCtx(world));
     expect(record.state).toBe("not-established");
@@ -174,7 +180,7 @@ describe("skills.evaluate: blocked", () => {
   test("a cost-ceiling abort (exit 2) is blocked and keeps stderr and the partial cases", async () => {
     const stderr = "cost ceiling of 0.001 USD reached; stopping";
     const { record } = await check({
-      eval: { code: 2, stderr, result: JSON.stringify(costAbortDoc()) },
+      eval: { exitCode: 2, stderr, result: JSON.stringify(costAbortDoc()) },
     });
     expect(record.state).toBe("blocked");
     expect(record.interpreted[0]).toContain("cost ceiling (exit 2)");
@@ -190,16 +196,28 @@ describe("skills.evaluate: blocked", () => {
     expect(record.interpreted[0]).toContain("cost_ceiling");
   });
 
-  test("a result-less run is not-established on exit 1 and blocked on a timeout", async () => {
+  test("a result-less run is not-established on exit 1", async () => {
     const { record } = await check({
-      eval: { code: 1, stderr: "spawn claude ENOENT", result: undefined },
+      eval: { exitCode: 1, stderr: "spawn claude ENOENT", result: undefined },
     });
     expect(record.state).toBe("not-established");
-    const timeout = await check({
-      eval: { code: 124, stderr: "[runner] timed out", result: undefined },
-    });
-    expect(timeout.record.state).toBe("blocked");
-    expect(timeout.record.observed.join("\n")).toContain("[runner] timed out");
+    expect(record.observed).toContain("exit code 1");
+  });
+
+  test.each([
+    [
+      "a timeout",
+      { exitCode: null, timedOut: true },
+      "did not finish within 600s",
+      "killed after 600s",
+    ],
+    ["a signal", { exitCode: null }, "failed (without an exit code)", "no exit code"],
+    ["exit 3", { exitCode: 3 }, "failed (exit 3)", "exit code 3"],
+  ])("a result-less run that ended early (%s) is blocked", async (_label, ended, reason, line) => {
+    const { record } = await check({ eval: { stderr: "", result: undefined, ...ended } });
+    expect(record.state).toBe("blocked");
+    expect(record.interpreted[0]).toContain(reason);
+    expect(record.observed).toContain(line);
   });
 
   test("a run that errored for another reason is not blamed on the skill", async () => {
@@ -219,7 +237,7 @@ describe("skills.evaluate: not-established", () => {
     ["wrong shape", JSON.stringify({ schemaVersion: 1, cases: "none" })],
     ["a newer schema", JSON.stringify({ ...passDoc(), schemaVersion: 2 })],
   ])("an unusable result file (%s)", async (_label, result) => {
-    const { record } = await check({ eval: { code: 0, stderr: "", result } });
+    const { record } = await check({ eval: { exitCode: 0, stderr: "", result } });
     expect(record.state).toBe("not-established");
     expect(record.interpreted[0]).toContain("no usable eval result");
     expect(record.limit).toContain("nothing is claimed");

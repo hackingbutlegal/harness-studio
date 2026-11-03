@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import type { ComponentView, TargetView } from "@/lib/api/views";
 import type { PlanResult } from "@/lib/api/handlers";
+import { buttonClass } from "@/ui/accent";
 import { api, errorText } from "@/ui/api";
 import type { EnvelopeNotes } from "@/lib/settings-proposal/envelope";
 import { proposalStatus, proposalText } from "@/ui/proposal-text";
@@ -227,7 +228,7 @@ export function GenerateTab({
       <div className="actions">
         <button
           type="button"
-          className="button"
+          className={buttonClass(plan === null)}
           onClick={preview}
           disabled={token === null || !hasSettings}
         >

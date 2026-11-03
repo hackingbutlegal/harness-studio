@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { noPluginEval } from "@/lib/agent/fake-runner";
 import { BadRequestError, NotFoundError } from "@/lib/api/errors";
 import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
 import { assertNoSymlinkParts, ensureRepoDir } from "@/lib/api/repo-fs";
@@ -150,6 +151,7 @@ function fakeDeps(): HandlerDeps {
     agentRunner: async () => {
       throw new Error("no agent runs expected");
     },
+    pluginEval: noPluginEval("no plugin evals expected"),
     claudeAvailability: async () => ({ available: false, version: null, reason: "test" }),
     now: () => new Date("2026-10-27T12:00:00.000Z"),
   };
@@ -320,6 +322,24 @@ describe("production writeConfig: repoPath", () => {
     await expect(res).rejects.toThrow(BadRequestError);
     await expect(res).rejects.toThrow("move it aside");
   });
+
+  test.each([
+    { name: "a symlink to a directory", target: "outside" },
+    { name: "a dangling symlink", target: "nowhere" },
+  ])(
+    "$name at the studio path is a bad request; nothing lands at its target",
+    async ({ target }) => {
+      const linkTarget = join(workRoot, target);
+      await mkdir(join(workRoot, "outside"));
+      await rm(join(workRoot, "t_studio"), { recursive: true });
+      await symlink(linkTarget, join(workRoot, "t_studio"));
+      const res = confirm(cfgFor("t"));
+      await expect(res).rejects.toThrow(BadRequestError);
+      await expect(res).rejects.toThrow(/t_studio.*symlink/);
+      await expect(stat(join(linkTarget, ".work"))).rejects.toThrow();
+      await expect(stat(join(store(), ".harness-studio"))).rejects.toThrow();
+    },
+  );
 
   test("a repo that is not a git checkout confirms and creates the studio folder", async () => {
     await rm(join(workRoot, "t_studio"), { recursive: true });

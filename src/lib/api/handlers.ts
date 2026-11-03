@@ -24,9 +24,14 @@ import {
 } from "@/lib/api/repo-fs";
 import { genContext } from "@/lib/api/gen-context";
 import { composeHandle } from "@/lib/adapters/compose-adapter";
-import { claudeAvailability, claudeRunner } from "@/lib/agent/claude-runner";
+import { claudeAvailability, claudePluginEval, claudeRunner } from "@/lib/agent/claude-runner";
 import { createAgentHost, policyFromConfig } from "@/lib/agent/policy";
-import { MODEL_ALIASES, type AgentRunner, type ClaudeAvailability } from "@/lib/agent/types";
+import {
+  MODEL_ALIASES,
+  type AgentRunner,
+  type ClaudeAvailability,
+  type PluginEvalRunner,
+} from "@/lib/agent/types";
 import { getAdapter } from "@/lib/adapters/registry";
 import { listRepoDir } from "@/lib/baseline/list-dir";
 import { BASELINE_ACTIONS, runBaseline, type BaselineResult } from "@/lib/baseline/run";
@@ -100,6 +105,8 @@ export interface HandlerDeps {
   jobs: { startJob: typeof startJob; getJob: typeof getJob };
   /** Runs the user's local Claude Code headlessly; tests inject a scripted double. */
   agentRunner: AgentRunner;
+  /** Runs `claude plugin eval` with the user's local Claude Code; tests inject a double. */
+  pluginEval: PluginEvalRunner;
   claudeAvailability: () => Promise<ClaudeAvailability>;
   now: () => Date;
 }
@@ -219,7 +226,12 @@ export function evalContext(deps: HandlerDeps, cfg: TargetConfig): EvalCtx {
       await deps.writeRepoFile(studioPath, path, content);
       return join(studioPath, path);
     },
-    agent: createAgentHost(deps.agentRunner, deps.claudeAvailability, policyFromConfig(cfg)),
+    agent: createAgentHost(
+      deps.agentRunner,
+      deps.claudeAvailability,
+      policyFromConfig(cfg),
+      deps.pluginEval,
+    ),
     now: deps.now,
   };
 }
@@ -537,6 +549,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     removeRunRecord: (targetId) => removeRunRecord(targetId, storeRoot),
     jobs: { startJob, getJob },
     agentRunner: claudeRunner,
+    pluginEval: claudePluginEval,
     claudeAvailability,
     now: () => new Date(),
   };

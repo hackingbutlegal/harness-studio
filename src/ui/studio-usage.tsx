@@ -121,7 +121,7 @@ function ModeSwitch({ config, onSaved }: { config: TargetConfig; onSaved: () => 
         </select>
         <button
           type="button"
-          className="button"
+          className="button button--quiet"
           onClick={form.save}
           disabled={form.token === null || form.saving || form.chosen === config.usage}
         >

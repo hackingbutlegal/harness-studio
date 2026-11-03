@@ -7,14 +7,17 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   buildArgv,
+  buildPluginEvalArgv,
   createClaudeAvailability,
   createClaudeRunner,
+  createPluginEval,
   type ChildLike,
+  type ExecOptions,
   type ExecOutput,
   type SpawnFn,
 } from "@/lib/agent/claude-runner";
 import { SMOKE_STRUCTURED_STREAM } from "@/lib/agent/claude-runner.fixtures";
-import type { AgentRunRequest } from "@/lib/agent/types";
+import type { AgentRunRequest, PluginEvalRequest } from "@/lib/agent/types";
 
 let workDir: string;
 
@@ -121,12 +124,20 @@ describe("buildArgv", () => {
   });
 });
 
+const EXEC_OK: ExecOutput = {
+  exitCode: 0,
+  stdout: "",
+  stderr: "",
+  errorCode: null,
+  timedOut: false,
+};
+
 describe("createClaudeAvailability", () => {
   const exec = (out: Partial<ExecOutput>) => {
-    const calls: string[][] = [];
-    const check = createClaudeAvailability(async (command, args) => {
-      calls.push([command, ...args]);
-      return { exitCode: 0, stdout: "", stderr: "", errorCode: null, timedOut: false, ...out };
+    const calls: { argv: string[]; options: ExecOptions }[] = [];
+    const check = createClaudeAvailability(async (command, args, options) => {
+      calls.push({ argv: [command, ...args], options });
+      return { ...EXEC_OK, ...out };
     });
     return { check, calls };
   };
@@ -134,7 +145,7 @@ describe("createClaudeAvailability", () => {
   it("reports the semver from claude --version", async () => {
     const { check, calls } = exec({ stdout: "2.1.312 (Claude Code)\n" });
     expect(await check()).toEqual({ available: true, version: "2.1.312", reason: null });
-    expect(calls).toEqual([["claude", "--version"]]);
+    expect(calls).toEqual([{ argv: ["claude", "--version"], options: { timeoutMs: 10_000 } }]);
   });
 
   it("names a missing binary", async () => {
@@ -374,5 +385,101 @@ describe("createClaudeRunner interruptions and refusals", () => {
     const { spawnFn, spawned } = fakeSpawn(() => undefined);
     await expect(createClaudeRunner(spawnFn)(request(overrides))).rejects.toThrow(message);
     expect(spawned).toHaveLength(0);
+  });
+});
+
+function evalRequest(overrides: Partial<PluginEvalRequest> = {}): PluginEvalRequest {
+  return {
+    taskType: "harness-check",
+    pluginDir: "/studio/.work/skills-eval/plugin",
+    resultPath: "/studio/.work/skills-eval/result.json",
+    cwd: "/studio/.work/skills-eval",
+    runs: 2,
+    maxCostUsd: 0.5,
+    model: "haiku",
+    timeoutMs: 600_000,
+    ...overrides,
+  };
+}
+
+const EVAL_ARGV = [
+  "plugin",
+  "eval",
+  "/studio/.work/skills-eval/plugin",
+  "--json",
+  "/studio/.work/skills-eval/result.json",
+  "--trust-plugin",
+  "--no-publish",
+  "--runs",
+  "2",
+  "--max-cost-usd",
+  "0.5",
+  "--ablation",
+  "none",
+  "--model",
+  "haiku",
+];
+
+describe("createPluginEval", () => {
+  type ExecCall = { command: string; args: string[]; options: ExecOptions };
+  const exec = (out: Partial<ExecOutput>) => {
+    const calls: ExecCall[] = [];
+    const pluginEval = createPluginEval(async (command, args, options) => {
+      calls.push({ command, args: [...args], options });
+      return { ...EXEC_OK, ...out };
+    });
+    return { pluginEval, calls };
+  };
+
+  it("builds the documented argv with ablation none and the cost ceiling", () => {
+    expect(buildPluginEvalArgv(evalRequest())).toEqual(EVAL_ARGV);
+    const argv = buildPluginEvalArgv(evalRequest({ runs: 1, maxCostUsd: 2, model: "sonnet" }));
+    expect(argv[argv.indexOf("--runs") + 1]).toBe("1");
+    expect(argv[argv.indexOf("--max-cost-usd") + 1]).toBe("2");
+    expect(argv[argv.indexOf("--model") + 1]).toBe("sonnet");
+  });
+
+  it("runs claude plugin eval in the request's cwd under its timeout and reports the exit", async () => {
+    const { pluginEval, calls } = exec({ exitCode: 2, stderr: "cost ceiling reached\n" });
+    expect(await pluginEval(evalRequest())).toEqual({
+      argv: EVAL_ARGV,
+      exitCode: 2,
+      stderr: "cost ceiling reached\n",
+      timedOut: false,
+    });
+    expect(calls).toEqual([
+      {
+        command: "claude",
+        args: EVAL_ARGV,
+        options: { cwd: "/studio/.work/skills-eval", timeoutMs: 600_000 },
+      },
+    ]);
+  });
+
+  it("reports a timeout and a missing binary as the process boundary saw them", async () => {
+    const timeout = exec({ exitCode: null, timedOut: true });
+    expect(await timeout.pluginEval(evalRequest())).toMatchObject({
+      exitCode: null,
+      timedOut: true,
+    });
+    const missing = exec({ exitCode: null, errorCode: "ENOENT", stderr: "spawn claude ENOENT" });
+    expect(await missing.pluginEval(evalRequest())).toMatchObject({
+      exitCode: null,
+      stderr: "spawn claude ENOENT",
+      timedOut: false,
+    });
+  });
+
+  it.each([
+    [{ runs: 0 }, "runs must be a positive integer"],
+    [{ runs: 1.5 }, "runs must be a positive integer"],
+    [{ maxCostUsd: 0 }, "maxCostUsd must be a positive number"],
+    [{ maxCostUsd: Number.NaN }, "maxCostUsd must be a positive number"],
+    [{ timeoutMs: 0 }, "timeoutMs must be a positive number"],
+    [{ timeoutMs: Number.POSITIVE_INFINITY }, "timeoutMs must be a positive number"],
+  ])("throws for a bad eval request %o without running", async (overrides, message) => {
+    const { pluginEval, calls } = exec({});
+    await expect(pluginEval(evalRequest(overrides))).rejects.toThrow(message);
+    expect(calls).toHaveLength(0);
   });
 });

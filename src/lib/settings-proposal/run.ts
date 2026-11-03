@@ -72,7 +72,12 @@ export async function runSettingsProposal(
       reason: `Claude Code is unavailable: ${availability.reason ?? "unknown reason"}`,
     };
   }
-  const host = createAgentHost(deps.agentRunner, deps.claudeAvailability, policyFromConfig(cfg));
+  const host = createAgentHost(
+    deps.agentRunner,
+    deps.claudeAvailability,
+    policyFromConfig(cfg),
+    deps.pluginEval,
+  );
   const model = modelFor(host.policy, APP_TASK_TYPES.settingsProposal);
   await deps.ensureRepoDir(cfg.studioPath, ".work/jobs");
   const holder = { id: "" };

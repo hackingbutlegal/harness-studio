@@ -122,7 +122,12 @@ export async function runBaseline(
   if (!availability.available) {
     return refuse(cfg, `Claude Code is unavailable: ${availability.reason ?? "unknown reason"}`);
   }
-  const host = createAgentHost(deps.agentRunner, deps.claudeAvailability, policyFromConfig(cfg));
+  const host = createAgentHost(
+    deps.agentRunner,
+    deps.claudeAvailability,
+    policyFromConfig(cfg),
+    deps.pluginEval,
+  );
   const fn =
     req.action === "capture"
       ? captureFn(deps, cfg, host, req)

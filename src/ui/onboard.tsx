@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { decisions as localValidationDecisions } from "@/lib/components/local-validation/guide";
 import { studioPathFor, type UsageMode } from "@/lib/config/studio";
 import type { DraftConfig } from "@/lib/onboarding/detect";
+import { buttonClass } from "@/ui/accent";
 import { api, errorText } from "@/ui/api";
 import { DecisionList } from "@/ui/decisions";
 import { draftToConfig, readinessExample, storedIdIn, withStudio } from "@/ui/draft";
@@ -89,8 +90,10 @@ function TaskField({ task, onChange }: { task: string; onChange: (task: string) 
           </li>
         ))}
       </ul>
-      <h3>What you will decide</h3>
-      <DecisionList decisions={localValidationDecisions()} compact />
+      <details className="fold">
+        <summary>What you will decide</summary>
+        <DecisionList decisions={localValidationDecisions()} compact />
+      </details>
     </div>
   );
 }
@@ -194,6 +197,54 @@ function missingForSave(
   return missing;
 }
 
+/**
+ * The full config JSON and the readiness example, folded until the person opens them. Saving
+ * needs neither, so they stay out of the way; a JSON problem or a taken id holds the fold open
+ * so the thing to fix is on screen.
+ */
+export function OtherSettings({
+  text,
+  problem,
+  mustShow,
+  example,
+  onChange,
+}: {
+  text: string;
+  problem: string | null;
+  mustShow: boolean;
+  example: unknown;
+  onChange: (text: string) => void;
+}) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <details
+      className="fold"
+      open={opened || mustShow}
+      onToggle={(event) => setOpened(event.currentTarget.open)}
+    >
+      <summary>Other settings to save</summary>
+      <div className="field">
+        <label htmlFor="draft-config">Everything that will be saved, as JSON</label>
+        <textarea
+          id="draft-config"
+          className="textarea"
+          value={text}
+          onChange={(event) => onChange(event.target.value)}
+          spellCheck={false}
+          aria-invalid={problem !== null}
+        />
+        {problem !== null && <p className="notice notice--error">{problem}</p>}
+        <p className="hint">
+          You can save without readiness probes. Local Validation stays "not established" until it
+          has three: reach (the app answers), tool (a needed tool works) and normal-operation (a
+          harmless request that travels the dependency chain). Example:
+        </p>
+        <pre className="file">{JSON.stringify(example, null, 2)}</pre>
+      </div>
+    </details>
+  );
+}
+
 function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }) {
   const { token } = useToken();
   const router = useRouter();
@@ -227,22 +278,13 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
       <DraftNotes draft={draft} storedId={storedId} />
       <RunMethodFields draft={draft} form={form} onChange={setForm} />
       <UsageChoice studioPath={studioPathFor(repoPath)} usage={usage} onChange={setUsage} />
-      <label htmlFor="draft-config">Other settings to save</label>
-      <textarea
-        id="draft-config"
-        className="textarea"
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        spellCheck={false}
-        aria-invalid={jsonProblem !== null}
+      <OtherSettings
+        text={text}
+        problem={jsonProblem}
+        mustShow={jsonProblem !== null || storedId !== undefined}
+        example={readinessExample(draft)}
+        onChange={setText}
       />
-      {jsonProblem !== null && <p className="notice notice--error">{jsonProblem}</p>}
-      <p className="hint">
-        You can save without readiness probes. Local Validation stays "not established" until it has
-        three: reach (the app answers), tool (a needed tool works) and normal-operation (a harmless
-        request that travels the dependency chain). Example:
-      </p>
-      <pre className="file">{JSON.stringify(readinessExample(draft), null, 2)}</pre>
       {error !== null && <p className="notice notice--error">{error}</p>}
       <div className="actions">
         <button
@@ -310,7 +352,11 @@ export function Onboard() {
             placeholder="/Users/you/code/app"
             size={48}
           />
-          <button type="submit" className="button" disabled={repoPath.trim() === ""}>
+          <button
+            type="submit"
+            className={buttonClass(draft === null)}
+            disabled={repoPath.trim() === ""}
+          >
             Detect settings
           </button>
         </div>

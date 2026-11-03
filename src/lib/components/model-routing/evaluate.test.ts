@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { fakeHost, fakeRunner, unavailableHost } from "@/lib/agent/fake-runner";
+import { fakeHost, fakeRunner, noPluginEval, unavailableHost } from "@/lib/agent/fake-runner";
 import {
   createAgentHost,
   DEFAULT_POLICY,
@@ -53,6 +53,7 @@ function hostWith(
     runner,
     async () => ({ available: true, version: "fake", reason: null }),
     policy,
+    noPluginEval(),
   );
 }
 

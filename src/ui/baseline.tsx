@@ -139,7 +139,7 @@ function CaptureControls({ view, busy, start }: Controls) {
       />
       <button
         type="button"
-        className="button"
+        className="button button--quiet"
         disabled={blocked || model === undefined}
         onClick={() => model && start((t) => api.captureBaseline(t, id, model, Number(budget)))}
       >
