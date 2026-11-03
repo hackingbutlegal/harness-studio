@@ -12,7 +12,7 @@ import { BaselineSheet } from "@/ui/baseline";
 import { CodeGraphControls, CodeGraphMeta } from "@/ui/code-graph";
 import { LabControls } from "@/ui/lab";
 import { shortGap } from "@/ui/gap-text";
-import { nothingCheckedYet } from "@/ui/next-action";
+import { nextAction } from "@/ui/next-action";
 import { shortTime } from "@/ui/settings";
 import { Skeleton } from "@/ui/skeleton";
 import { StateMark, stateLabel } from "@/ui/state-mark";
@@ -48,7 +48,16 @@ function BuildPrompt({ view }: { view: TargetView }) {
 
 function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
   const top = summary.topGap;
-  if (nothingCheckedYet(summary)) {
+  const action = nextAction(view.summary);
+  if (action === "build") {
+    return (
+      <section className="fix-first" aria-label="Top gap">
+        <p className="fix-first__lead">Nothing built yet.</p>
+        <BuildPrompt view={view} />
+      </section>
+    );
+  }
+  if (action === "evaluate") {
     return (
       <section className="fix-first" aria-label="Top gap">
         <p className="fix-first__lead">Nothing checked yet.</p>
@@ -303,7 +312,11 @@ export function Dashboard({ targetId }: { targetId: string }) {
         <h2 id="components-heading">Components</h2>
         <Tally summary={summary} />
         <Register summary={summary} view={view.data} targetId={targetId} />
-        <EvaluateAll targetId={targetId} next={nothingCheckedYet(summary)} onDone={reload} />
+        <EvaluateAll
+          targetId={targetId}
+          next={nextAction(summary) === "evaluate"}
+          onDone={reload}
+        />
       </section>
       <LabControls targetId={targetId} />
       <StudioUsageSheet
