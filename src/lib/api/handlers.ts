@@ -159,7 +159,12 @@ const baselineBody = z.object({
   maxBudgetUsd: z.number().positive().optional(),
 });
 const codeGraphBody = z.object({ targetId });
-const autoBuildBody = z.object({ targetId, model: z.enum(MODEL_ALIASES).optional() });
+/** `components` are checked by `runAutoBuild`, which refuses an unknown or unrecommended name. */
+const autoBuildBody = z.object({
+  targetId,
+  model: z.enum(MODEL_ALIASES).optional(),
+  components: z.array(nonEmpty).min(1).optional(),
+});
 
 function unauthorized(auth: AuthResult): Refused | undefined {
   return auth.ok ? undefined : { refused: "unauthorized", reason: auth.reason };
@@ -406,8 +411,8 @@ async function applyStored(
  *     `runCodeGraphIndex`.
  *   `handleSettingsProposal` (run tier): `{ targetId, component }` starts a job that asks
  *     Claude Code to propose that component's settings, see `runSettingsProposal`.
- *   `handleAutoBuild` (run tier): `{ targetId, model? }` starts the automated build, see
- *     `runAutoBuild`.
+ *   `handleAutoBuild` (run tier): `{ targetId, model?, components? }` starts the automated
+ *     build, limited to `components` when given, see `runAutoBuild`.
  *   Every handler throws a `BadRequestError` naming the route on an invalid body.
  */
 export function createHandlers(deps: HandlerDeps) {
@@ -504,8 +509,8 @@ export function createHandlers(deps: HandlerDeps) {
     async handleAutoBuild(body: unknown, auth: AuthResult): Promise<AutoBuildResult> {
       const refusal = unauthorized(auth);
       if (refusal !== undefined) return refusal;
-      const { targetId, model } = parseBody(autoBuildBody, body, "auto-build");
-      return runAutoBuild(deps, await configFor(deps, targetId), { model });
+      const { targetId, ...req } = parseBody(autoBuildBody, body, "auto-build");
+      return runAutoBuild(deps, await configFor(deps, targetId), req);
     },
   };
 }

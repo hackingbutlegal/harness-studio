@@ -32,6 +32,8 @@ export interface AutoBuildRun {
   model: ModelAlias;
   maxBudgetUsd: number;
   jobId: () => string;
+  /** Only these components, already checked as recommended; every recommended one when absent. */
+  components?: readonly ComponentName[];
 }
 
 type Tally = {
@@ -42,10 +44,19 @@ type Tally = {
   costUsd: number;
 };
 
-/** Recommended components (not `no`) that have a settings schema, in build order. */
+/**
+ * Recommended components (not `no`) that have a settings schema, in build order.
+ *
+ * Args:
+ *   only: Limits both lists to these components; every component when absent.
+ *
+ * Returns:
+ *   `names` to propose, and `skipped`: one `Title: reason` line per component not recommended.
+ */
 export async function plannedComponents(
   deps: HandlerDeps,
   cfg: TargetConfig,
+  only?: readonly ComponentName[],
 ): Promise<{ names: ComponentName[]; skipped: string[] }> {
   const ctx = genContext(deps, cfg);
   const built = new Set<string>();
@@ -54,7 +65,10 @@ export async function plannedComponents(
   }
   const names: ComponentName[] = [];
   const skipped: string[] = [];
-  for (const rec of recommend(cfg, built)) {
+  const recs = recommend(cfg, built).filter(
+    (rec) => only === undefined || only.includes(rec.component),
+  );
+  for (const rec of recs) {
     if (rec.include === "no") skipped.push(`${rec.title}: ${rec.because}`);
     else if (componentConfigSchema(rec.component) !== undefined) names.push(rec.component);
   }
@@ -158,13 +172,14 @@ async function proposeAndSave(
   step: Step,
 ): Promise<TargetConfig> {
   const { name, run, emit, tally } = step;
+  const { model, maxBudgetUsd, jobId } = run;
   const component = getComponent(name);
   const configured = configuredSummary(cfg, name);
   const record = await proposeOnce(
     deps,
     cfg,
     host,
-    { component, ...run, ...(configured === undefined ? {} : { configured }) },
+    { component, model, maxBudgetUsd, jobId, ...(configured === undefined ? {} : { configured }) },
     { emit, signal: step.signal },
   );
   tally.costUsd += record.run.cost_usd ?? 0;
@@ -211,10 +226,17 @@ async function indexGraph(deps: HandlerDeps, cfg: TargetConfig, emit: Emit): Pro
   }
 }
 
+/** The job's first log line: model, budget, and the components when the run is limited. */
+function startLine(run: AutoBuildRun): string {
+  const line = `automated build with ${run.model}, budget $${run.maxBudgetUsd} per component`;
+  return run.components === undefined ? line : `${line}, components: ${run.components.join(", ")}`;
+}
+
 /**
  * Builds the automated build job. Settings already saved are kept; a proposal that fails
  * validation is left for the Build page; the files of every component with settings are
- * planned together and written at the end. Cancelling stops before the next component.
+ * planned together and written at the end. With `run.components`, only those components are
+ * proposed, saved and written. Cancelling stops before the next component.
  */
 export function autoBuildJob(
   deps: HandlerDeps,
@@ -223,9 +245,9 @@ export function autoBuildJob(
   run: AutoBuildRun,
 ): JobFn {
   return async (emit, signal) => {
-    emit(`automated build with ${run.model}, budget $${run.maxBudgetUsd} per component`);
+    emit(startLine(run));
     await indexGraph(deps, start, emit);
-    const { names, skipped } = await plannedComponents(deps, start);
+    const { names, skipped } = await plannedComponents(deps, start, run.components);
     for (const line of skipped) emit(`skipped ${line}`);
     const tally: Tally = { saved: [], kept: [], left: [], skipped, costUsd: 0 };
     let cfg = start;

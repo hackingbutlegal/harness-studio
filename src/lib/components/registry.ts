@@ -42,7 +42,8 @@ const COMPONENTS: Record<ComponentName, Component> = {
   "security-boundaries": securityBoundaries,
 };
 
-function isComponentName(name: string): name is ComponentName {
+/** Whether `name` is a registered component name. */
+export function isComponentName(name: string): name is ComponentName {
   return (COMPONENT_NAMES as readonly string[]).includes(name);
 }
 

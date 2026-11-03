@@ -9,6 +9,7 @@ import {
   createHandlers,
   createProductionDeps,
   evalContext,
+  recordResult,
   type HandlerDeps,
 } from "@/lib/api/handlers";
 import {
@@ -22,11 +23,12 @@ import {
 } from "@/lib/api/views";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import { recommend } from "@/lib/build/recommend";
-import { COMPONENT_NAMES, getComponent } from "@/lib/components/registry";
+import { COMPONENT_NAMES, getComponent, type ComponentName } from "@/lib/components/registry";
 import type { Component } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner, type Runner } from "@/lib/evidence/git";
-import { fakeRunner } from "@/lib/agent/fake-runner";
+import type { ComponentState } from "@/lib/evidence/record";
+import { fakeRunner, noPluginEval } from "@/lib/agent/fake-runner";
 import { waitForJob } from "@/lib/jobs/job-runner";
 
 const OK = { ok: true } as const;
@@ -249,6 +251,123 @@ describe("evaluateAll", () => {
   test("refuses an invalid body and an unknown target", async () => {
     await expect(evaluateAll(deps, {})).rejects.toThrow(BadRequestError);
     await expect(evaluateAll(deps, { targetId: "nope" })).rejects.toThrow(NotFoundError);
+  });
+});
+
+const EARLIER = "2026-10-01T09:00:00.000Z";
+const NOW = "2026-10-27T12:00:00.000Z";
+const LV = "local-validation";
+const OI = "operational-interfaces";
+
+/** Onboards with Operational Interfaces settings, then writes it and Local Validation. */
+async function onboardAndBuildPair(): Promise<TargetConfig> {
+  const handlers = createHandlers(deps);
+  const listing = { name: "listing", command: "ls -la", description: "List the repo root" };
+  const confirm = { ...config(), components: { [OI]: { commands: [listing] } } };
+  const stored = await handlers.handleConfirm({ confirm }, OK);
+  if ("refused" in stored) throw new Error(stored.reason);
+  const plan = await handlers.handleBuildPlan({ targetId: "demo", components: [LV, OI] }, OK);
+  if ("refused" in plan) throw new Error(plan.reason);
+  const applied = await handlers.handleBuildApply({ targetId: "demo", planId: plan.id }, OK);
+  if ("refused" in applied) throw new Error(applied.reason);
+  return stored.stored;
+}
+
+/** Records a result for `name` the way the app does, dated before the run under test. */
+async function seed(cfg: TargetConfig, name: ComponentName, state: ComponentState) {
+  const record = { ...plantedRecord(), component: name, state, ranAt: EARLIER };
+  await recordResult(deps, cfg, getComponent(name), record);
+}
+
+/** `deps` with no agent, logging each result written by component, in write order. */
+function logging(): { deps: HandlerDeps; written: string[] } {
+  const written: string[] = [];
+  const logged: HandlerDeps = {
+    ...deps,
+    agentRunner: async () => {
+      throw new Error("no agent runs expected");
+    },
+    pluginEval: noPluginEval("no plugin evals expected"),
+    claudeAvailability: async () => ({ available: false, version: null, reason: "test" }),
+    writeResult: async (workDir, record) => {
+      written.push(record.component);
+      return deps.writeResult(workDir, record);
+    },
+  };
+  return { deps: logged, written };
+}
+
+function rowOf(report: { rows: { component: string; ranAt: string | null }[] }, name: string) {
+  return report.rows.find((row) => row.component === name);
+}
+
+describe("evaluateAll with only: unresolved", () => {
+  test("keeps an established row untouched, lists it in skipped and runs the rest", async () => {
+    const cfg = await onboardAndBuildPair();
+    await seed(cfg, LV, "established");
+    await seed(cfg, OI, "failed");
+    const lvBefore = await readFile(resultPath(), "utf8");
+    const run = logging();
+    const report = await evaluateAll(run.deps, { targetId: "demo", only: "unresolved" });
+    expect(run.written).toEqual([OI]);
+    expect(report.skipped).toEqual([LV]);
+    expect(rowOf(report, LV)).toMatchObject({ state: "established", ranAt: EARLIER });
+    expect(rowOf(report, OI)?.ranAt).toBe(NOW);
+    expect(await readFile(resultPath(), "utf8")).toBe(lvBefore);
+    const md = await readFile(report.reportPath, "utf8");
+    expect(md).toContain(`not_rerun: ${LV} (last ran ${EARLIER})`);
+    expect((await targetView(deps, "demo")).components[0]?.result?.state).toBe("established");
+  });
+
+  test("re-runs an established dependent after its dependency, in dependency order", async () => {
+    const cfg = await onboardAndBuildPair();
+    await seed(cfg, LV, "failed");
+    await seed(cfg, OI, "established");
+    const run = logging();
+    const report = await evaluateAll(run.deps, { targetId: "demo", only: "unresolved" });
+    expect(run.written).toEqual([LV, OI]);
+    expect(report.skipped).toEqual([]);
+    expect(report.rows.map((row) => row.component)).toEqual([...COMPONENT_NAMES]);
+    expect(rowOf(report, OI)?.ranAt).toBe(NOW);
+    expect(await readFile(report.reportPath, "utf8")).not.toContain("not_rerun");
+  });
+
+  test("runs a component whose stored result the app did not write", async () => {
+    const cfg = await onboardAndBuildPair();
+    await seed(cfg, OI, "not-needed");
+    await writeFile(resultPath(), JSON.stringify({ ...plantedRecord(), state: "established" }));
+    const run = logging();
+    const report = await evaluateAll(run.deps, { targetId: "demo", only: "unresolved" });
+    expect(run.written).toEqual([LV, OI]);
+    expect(report.skipped).toEqual([]);
+  });
+
+  test("keeps a not-needed row, and leaves unbuilt components out of skipped", async () => {
+    const cfg = await onboardAndBuildPair();
+    await seed(cfg, LV, "established");
+    await seed(cfg, OI, "not-needed");
+    const run = logging();
+    const report = await evaluateAll(run.deps, { targetId: "demo", only: "unresolved" });
+    expect(run.written).toEqual([]);
+    expect(report.skipped).toEqual([LV, OI]);
+    expect(report.rows.filter((row) => !row.built).every((row) => row.ranAt === null)).toBe(true);
+  });
+
+  test("without only, every built component runs and nothing is skipped", async () => {
+    const cfg = await onboardAndBuildPair();
+    await seed(cfg, LV, "established");
+    await seed(cfg, OI, "established");
+    const run = logging();
+    const report = await evaluateAll(run.deps, { targetId: "demo" });
+    expect(run.written).toEqual([LV, OI]);
+    expect(report.skipped).toEqual([]);
+    expect([rowOf(report, LV)?.ranAt, rowOf(report, OI)?.ranAt]).toEqual([NOW, NOW]);
+  });
+
+  test("refuses an only other than unresolved", async () => {
+    await onboardAndBuildPair();
+    const body = { targetId: "demo", only: "failed" };
+    await expect(evaluateAll(deps, body)).rejects.toThrow(BadRequestError);
   });
 });
 
