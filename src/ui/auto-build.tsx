@@ -34,11 +34,11 @@ function useAutoBuild(targetId: string, onSettled: () => void) {
     setLine((current) => (current === null ? null : current.replace(/ running$/, " finished")));
     onSettled();
   });
-  const start = (model: ModelAlias) => {
+  const start = (model: ModelAlias, components?: string[]) => {
     if (token === null) return;
     setBusy(true);
     setLine(null);
-    api.autoBuild(token, targetId, model).then(
+    api.autoBuild(token, targetId, model, components).then(
       (result) => {
         if ("refused" in result) {
           setLine(`Refused: ${result.reason}`);
@@ -187,11 +187,14 @@ function RunCard({
   run,
   model,
   setModel,
+  only,
 }: {
   view: TargetView;
   run: ReturnType<typeof useAutoBuild>;
   model: ModelAlias;
   setModel: (model: ModelAlias) => void;
+  /** The components to rebuild, or null for every recommended one. */
+  only: string[] | null;
 }) {
   const blocked = run.token === null || run.busy || !view.claude.available;
   const built = run.follow.state === "done";
@@ -217,9 +220,13 @@ function RunCard({
           type="button"
           className={buttonClass(!built)}
           disabled={blocked}
-          onClick={() => run.start(model)}
+          onClick={() => run.start(model, only ?? undefined)}
         >
-          {run.busy ? "Building" : "Build the harness with Claude"}
+          {run.busy
+            ? "Building"
+            : only === null
+              ? "Build the harness with Claude"
+              : "Rebuild with Claude"}
         </button>
       </div>
       <p className="hint">
@@ -242,12 +249,28 @@ function RunCard({
   );
 }
 
+/** The `?components=a,b` of the page URL: the subset to rebuild, or null for every component. */
+function componentsFromSearch(search: string): string[] | null {
+  const raw = new URLSearchParams(search).get("components");
+  if (raw === null) return null;
+  const names = raw
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+  return names.length === 0 ? null : names;
+}
+
 function AutoBuildBody({ view, reload }: { view: TargetView; reload: () => void }) {
   const run = useAutoBuild(view.config.id, reload);
   const [model, setModel] = useState<ModelAlias>(view.autoBuild.defaultModel);
+  const [only] = useState(() =>
+    typeof window === "undefined" ? null : componentsFromSearch(window.location.search),
+  );
   const fetchBuild = useCallback(() => api.buildView(view.config.id), [view.config.id]);
   const [build] = useLoad(fetchBuild);
-  const planned = build.status === "ready" ? plannedSteps(build.data.components) : [];
+  const allPlanned = build.status === "ready" ? plannedSteps(build.data.components) : [];
+  const planned =
+    only === null ? allPlanned : allPlanned.filter((step) => only.includes(step.component));
   const id = encodeURIComponent(view.config.id);
   return (
     <>
@@ -255,13 +278,16 @@ function AutoBuildBody({ view, reload }: { view: TargetView; reload: () => void 
         <Link href={`/targets/${id}`} className="crumb">
           {view.config.label}
         </Link>
-        <h1>Build the harness with Claude</h1>
+        <h1>{only === null ? "Build the harness with Claude" : "Rebuild with Claude"}</h1>
         <p className="lead">
-          Proposes settings for every recommended component, saves what validates, and writes the
-          files to the studio folder. The repo is only read.
+          {only === null
+            ? "Proposes settings for every recommended component, saves what validates, and " +
+              "writes the files to the studio folder. The repo is only read."
+            : `Proposes new settings for ${planned.map((s) => s.title).join(", ") || only.join(", ")} ` +
+              "only, saves what validates, and writes their files. Everything else is left as it is."}
         </p>
       </section>
-      <RunCard view={view} run={run} model={model} setModel={setModel} />
+      <RunCard view={view} run={run} model={model} setModel={setModel} only={only} />
       {run.started && <StageCard run={run} planned={planned} id={id} />}
     </>
   );

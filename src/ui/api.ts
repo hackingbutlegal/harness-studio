@@ -105,8 +105,12 @@ export const api = {
     post<ApplyResult>("/api/build/apply", { targetId, planId }, token),
   evaluate: (token: string, targetId: string, component: string) =>
     post<EvaluateResult>("/api/evaluate", { targetId, component }, token),
-  evaluateAll: (token: string, targetId: string) =>
-    post<EvaluateAllResult>("/api/evaluate-all", { targetId }, token),
+  evaluateAll: (token: string, targetId: string, only?: "unresolved") =>
+    post<EvaluateAllResult>(
+      "/api/evaluate-all",
+      { targetId, ...(only === undefined ? {} : { only }) },
+      token,
+    ),
   lab: (token: string, targetId: string, action: LabAction) =>
     post<LabResult>("/api/lab", { targetId, action }, token),
   captureBaseline: (token: string, targetId: string, model: ModelAlias, maxBudgetUsd: number) =>
@@ -117,8 +121,12 @@ export const api = {
     ),
   compareBaseline: (token: string, targetId: string) =>
     post<BaselineResult>("/api/baseline", { targetId, action: "compare" }, token),
-  autoBuild: (token: string, targetId: string, model: ModelAlias) =>
-    post<AutoBuildResult>("/api/auto-build", { targetId, model }, token),
+  autoBuild: (token: string, targetId: string, model: ModelAlias, components?: string[]) =>
+    post<AutoBuildResult>(
+      "/api/auto-build",
+      { targetId, model, ...(components === undefined ? {} : { components }) },
+      token,
+    ),
   proposeSettings: (token: string, targetId: string, component: string) =>
     post<SettingsProposalResult>("/api/settings-proposal", { targetId, component }, token),
   proposalPrompt: (id: string, component: string) =>

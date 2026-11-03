@@ -1,9 +1,30 @@
 import { describe, expect, test } from "vitest";
 
 import type { SummaryRow } from "@/lib/report/summary";
-import { nextAction, nothingCheckedYet } from "@/ui/next-action";
+import { nextAction, nothingCheckedYet, unresolvedComponents } from "@/ui/next-action";
 
 const row = (ranAt: string | null) => ({ ranAt }) as SummaryRow;
+
+describe("unresolvedComponents", () => {
+  const stateRow = (component: string, state: SummaryRow["state"], built = true) =>
+    ({ component, state, built }) as SummaryRow;
+
+  test("lists built components that are failed, blocked or not established, in order", () => {
+    const rows = [
+      stateRow("a", "established"),
+      stateRow("b", "failed"),
+      stateRow("c", "blocked"),
+      stateRow("d", "not-established"),
+      stateRow("e", "not-needed"),
+      stateRow("f", "failed", false),
+    ];
+    expect(unresolvedComponents(rows)).toEqual(["b", "c", "d"]);
+  });
+
+  test("is empty when every built component is established", () => {
+    expect(unresolvedComponents([stateRow("a", "established")])).toEqual([]);
+  });
+});
 
 describe("nothingCheckedYet", () => {
   test("is true when no row has a check time", () => {

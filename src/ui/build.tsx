@@ -259,6 +259,35 @@ function BuildRow({
   );
 }
 
+/** After a write: how many files landed where, with the paths behind a fold. */
+function WrittenNote({
+  result,
+  studioPath,
+  targetId,
+}: {
+  result: string[];
+  studioPath: string;
+  targetId: string;
+}) {
+  return (
+    <div className="field">
+      <p>
+        Wrote {result.length} {result.length === 1 ? "file" : "files"} under{" "}
+        <code className="mono">{studioPath}</code>; the repo is unchanged.{" "}
+        <Link href={`/targets/${encodeURIComponent(targetId)}`}>Open the dashboard</Link>
+      </p>
+      <details className="fold">
+        <summary>Files written</summary>
+        <ul className="list-plain mono">
+          {result.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
 function PlanReview({
   targetId,
   studioPath,
@@ -316,17 +345,7 @@ function PlanReview({
         </div>
       )}
       {result !== null && (
-        <div className="field">
-          <p className="hint">
-            Paths are relative to <code className="mono">{studioPath}</code>; the repo is unchanged.
-          </p>
-          <ul className="list-plain mono">
-            {result.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-          <Link href={`/targets/${encodeURIComponent(targetId)}`}>Open the dashboard</Link>
-        </div>
+        <WrittenNote result={result} studioPath={studioPath} targetId={targetId} />
       )}
     </section>
   );
