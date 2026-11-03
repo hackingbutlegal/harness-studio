@@ -60,16 +60,14 @@ function CommandLine({ command, label }: { command: string; label: string }) {
     }
   };
   return (
-    <div className="field">
-      <pre className="file" aria-label={label}>
+    <div className="actions">
+      <code className="mono" aria-label={label}>
         {command}
-      </pre>
-      <div className="actions">
-        <button type="button" className="button button--quiet" onClick={copy}>
-          Copy command
-        </button>
-        {note !== null && <span className="hint">{note}</span>}
-      </div>
+      </code>
+      <button type="button" className="button button--quiet" onClick={copy}>
+        Copy command
+      </button>
+      {note !== null && <span className="hint">{note}</span>}
     </div>
   );
 }

@@ -206,9 +206,8 @@ export function BaselineSheet({ view, onSettled }: { view: TargetView; onSettled
     <section className="sheet" aria-labelledby="baseline-heading">
       <h2 id="baseline-heading">Baseline</h2>
       <p className="hint">
-        One broad, read-only survey of the repo with no harness loaded, kept under .work/baseline/.
-        Compare re-runs the same survey with the studio folder&apos;s hooks loaded and records what
-        differed.
+        One read-only survey of the repo with no harness loaded; Compare re-runs it with the studio
+        folder&apos;s hooks and records what differed.
       </p>
       <ClaudeLine claude={view.claude} />
       {baseline === null ? <p>No baseline captured yet.</p> : <BaselineCard record={baseline} />}

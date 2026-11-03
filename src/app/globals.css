@@ -1334,7 +1334,7 @@ input[type="radio"] {
 }
 
 .build-row {
-  padding: var(--space-4) 0;
+  padding: var(--space-3) 0;
   border-bottom: 1px solid var(--rule);
   display: grid;
   gap: var(--space-4);
@@ -1348,12 +1348,12 @@ input[type="radio"] {
 .build-row__head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
 }
 
-.build-row__head > input[type="checkbox"] {
-  margin-top: var(--space-1);
+.build-row__chip {
+  margin-left: auto;
 }
 
 .build-row__number {
@@ -1364,18 +1364,11 @@ input[type="radio"] {
 }
 
 .build-row__summary {
-  flex: 1 1 20rem;
-  display: grid;
-  gap: var(--space-1);
+  flex: 1 1 12rem;
 }
 
 .build-row__summary > strong {
   font-weight: 500;
-}
-
-.build-row__summary > p {
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
 }
 
 .build-row__body {
