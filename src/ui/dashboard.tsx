@@ -6,11 +6,13 @@ import { useCallback, useState } from "react";
 import type { EvaluateAllResult, TargetView } from "@/lib/api/views";
 import { COMPONENT_STATES } from "@/lib/evidence/states";
 import type { Summary, SummaryRow } from "@/lib/report/summary";
+import { buttonClass } from "@/ui/accent";
 import { api, errorText } from "@/ui/api";
 import { BaselineSheet } from "@/ui/baseline";
 import { CodeGraphControls, CodeGraphMeta } from "@/ui/code-graph";
 import { LabControls } from "@/ui/lab";
 import { shortGap } from "@/ui/gap-text";
+import { nextAction } from "@/ui/next-action";
 import { shortTime } from "@/ui/settings";
 import { Skeleton } from "@/ui/skeleton";
 import { StateMark, stateLabel } from "@/ui/state-mark";
@@ -46,6 +48,26 @@ function BuildPrompt({ view }: { view: TargetView }) {
 
 function FixFirst({ summary, view }: { summary: Summary; view: TargetView }) {
   const top = summary.topGap;
+  const action = nextAction(view.summary);
+  if (action === "build") {
+    return (
+      <section className="fix-first" aria-label="Top gap">
+        <p className="fix-first__lead">Nothing built yet.</p>
+        <BuildPrompt view={view} />
+      </section>
+    );
+  }
+  if (action === "evaluate") {
+    return (
+      <section className="fix-first" aria-label="Top gap">
+        <p className="fix-first__lead">Nothing checked yet.</p>
+        <p className="fix-first__gap">
+          Press Evaluate all below to run the live check of every built component.
+        </p>
+        <BuildPrompt view={view} />
+      </section>
+    );
+  }
   if (top === null) {
     return (
       <section className="fix-first" aria-label="Top gap">
@@ -166,7 +188,7 @@ function Register({
           <tr>
             <th scope="col">Component</th>
             <th scope="col">State</th>
-            <th scope="col">Gap</th>
+            <th scope="col">What the check saw</th>
             <th scope="col">Last check</th>
           </tr>
         </thead>
@@ -181,11 +203,23 @@ function Register({
           ))}
         </tbody>
       </table>
+      <p className="hint">
+        What the check saw: the check&apos;s own words for why it did not report established. A dash
+        means it did.
+      </p>
     </div>
   );
 }
 
-function EvaluateAll({ targetId, onDone }: { targetId: string; onDone: () => void }) {
+function EvaluateAll({
+  targetId,
+  next,
+  onDone,
+}: {
+  targetId: string;
+  next: boolean;
+  onDone: () => void;
+}) {
   const { token } = useToken();
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<EvaluateAllResult | string | null>(null);
@@ -204,7 +238,12 @@ function EvaluateAll({ targetId, onDone }: { targetId: string; onDone: () => voi
   return (
     <div className="field">
       <div className="actions">
-        <button type="button" className="button" disabled={token === null || running} onClick={run}>
+        <button
+          type="button"
+          className={buttonClass(next)}
+          disabled={token === null || running}
+          onClick={run}
+        >
           {running ? "Running every built check" : "Evaluate all"}
         </button>
         <span className="hint">
@@ -267,16 +306,24 @@ export function Dashboard({ targetId }: { targetId: string }) {
   return (
     <>
       <TargetHeader view={view.data} onSettled={reload} />
-      <StudioUsageSheet config={view.data.config} onSaved={reload} />
+      <BaselineSheet view={view.data} onSettled={reload} />
       <FixFirst summary={summary} view={view.data} />
       <section className="sheet" aria-labelledby="components-heading">
         <h2 id="components-heading">Components</h2>
         <Tally summary={summary} />
         <Register summary={summary} view={view.data} targetId={targetId} />
-        <EvaluateAll targetId={targetId} onDone={reload} />
+        <EvaluateAll
+          targetId={targetId}
+          next={nextAction(summary) === "evaluate"}
+          onDone={reload}
+        />
       </section>
-      <BaselineSheet view={view.data} onSettled={reload} />
       <LabControls targetId={targetId} />
+      <StudioUsageSheet
+        config={view.data.config}
+        folded={summary.build.built === 0}
+        onSaved={reload}
+      />
     </>
   );
 }
