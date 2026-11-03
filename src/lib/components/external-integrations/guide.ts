@@ -35,6 +35,13 @@ export function decisions(): readonly Decision[] {
       why: "A fact fetched last week is not current. The record carries its retrieval time.",
       default: `${DEFAULT_STALE_AFTER_HOURS} hours`,
     },
+    {
+      question: "Does reading the repo need your GitHub login?",
+      why:
+        "A private repo answers 404 to an unauthenticated request. With auth set to gh, the " +
+        "fetch runs through the gh CLI's existing login; the studio never holds a token.",
+      default: "none: one unauthenticated request, enough for a public repo",
+    },
   ];
 }
 

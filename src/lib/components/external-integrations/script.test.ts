@@ -5,7 +5,11 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { assessResponse, fetchArgs } from "@/lib/components/external-integrations/github";
+import {
+  assessResponse,
+  fetchArgs,
+  ghFetchArgs,
+} from "@/lib/components/external-integrations/github";
 import { factMarkdown } from "@/lib/components/external-integrations/record";
 import {
   ghFactScript,
@@ -21,7 +25,9 @@ const PINNED: Settings = {
   slug: "octo/hello",
   requiredFields: ["default_branch", "pushed_at"],
   staleAfterHours: 24,
+  auth: "none",
 };
+const THROUGH_GH: Settings = { ...PINNED, auth: "gh" };
 
 type Run = { status: number | null; stdout: string; stderr: string };
 
@@ -44,8 +50,15 @@ beforeEach(async () => {
     "echo \"error: No such remote 'origin'\" >&2",
     "exit 2",
   ].join("\n");
+  const gh = [
+    "#!/bin/sh",
+    `printf '%s\\n' "$@" > "${dir}/gh-args"`,
+    `cat "${dir}/response"`,
+    `exit "$(cat "${dir}/gh-code")"`,
+  ].join("\n");
   await writeFile(join(dir, "bin", "curl"), `${curl}\n`, { mode: 0o755 });
   await writeFile(join(dir, "bin", "git"), `${git}\n`, { mode: 0o755 });
+  await writeFile(join(dir, "bin", "gh"), `${gh}\n`, { mode: 0o755 });
 });
 
 afterEach(async () => {
@@ -55,6 +68,14 @@ afterEach(async () => {
 async function respond(body: string, status: number, code = 0): Promise<void> {
   await writeFile(join(dir, "response"), `${body}\n${status}`, "utf8");
   await writeFile(join(dir, "curl-code"), String(code), "utf8");
+}
+
+/** What `gh api --include` prints: an LF status line, CRLF headers, a blank line, the body. */
+async function respondGh(body: string, status: number, code: number): Promise<void> {
+  const out =
+    status === 0 ? "" : `HTTP/2.0 ${status} X\nContent-Type: application/json\r\n\r\n${body}`;
+  await writeFile(join(dir, "response"), out, "utf8");
+  await writeFile(join(dir, "gh-code"), String(code), "utf8");
 }
 
 async function runScript(settings: Settings): Promise<Run> {
@@ -77,9 +98,13 @@ async function readOrNull(rel: string): Promise<string | null> {
   }
 }
 
-async function curlArgs(): Promise<string[] | null> {
-  const text = await readOrNull("curl-args");
+async function argsOf(tool: string): Promise<string[] | null> {
+  const text = await readOrNull(`${tool}-args`);
   return text === null ? null : text.replace(/\n$/, "").split("\n");
+}
+
+async function curlArgs(): Promise<string[] | null> {
+  return argsOf("curl");
 }
 
 const STRICT_BASH_START =
@@ -171,6 +196,46 @@ describe("gh-fact.sh with a configured slug", () => {
     const run = await runScript({ ...PINNED, question: "it's $(touch x)\n`y`" });
     expect(run.stdout.split("\n")[0]).toBe("Question: it's $(touch x) `y`");
     expect(await readOrNull("x")).toBeNull();
+  });
+});
+
+describe("gh-fact.sh through gh", () => {
+  test("sends exactly the gh argv, never curl, and records the same fields", async () => {
+    await respondGh(JSON.stringify(REPO), 200, 0);
+    const run = await runScript(THROUGH_GH);
+    expect(run.status).toBe(0);
+    expect(await argsOf("gh")).toEqual(ghFetchArgs("octo/hello"));
+    expect(await curlArgs()).toBeNull();
+    const lines = run.stdout.split("\n");
+    expect(lines).toContain("- http_status: 200");
+    expect(lines).toContain('- full_name: "Octo/Hello"');
+    expect(lines).toContain("- blocker: (none)");
+    expect(await readOrNull(SCRIPT_RESPONSE)).toBe(`${JSON.stringify(REPO)}\n`);
+  });
+
+  test("a non-2xx status (gh exits 1) exits 1 with the status from the included line", async () => {
+    await respondGh(JSON.stringify({ message: "Not Found" }), 404, 1);
+    const run = await runScript(THROUGH_GH);
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("- http_status: 404");
+    expect(run.stdout).toContain("- blocker: GitHub answered HTTP 404, not a success status");
+  });
+
+  test("no gh login exits 2 and writes nothing", async () => {
+    await respondGh("", 0, 4);
+    const run = await runScript(THROUGH_GH);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain("gh-fact: gh has no login for github.com; run gh auth login");
+    expect(await readOrNull(SCRIPT_RECORD)).toBeNull();
+    expect(await readOrNull(SCRIPT_RESPONSE)).toBeNull();
+  });
+
+  test("a transport failure exits 1 and writes no record", async () => {
+    await respondGh("", 0, 1);
+    const run = await runScript(THROUGH_GH);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("transport failure: gh exited 1 with no HTTP response");
+    expect(await readOrNull(SCRIPT_RECORD)).toBeNull();
   });
 });
 
@@ -306,7 +371,12 @@ describe("gh-fact.sh and the studio's check agree", () => {
     const body = JSON.stringify(repo);
     await respond(body, 200);
     const run = await runScript(PINNED);
-    const assessment = assessResponse({ status: 200, body }, "octo/hello", PINNED.requiredFields);
+    const assessment = assessResponse(
+      { status: 200, body },
+      "octo/hello",
+      PINNED.requiredFields,
+      "none",
+    );
     const studio = factMarkdown({
       question: QUESTION,
       url: "https://api.github.com/repos/octo/hello",
@@ -334,6 +404,18 @@ describe("ghFactScript text", () => {
         "-o - -w '\\n%{http_code}' -- \"$url\") || code=$?",
     ]);
     for (const word of ["--netrc", "Authorization", "--location", "--user", "--header"]) {
+      expect(script).not.toContain(word);
+    }
+  });
+
+  test("through gh: one gh api line, no curl, no token flags", () => {
+    const script = ghFactScript("/repo", THROUGH_GH);
+    const lines = script.split("\n").filter((line) => !line.trimStart().startsWith("#"));
+    expect(lines.filter((line) => /\bcurl\b/.test(line))).toEqual([]);
+    expect(lines.filter((line) => line.includes("$(gh"))).toEqual([
+      'response=$(gh api --hostname github.com --method GET --include -- "repos/$slug") || code=$?',
+    ]);
+    for (const word of ["GH_TOKEN", "auth token", "Authorization", "--paginate", "--header"]) {
       expect(script).not.toContain(word);
     }
   });

@@ -9,6 +9,11 @@ export const FIELD_PATTERN = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/;
 export const DEFAULT_REQUIRED_FIELDS = ["default_branch", "pushed_at"] as const;
 /** Hours after which a fact record is stale, not current, when `staleAfterHours` is omitted. */
 export const DEFAULT_STALE_AFTER_HOURS = 24;
+/** How the fetch authenticates: not at all, or through the gh CLI's own login. */
+export const AUTH_MODES = ["none", "gh"] as const;
+export type Auth = (typeof AUTH_MODES)[number];
+/** The auth mode when `auth` is omitted: one unauthenticated request. */
+export const DEFAULT_AUTH: Auth = "none";
 
 /**
  * Reports whether a slug names one GitHub repo: it matches `SLUG_PATTERN` and neither side
@@ -35,6 +40,8 @@ export const externalIntegrationsConfigSchema = z
       .optional(),
     /** Age after which a saved record is reported as stale, not current; 24 when omitted. */
     staleAfterHours: z.number().positive().optional(),
+    /** `gh` sends the request through the gh CLI's login, for a private repo; `none` otherwise. */
+    auth: z.enum(AUTH_MODES).optional(),
   })
   .strict();
 

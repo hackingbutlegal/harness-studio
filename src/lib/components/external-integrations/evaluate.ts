@@ -3,11 +3,15 @@ import {
   FACT_JSON,
   missingParts,
 } from "@/lib/components/external-integrations/generate";
+import type { Auth } from "@/lib/components/external-integrations/config";
 import {
   apiUrl,
   assessResponse,
-  fetchArgs,
+  fetchCommand,
+  fetchTool,
+  GH_NO_LOGIN_CODE,
   slugFromRemote,
+  splitIncluded,
   splitStatus,
   transportBlocker,
   type Blocker,
@@ -45,6 +49,7 @@ type Resolved = { slug: string; derived: boolean };
 type Refusal = { observed: string; reason: string };
 type Fetch =
   | { kind: "transport"; blocker: Blocker }
+  | { kind: "refusal"; refusal: Refusal }
   | { kind: "response"; status: number; body: string };
 type Saved = { paths: string[]; failure: string | undefined };
 
@@ -53,10 +58,13 @@ function truncate(text: string): string {
 }
 
 function limitFor(settings: Settings): string {
+  const request =
+    settings.auth === "gh"
+      ? "one GET to api.github.com through the gh CLI's login at run time"
+      : "one unauthenticated GET to api.github.com at run time";
   return (
-    "one unauthenticated GET to api.github.com at run time: it shows only what GitHub returned " +
-    "then for this slug, not that the local checkout matches it, and the record is current " +
-    `for ${settings.staleAfterHours} h at most`
+    `${request}: it shows only what GitHub returned then for this slug, not that the local ` +
+    `checkout matches it, and the record is current for ${settings.staleAfterHours} h at most`
   );
 }
 
@@ -129,34 +137,51 @@ async function resolveSlug(ctx: EvalCtx, settings: Settings): Promise<Resolved |
   return { slug, derived: true };
 }
 
-async function curlVersion(ctx: EvalCtx): Promise<{ line: string } | Refusal> {
+async function toolVersion(ctx: EvalCtx, auth: Auth): Promise<{ line: string } | Refusal> {
+  const tool = fetchTool(auth);
   const opts = { cwd: ctx.cfg.repoPath, timeoutMs: PROBE_TIMEOUT_MS };
-  const result = await ctx.run("curl", ["--version"], opts);
+  const result = await ctx.run(tool, ["--version"], opts);
   if (result.code !== 0) {
     const output = `${result.stderr}${result.stdout}`.trim();
+    const fix =
+      auth === "gh"
+        ? 'install the GitHub CLI (gh) and run gh auth login, or set auth to "none" for a ' +
+          "public repo"
+        : "install curl";
     return {
-      observed: `curl --version exited ${result.code}: ${truncate(output)}`,
-      reason: "curl is not installed or does not run, so no fact can be fetched; install curl",
+      observed: `${tool} --version exited ${result.code}: ${truncate(output)}`,
+      reason: `${tool} is not installed or does not run, so no fact can be fetched; ${fix}`,
     };
   }
-  return { line: `curl: ${truncate(result.stdout.split("\n")[0] ?? "")}` };
+  return { line: `${tool}: ${truncate(result.stdout.split("\n")[0] ?? "")}` };
 }
 
-async function fetchFact(ctx: EvalCtx, slug: string): Promise<Fetch> {
+function noLogin(output: string): Refusal {
+  return {
+    observed: `gh exited ${GH_NO_LOGIN_CODE} before any request: ${output}`,
+    reason:
+      "gh has no login for github.com, so no fact can be fetched; run gh auth login (the " +
+      'studio never holds the token), or set auth to "none" for a public repo',
+  };
+}
+
+/** Runs one fetch. With `gh`, the status comes from the included status line, not the exit code. */
+async function fetchFact(ctx: EvalCtx, slug: string, auth: Auth): Promise<Fetch> {
   const opts = { cwd: ctx.cfg.repoPath, timeoutMs: FETCH_TIMEOUT_MS };
-  const result = await ctx.run("curl", fetchArgs(slug), opts);
+  const { cmd, args } = fetchCommand(slug, auth);
+  const result = await ctx.run(cmd, args, opts);
+  const { body, status } =
+    auth === "gh" ? splitIncluded(result.stdout) : splitStatus(result.stdout);
+  if (status !== undefined && status >= 100) return { kind: "response", status, body };
+  const stderr = truncate(result.stderr.trim());
+  if (auth === "gh" && result.code === GH_NO_LOGIN_CODE) {
+    return { kind: "refusal", refusal: noLogin(stderr) };
+  }
   if (result.code !== 0) {
-    return {
-      kind: "transport",
-      blocker: transportBlocker(result.code, truncate(result.stderr.trim())),
-    };
+    return { kind: "transport", blocker: transportBlocker(cmd, result.code, stderr) };
   }
-  const { body, status } = splitStatus(result.stdout);
-  if (status === undefined || status < 100) {
-    const output = truncate(`no HTTP status in curl output: ${result.stdout}`);
-    return { kind: "transport", blocker: transportBlocker(0, output) };
-  }
-  return { kind: "response", status, body };
+  const output = truncate(`no HTTP status in ${cmd} output: ${result.stdout}`);
+  return { kind: "transport", blocker: transportBlocker(cmd, 0, output) };
 }
 
 async function readPrevious(ctx: EvalCtx, settings: Settings, now: Date): Promise<string> {
@@ -248,12 +273,17 @@ async function fetchOutcome(
 ): Promise<Outcome> {
   const url = apiUrl(resolved.slug);
   const retrievedAt = ctx.now().toISOString();
-  const fetched = await fetchFact(ctx, resolved.slug);
+  const fetched = await fetchFact(ctx, resolved.slug, settings.auth);
+  if (fetched.kind === "refusal") {
+    observed.push(`GET ${url} at ${retrievedAt}: ${fetched.refusal.observed}`);
+    return notEstablished(observed, fetched.refusal.reason, NOTHING_FETCHED);
+  }
   if (fetched.kind === "transport") {
     observed.push(`GET ${url} at ${retrievedAt}: ${fetched.blocker.what}`);
     return blockedOutcome(observed, fetched.blocker, limitFor(settings));
   }
-  const assessment = assessResponse(fetched, resolved.slug, settings.requiredFields);
+  const { auth } = settings;
+  const assessment = assessResponse(fetched, resolved.slug, settings.requiredFields, auth);
   const fieldNames = ["full_name", ...settings.requiredFields];
   const { question } = settings;
   const input: FactInput = {
@@ -291,26 +321,28 @@ async function evaluateConfigured(ctx: EvalCtx, settings: Settings): Promise<Out
   }
   const source = resolved.derived ? "derived from the origin remote" : "set in the config";
   const slugLine = `slug: ${resolved.slug} (${source})`;
-  const curl = await curlVersion(ctx);
-  if ("reason" in curl) {
-    return notEstablished([slugLine, curl.observed], curl.reason, NOTHING_FETCHED);
+  const authLine = `auth: ${settings.auth === "gh" ? "the gh CLI's login" : "none"}`;
+  const tool = await toolVersion(ctx, settings.auth);
+  if ("reason" in tool) {
+    return notEstablished([slugLine, authLine, tool.observed], tool.reason, NOTHING_FETCHED);
   }
   const previous = await readPrevious(ctx, settings, ctx.now());
-  return fetchOutcome(ctx, settings, resolved, [slugLine, curl.line, previous]);
+  return fetchOutcome(ctx, settings, resolved, [slugLine, authLine, tool.line, previous]);
 }
 
 /**
- * Evaluates External Integrations live: one bounded, unauthenticated GitHub fetch.
+ * Evaluates External Integrations live: one bounded GitHub fetch, unauthenticated or through
+ * the gh CLI's login when the config says `auth: "gh"`.
  *
- * The studio runs curl itself with the generated script's fixed flags, never the script, and
- * only after confirming the script on disk equals what plan generates now.
+ * The studio runs curl or gh itself with the generated script's fixed flags, never the
+ * script, and only after confirming the script on disk equals what plan generates now.
  *
  * Returns:
  *   `established` on HTTP 2xx with `full_name` equal to the slug and every required field;
  *   `blocked` on a transport failure, a non-2xx status, a non-JSON body, a wrong identity
  *   or a missing field; `failed` when the script drifted (it is not run); `not-established`
- *   when the component is not built or configured, no slug can be found, curl is missing, or
- *   a work file cannot be written.
+ *   when the component is not built or configured, no slug can be found, the fetch tool is
+ *   missing, gh has no login, or a work file cannot be written.
  */
 export async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
   const parts = await missingParts(ctx);

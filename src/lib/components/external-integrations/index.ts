@@ -30,8 +30,9 @@ async function plan(ctx: GenCtx): Promise<GenerationPlan> {
 function describe(): string {
   return (
     "External Integrations answers a question the local checkout cannot, such as the default " +
-    "branch or the last push on GitHub, with one bounded, unauthenticated request to the " +
-    "GitHub API. It generates scripts/gh-fact.sh and instructions that make the agent start " +
+    "branch or the last push on GitHub, with one bounded request to the GitHub API: " +
+    "unauthenticated, or through the gh CLI's login when the config says so for a private " +
+    "repo. It generates scripts/gh-fact.sh and instructions that make the agent start " +
     "every external fact with its question, check the repo's identity first, and treat old " +
     "records as stale. The live check sends the same request and passes only on a 2xx status, " +
     "a full_name equal to the repo's slug, and every required field. A transport failure, a " +

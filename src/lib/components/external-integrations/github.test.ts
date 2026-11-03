@@ -4,8 +4,11 @@ import { isSafeSlug } from "@/lib/components/external-integrations/config";
 import {
   assessResponse,
   fetchArgs,
+  fetchCommand,
+  ghFetchArgs,
   lookupField,
   slugFromRemote,
+  splitIncluded,
   splitStatus,
   transportBlocker,
 } from "@/lib/components/external-integrations/github";
@@ -79,6 +82,47 @@ describe("fetchArgs", () => {
   });
 });
 
+describe("ghFetchArgs and fetchCommand", () => {
+  test("gh gets one GET to github.com with the status line included, nothing else", () => {
+    expect(ghFetchArgs("octo/hello")).toEqual([
+      "api",
+      "--hostname",
+      "github.com",
+      "--method",
+      "GET",
+      "--include",
+      "--",
+      "repos/octo/hello",
+    ]);
+    expect(fetchCommand("octo/hello", "gh")).toEqual({
+      cmd: "gh",
+      args: ghFetchArgs("octo/hello"),
+    });
+    expect(fetchCommand("octo/hello", "none")).toEqual({
+      cmd: "curl",
+      args: fetchArgs("octo/hello"),
+    });
+  });
+});
+
+describe("splitIncluded", () => {
+  test("reads the status from the first line and the body after the headers", () => {
+    const out = 'HTTP/2.0 404 Not Found\nContent-Type: application/json\r\n\r\n{"a":1}';
+    expect(splitIncluded(out)).toEqual({ body: '{"a":1}', status: 404 });
+    const crlf = "HTTP/1.1 200 OK\r\nX: y\r\n\r\nbody\nmore";
+    expect(splitIncluded(crlf)).toEqual({ body: "body\nmore", status: 200 });
+  });
+
+  test("reports no status without a status line, and an empty body without headers", () => {
+    expect(splitIncluded('{"message":"x"}')).toEqual({
+      body: '{"message":"x"}',
+      status: undefined,
+    });
+    expect(splitIncluded("")).toEqual({ body: "", status: undefined });
+    expect(splitIncluded("HTTP/2.0 204 No Content\n")).toEqual({ body: "", status: 204 });
+  });
+});
+
 describe("splitStatus", () => {
   test("splits the trailing status line off the body", () => {
     expect(splitStatus('{"a":1}\n200')).toEqual({ body: '{"a":1}', status: 200 });
@@ -106,7 +150,7 @@ describe("lookupField", () => {
 
 describe("assessResponse", () => {
   test("a 2xx with the right identity and every field has no blocker", () => {
-    const a = assessResponse(ok(REPO), "octo/hello", ["default_branch", "pushed_at"]);
+    const a = assessResponse(ok(REPO), "octo/hello", ["default_branch", "pushed_at"], "none");
     expect(a.blocker).toBeUndefined();
     expect(a.missing).toEqual([]);
     expect(a.fields).toEqual([
@@ -117,28 +161,28 @@ describe("assessResponse", () => {
   });
 
   test("identity comes first: a wrong full_name blocks even with every field present", () => {
-    const a = assessResponse(ok({ ...REPO, full_name: "other/repo" }), "octo/hello", []);
+    const a = assessResponse(ok({ ...REPO, full_name: "other/repo" }), "octo/hello", [], "none");
     expect(a.blocker?.what).toBe('wrong identity: full_name is "other/repo", not octo/hello');
     expect(a.blocker?.next).toMatch(/do not use any field/);
   });
 
   test("a missing or non-string full_name is a wrong identity", () => {
-    const missing = assessResponse(ok({ default_branch: "main" }), "octo/hello", []);
+    const missing = assessResponse(ok({ default_branch: "main" }), "octo/hello", [], "none");
     expect(missing.blocker?.what).toBe("wrong identity: full_name is missing, not octo/hello");
     expect(missing.missing).toEqual(["full_name"]);
-    const numeric = assessResponse(ok({ full_name: 7 }), "octo/hello", []);
+    const numeric = assessResponse(ok({ full_name: 7 }), "octo/hello", [], "none");
     expect(numeric.blocker?.what).toMatch(/full_name is 7/);
   });
 
   test("a missing required field blocks and is named", () => {
-    const a = assessResponse(ok(REPO), "octo/hello", ["default_branch", "archived", "x.y"]);
+    const a = assessResponse(ok(REPO), "octo/hello", ["default_branch", "archived", "x.y"], "none");
     expect(a.missing).toEqual(["archived", "x.y"]);
     expect(a.blocker?.what).toBe("the response lacks required field(s): archived, x.y");
     expect(a.blocker?.next).toMatch(/requiredFields/);
   });
 
   test("a null required field counts as missing", () => {
-    const a = assessResponse(ok({ ...REPO, pushed_at: null }), "octo/hello", ["pushed_at"]);
+    const a = assessResponse(ok({ ...REPO, pushed_at: null }), "octo/hello", ["pushed_at"], "none");
     expect(a.missing).toEqual(["pushed_at"]);
     expect(a.fields.map((f) => f.name)).toEqual(["full_name"]);
     expect(a.blocker?.what).toBe("the response lacks required field(s): pushed_at");
@@ -146,39 +190,49 @@ describe("assessResponse", () => {
   });
 
   test("a null full_name is a missing identity", () => {
-    const a = assessResponse(ok({ ...REPO, full_name: null }), "octo/hello", []);
+    const a = assessResponse(ok({ ...REPO, full_name: null }), "octo/hello", [], "none");
     expect(a.missing).toEqual(["full_name"]);
     expect(a.blocker?.what).toBe("wrong identity: full_name is missing, not octo/hello");
   });
 
   test("a 2xx body that is not JSON blocks", () => {
-    const a = assessResponse({ status: 200, body: "<html>" }, "octo/hello", []);
+    const a = assessResponse({ status: 200, body: "<html>" }, "octo/hello", [], "none");
     expect(a.blocker?.what).toBe("GitHub answered HTTP 200 but the body is not JSON");
     expect(a.fields).toEqual([]);
   });
 
   test.each([
     [301, /renamed or transferred/],
-    [404, /does not exist or is private.*never add a token/],
-    [403, /rate limit/],
+    [404, /does not exist or is private.*set auth to "gh".*never add a token by hand/],
+    [403, /unauthenticated request.*rate limit.*never add a token/],
     [429, /rate limit/],
     [500, /evaluate again later/],
   ])("HTTP %i blocks with a matching next action", (status, next) => {
-    const a = assessResponse(ok(REPO, status), "octo/hello", []);
+    const a = assessResponse(ok(REPO, status), "octo/hello", [], "none");
     expect(a.blocker?.what).toBe(`GitHub answered HTTP ${status}, not a success status`);
     expect(a.blocker?.next).toMatch(next);
+  });
+
+  test.each([
+    [404, /the account gh is logged in to cannot read it.*gh auth status.*never pass a token/],
+    [403, /through gh.*repo scope.*gh auth status/],
+    [429, /through gh.*rate limit/],
+  ])("HTTP %i through gh names the login, not a missing token", (status, next) => {
+    const a = assessResponse(ok(REPO, status), "octo/hello", [], "gh");
+    expect(a.blocker?.next).toMatch(next);
+    expect(a.blocker?.next).not.toMatch(/set auth to "gh"/);
   });
 });
 
 describe("transportBlocker", () => {
-  test("names curl's exit code and keeps its output", () => {
-    const b = transportBlocker(28, "curl: (28) Operation timed out");
+  test("names the tool and its exit code and keeps its output", () => {
+    const b = transportBlocker("curl", 28, "curl: (28) Operation timed out");
     expect(b.what).toBe(
       "transport failure: curl exited 28 with no HTTP response: curl: (28) Operation timed out",
     );
     expect(b.next).toMatch(/api\.github\.com/);
-    expect(transportBlocker(6, "").what).toBe(
-      "transport failure: curl exited 6 with no HTTP response",
+    expect(transportBlocker("gh", 1, "").what).toBe(
+      "transport failure: gh exited 1 with no HTTP response",
     );
   });
 });

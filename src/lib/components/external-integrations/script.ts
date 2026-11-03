@@ -1,6 +1,9 @@
+import type { Auth } from "@/lib/components/external-integrations/config";
 import {
   API_BASE,
   FETCH_FLAGS,
+  GH_FLAGS,
+  GH_NO_LOGIN_CODE,
   REMOTE_PREFIXES,
 } from "@/lib/components/external-integrations/github";
 import type { Settings } from "@/lib/components/external-integrations/settings";
@@ -125,12 +128,9 @@ function guardLines(): string[] {
   ];
 }
 
-function fetchLines(): string[] {
+function curlLines(): string[] {
   const curl = ["curl", ...FETCH_FLAGS.map(word), "--", '"$url"'].join(" ");
   return [
-    `url="${API_BASE}$slug"`,
-    "retrieved_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-    "code=0",
     `response=$(${curl}) || code=$?`,
     'if [ "$code" -ne 0 ]; then',
     '  echo "gh-fact: transport failure: curl exited $code with no HTTP response from $url" >&2',
@@ -139,6 +139,41 @@ function fetchLines(): string[] {
     "# curl appends the HTTP status on its own line; split it off the body.",
     `status=\${response##*$'\\n'}`,
     `body=\${response%$'\\n'*}`,
+  ];
+}
+
+function ghLines(): string[] {
+  const gh = ["gh", ...GH_FLAGS.map(word), '"repos/$slug"'].join(" ");
+  return [
+    "# gh exits non-zero on any non-2xx status too; the status line it includes decides.",
+    `response=$(${gh}) || code=$?`,
+    'case "$response" in',
+    "  HTTP/*) ;;",
+    "  *)",
+    `    if [ "$code" -eq ${GH_NO_LOGIN_CODE} ]; then`,
+    '      echo "gh-fact: gh has no login for github.com; run gh auth login" >&2',
+    "      exit 2",
+    "    fi",
+    '    echo "gh-fact: transport failure: gh exited $code with no HTTP response from $url" >&2',
+    "    exit 1",
+    "    ;;",
+    "esac",
+    "# The first line is HTTP/<version> <status> <reason>; the body follows the blank line that",
+    "# ends the headers.",
+    `first=\${response%%$'\\n'*}`,
+    `first=\${first%$'\\r'}`,
+    "status=${first#* }",
+    "status=${status%% *}",
+    `body=\${response#*$'\\r\\n\\r\\n'}`,
+  ];
+}
+
+function fetchLines(auth: Auth): string[] {
+  return [
+    `url="${API_BASE}$slug"`,
+    "retrieved_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+    "code=0",
+    ...(auth === "gh" ? ghLines() : curlLines()),
     TEMP_FILE,
     `printf '%s\\n' "$body" >"$tmp"`,
     `mv -f -- "$tmp" ${SCRIPT_RESPONSE}`,
@@ -171,16 +206,31 @@ function recordLines(requiredFields: string[]): string[] {
   ];
 }
 
+function headerLines(auth: Auth): string[] {
+  if (auth === "gh") {
+    return [
+      "# Fetches one fact about this repo from the GitHub API through the gh CLI's own login.",
+      "# Bounded: github.com only, one GET, no pagination; the token stays inside gh and is never",
+      "# printed, copied or passed on.",
+    ];
+  }
+  return [
+    "# Fetches one public fact about this repo from the GitHub API. Bounded: https only, no",
+    "# redirects, 15 s, 256 KiB, no retries, no ~/.curlrc, and never any credentials.",
+  ];
+}
+
 /**
  * Builds `scripts/gh-fact.sh`, the bounded GitHub fact fetcher.
  *
- * It sends one unauthenticated GET for the repo record with `FETCH_FLAGS`, saves the body
- * to `SCRIPT_RESPONSE`, then prints the record (question first) and saves it to
- * `SCRIPT_RECORD`. It exits 0 only on HTTP 2xx, the right identity and every required field.
- * Before fetching it refuses (exit 2) when `.work`, `.work/integrations` or an output path is
- * a symlink; each output is written to a `mktemp` file beside it and moved into place. It
- * works in its own folder (the studio folder, where `.work/` is) and reads the origin remote
- * from the repo by absolute path.
+ * It sends one GET for the repo record, with curl and `FETCH_FLAGS` (no credentials) or,
+ * when `settings.auth` is `gh`, with `gh api` and `GH_FLAGS` through the gh CLI's login. It
+ * saves the body to `SCRIPT_RESPONSE`, then prints the record (question first) and saves it
+ * to `SCRIPT_RECORD`. It exits 0 only on HTTP 2xx, the right identity and every required
+ * field. Before fetching it refuses (exit 2) when `.work`, `.work/integrations` or an output
+ * path is a symlink, or when gh has no login; each output is written to a `mktemp` file
+ * beside it and moved into place. It works in its own folder (the studio folder, where
+ * `.work/` is) and reads the origin remote from the repo by absolute path.
  *
  * Args:
  *   repoPath: The absolute path of the target repo.
@@ -194,8 +244,7 @@ export function ghFactScript(repoPath: string, settings: Settings): string {
     "#!/usr/bin/env bash",
     generatedMarker("external-integrations"),
     "set -euo pipefail",
-    "# Fetches one public fact about this repo from the GitHub API. Bounded: https only, no",
-    "# redirects, 15 s, 256 KiB, no retries, no ~/.curlrc, and never any credentials.",
+    ...headerLines(settings.auth),
     "# .work/ sits beside this script's folder (the studio folder); only git reads the repo.",
     `cd "$(dirname "$0")/.."`,
     repoRootLine(repoPath),
@@ -203,7 +252,7 @@ export function ghFactScript(repoPath: string, settings: Settings): string {
     ...slugLines(settings.slug),
     ...slugCheckLines(),
     ...guardLines(),
-    ...fetchLines(),
+    ...fetchLines(settings.auth),
     ...recordLines(settings.requiredFields),
   ];
   return `${lines.join("\n")}\n`;
