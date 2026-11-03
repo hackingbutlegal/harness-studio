@@ -12,7 +12,13 @@ import {
   withinBand,
   type ModelPolicy,
 } from "@/lib/agent/policy";
-import type { AgentRunRequest, AgentRunResult, AgentRunner } from "@/lib/agent/types";
+import type {
+  AgentRunRequest,
+  AgentRunResult,
+  AgentRunner,
+  PluginEvalRequest,
+  PluginEvalRunner,
+} from "@/lib/agent/types";
 import type { TargetConfig } from "@/lib/config/target-config";
 
 const CFG: TargetConfig = {
@@ -122,6 +128,13 @@ function recordingRunner(calls: AgentRunRequest[]): AgentRunner {
   };
 }
 
+function recordingEval(calls: PluginEvalRequest[]): PluginEvalRunner {
+  return async (req) => {
+    calls.push(req);
+    return { argv: [], exitCode: 0, stderr: "", timedOut: false };
+  };
+}
+
 function req(model: AgentRunRequest["model"], taskType: string): AgentRunRequest {
   return {
     purpose: "policy-test",
@@ -133,6 +146,19 @@ function req(model: AgentRunRequest["model"], taskType: string): AgentRunRequest
     maxBudgetUsd: 0.1,
     tools: [],
     permissionMode: "dontAsk",
+  };
+}
+
+function evalReq(model: PluginEvalRequest["model"], taskType: string): PluginEvalRequest {
+  return {
+    taskType,
+    pluginDir: "/repo_studio/.work/skills-eval/plugin",
+    resultPath: "/repo_studio/.work/skills-eval/result.json",
+    cwd: "/repo_studio/.work/skills-eval",
+    runs: 1,
+    maxCostUsd: 0.5,
+    model,
+    timeoutMs: 60_000,
   };
 }
 
@@ -149,6 +175,7 @@ describe("createAgentHost", () => {
         reason: null,
       }),
       policy,
+      recordingEval([]),
     );
     expect(host.modelFor("triage")).toBe("haiku");
     await host.run(req("sonnet", "triage"));
@@ -166,6 +193,7 @@ describe("createAgentHost", () => {
         reason: null,
       }),
       policy,
+      recordingEval([]),
     );
     await expect(async () => host.run(req("opus", "triage"))).rejects.toThrow(PolicyRefusal);
     await expect(async () => host.run(req("haiku", "harness-check"))).rejects.toThrow(
@@ -175,5 +203,26 @@ describe("createAgentHost", () => {
       "floor sonnet, ceiling opus",
     );
     expect(calls).toHaveLength(0);
+  });
+
+  it("governs a plugin eval by the same band as a run", async () => {
+    const evals: PluginEvalRequest[] = [];
+    const host = createAgentHost(
+      recordingRunner([]),
+      async () => ({ available: true, version: "x", reason: null }),
+      policy,
+      recordingEval(evals),
+    );
+    await host.pluginEval(evalReq("sonnet", "harness-check"));
+    await expect(async () => host.pluginEval(evalReq("haiku", "harness-check"))).rejects.toThrow(
+      PolicyRefusal,
+    );
+    await expect(async () => host.pluginEval(evalReq("opus", "triage"))).rejects.toThrow(
+      "model opus is outside the band for task type triage (floor haiku, ceiling sonnet)",
+    );
+    await expect(async () => host.pluginEval(evalReq("haiku", "unrouted"))).rejects.toThrow(
+      "floor sonnet, ceiling opus",
+    );
+    expect(evals.map((e) => [e.model, e.taskType])).toEqual([["sonnet", "harness-check"]]);
   });
 });

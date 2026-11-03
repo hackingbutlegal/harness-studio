@@ -12,7 +12,6 @@ import {
 } from "@/lib/components/skills/eval-result";
 import {
   CHECK_FILE,
-  evalArgs,
   PLUGIN_DIR,
   RESULT_FILE,
   scaffoldFiles,
@@ -25,7 +24,9 @@ import {
   type Settings,
 } from "@/lib/components/skills/settings";
 import type { EvalCtx } from "@/lib/components/types";
-import { targetRevision, type RunResult } from "@/lib/evidence/git";
+import { APP_TASK_TYPES } from "@/lib/agent/policy";
+import type { PluginEvalResult } from "@/lib/agent/types";
+import { targetRevision } from "@/lib/evidence/git";
 import { limitFrom } from "@/lib/evidence/limit";
 import type { ResultRecord } from "@/lib/evidence/record";
 
@@ -80,12 +81,16 @@ function drifted(paths: string[]): Outcome {
   };
 }
 
-type Run = { args: string[]; result: RunResult };
+type Run = PluginEvalResult;
+
+function exitLine(run: Run): string {
+  if (run.timedOut) return `killed after ${EVAL_TIMEOUT_MS / 1000}s`;
+  return run.exitCode === null ? "no exit code" : `exit code ${run.exitCode}`;
+}
 
 function runLines(run: Run): string[] {
-  const { args, result } = run;
-  const lines = [truncate(`claude ${args.join(" ")}`), `exit code ${result.code}`];
-  const stderr = result.stderr.trim();
+  const lines = [truncate(`claude ${run.argv.join(" ")}`), exitLine(run)];
+  const stderr = run.stderr.trim();
   if (stderr !== "") lines.push(truncate(`stderr: ${stderr}`));
   return lines;
 }
@@ -146,16 +151,26 @@ function readResult(text: string): ParsedEval {
   return parseEvalResult(text);
 }
 
-function exitReason(code: number): string {
-  return code === 2
-    ? "claude plugin eval stopped at the cost ceiling (exit 2) before both cases ran"
-    : `claude plugin eval failed (exit ${code}) before it scored both cases`;
+/** Whether the eval ended before it could score both cases; exit 1 is a scored failure. */
+function endedEarly(run: Run): boolean {
+  return run.timedOut || run.exitCode === null || run.exitCode >= 2;
+}
+
+function exitReason(run: Run): string {
+  if (run.timedOut) {
+    return `claude plugin eval did not finish within ${EVAL_TIMEOUT_MS / 1000}s`;
+  }
+  if (run.exitCode === 2) {
+    return "claude plugin eval stopped at the cost ceiling (exit 2) before both cases ran";
+  }
+  const exit = run.exitCode === null ? "without an exit code" : `exit ${run.exitCode}`;
+  return `claude plugin eval failed (${exit}) before it scored both cases`;
 }
 
 function interpretRun(run: Run, text: string): Outcome {
   const read = readResult(text);
   const partial = "result" in read ? read.result : undefined;
-  if (run.result.code >= 2) return blockedOutcome(run, exitReason(run.result.code), partial);
+  if (endedEarly(run)) return blockedOutcome(run, exitReason(run), partial);
   if ("error" in read) {
     const reason = `no usable eval result: ${read.error}`;
     return notEstablished([...runLines(run), truncate(read.error)], reason);
@@ -177,9 +192,10 @@ async function summarize(ctx: EvalCtx, settings: Settings, run: Run, outcome: Ou
   const summary = {
     skill: SKILL_NAME,
     state: outcome.state,
-    argv: run.args,
-    exitCode: run.result.code,
-    stderr: run.result.stderr.slice(0, 4000),
+    argv: run.argv,
+    exitCode: run.exitCode,
+    timedOut: run.timedOut,
+    stderr: run.stderr.slice(0, 4000),
     observed: outcome.observed,
     gap: outcome.gap,
   };
@@ -193,16 +209,17 @@ async function runEval(ctx: EvalCtx, settings: Settings, skill: string): Promise
     written.push(await ctx.writeWorkFile(file.rel, file.content));
   }
   const resultPath = await ctx.writeWorkFile(RESULT_FILE, "");
-  const args = evalArgs(
-    settings,
-    { plugin: join(workDir, PLUGIN_DIR), result: resultPath },
-    ctx.agent.modelFor("harness-check"),
-  );
-  const result = await ctx.run("claude", args, {
+  const taskType = APP_TASK_TYPES.harnessCheck;
+  const run = await ctx.agent.pluginEval({
+    taskType,
+    pluginDir: join(workDir, PLUGIN_DIR),
+    resultPath,
     cwd: join(workDir, "skills-eval"),
+    runs: settings.runs,
+    maxCostUsd: settings.maxCostUsd,
+    model: ctx.agent.modelFor(taskType),
     timeoutMs: EVAL_TIMEOUT_MS,
   });
-  const run = { args, result };
   const outcome = interpretRun(run, (await ctx.readFile(`.work/${RESULT_FILE}`)) ?? "");
   const checkPath = await summarize(ctx, settings, run, outcome);
   return { ...outcome, evidencePaths: [...written, resultPath, checkPath] };

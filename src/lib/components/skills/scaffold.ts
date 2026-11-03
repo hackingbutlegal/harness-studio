@@ -56,32 +56,3 @@ export function scaffoldFiles(settings: Settings, skillContent: string): Scaffol
     { rel: `${root}/evals/${NO_TRIGGER_CASE}/graders/skill-unused.md`, content: neverGrader() },
   ];
 }
-
-/**
- * The argv for `claude plugin eval`. `--ablation none` keeps the Skill grader in the score:
- * under `with-without` graders marked with-only, including `tool_used: Skill`, become a
- * plugin-fired indicator instead of part of the score.
- */
-export function evalArgs(
-  settings: Settings,
-  paths: { plugin: string; result: string },
-  model: string,
-): string[] {
-  return [
-    "plugin",
-    "eval",
-    paths.plugin,
-    "--json",
-    paths.result,
-    "--trust-plugin",
-    "--no-publish",
-    "--runs",
-    String(settings.runs),
-    "--max-cost-usd",
-    String(settings.maxCostUsd),
-    "--ablation",
-    "none",
-    "--model",
-    model,
-  ];
-}

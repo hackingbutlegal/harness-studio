@@ -61,7 +61,12 @@ export async function runAutoBuild(
   if (!availability.available) {
     return refuse(`Claude Code is unavailable: ${availability.reason ?? "unknown reason"}`);
   }
-  const host = createAgentHost(deps.agentRunner, deps.claudeAvailability, policyFromConfig(cfg));
+  const host = createAgentHost(
+    deps.agentRunner,
+    deps.claudeAvailability,
+    policyFromConfig(cfg),
+    deps.pluginEval,
+  );
   await deps.ensureRepoDir(cfg.studioPath, ".work/jobs");
   const holder = { id: "" };
   const fn = autoBuildJob(deps, cfg, host, {

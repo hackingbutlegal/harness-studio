@@ -7,9 +7,9 @@ import type { TargetConfig } from "@/lib/config/target-config";
 import {
   MODEL_ALIASES,
   type AgentRunner,
-  type AgentRunRequest,
   type ClaudeAvailability,
   type ModelAlias,
+  type PluginEvalRunner,
 } from "@/lib/agent/types";
 
 export interface ModelBand {
@@ -132,38 +132,55 @@ export class PolicyRefusal extends Error {
   override name = "PolicyRefusal";
 }
 
-/** The agent facilities a component gets: availability, the policy, the pick and the run. */
+/**
+ * The agent facilities a component gets: availability, the policy, the pick, the run and the
+ * plugin eval. Both ways of starting Claude Code go through the policy.
+ */
 export interface AgentHost {
   availability(): Promise<ClaudeAvailability>;
   policy: ModelPolicy;
   modelFor(taskType: string): ModelAlias;
   /** Runs through the policy: a request whose model is outside its band throws `PolicyRefusal`. */
   run: AgentRunner;
+  /** Runs `claude plugin eval` through the policy, with the same refusal as `run`. */
+  pluginEval: PluginEvalRunner;
+}
+
+function refuseOutsideBand(policy: ModelPolicy, taskType: string, model: ModelAlias): void {
+  const band = bandFor(policy, taskType);
+  if (withinBand(model, band)) return;
+  throw new PolicyRefusal(
+    `model ${model} is outside the band for task type ${taskType} ` +
+      `(floor ${band.floor}, ceiling ${band.ceiling}); the run was refused`,
+  );
 }
 
 function governed(runner: AgentRunner, policy: ModelPolicy): AgentRunner {
-  return (req: AgentRunRequest, opts) => {
-    const band = bandFor(policy, req.taskType);
-    if (!withinBand(req.model, band)) {
-      throw new PolicyRefusal(
-        `model ${req.model} is outside the band for task type ${req.taskType} ` +
-          `(floor ${band.floor}, ceiling ${band.ceiling}); the run was refused`,
-      );
-    }
+  return (req, opts) => {
+    refuseOutsideBand(policy, req.taskType, req.model);
     return runner(req, opts);
   };
 }
 
-/** Binds a runner and an availability check to one target's policy. */
+function governedEval(pluginEval: PluginEvalRunner, policy: ModelPolicy): PluginEvalRunner {
+  return (req) => {
+    refuseOutsideBand(policy, req.taskType, req.model);
+    return pluginEval(req);
+  };
+}
+
+/** Binds a runner, an availability check and a plugin-eval runner to one target's policy. */
 export function createAgentHost(
   runner: AgentRunner,
   availability: () => Promise<ClaudeAvailability>,
   policy: ModelPolicy,
+  pluginEval: PluginEvalRunner,
 ): AgentHost {
   return {
     availability,
     policy,
     modelFor: (taskType) => modelFor(policy, taskType),
     run: governed(runner, policy),
+    pluginEval: governedEval(pluginEval, policy),
   };
 }

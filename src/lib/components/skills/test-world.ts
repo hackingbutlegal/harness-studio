@@ -1,12 +1,14 @@
 /**
  * Test support for Skills: an in-memory studio folder and repo, a fake `Runner` that stands in
- * for git and for `claude plugin eval`, and result documents in the shape the real tool wrote
- * on 2.1.312. Only the process and filesystem boundary is faked; every check runs the real
- * component.
+ * for git, a scripted plugin eval behind the agent boundary, and result documents in the
+ * shape the real tool wrote on 2.1.312. Only the process and filesystem boundary is faked;
+ * every check runs the real component.
  */
 import { readFileSync } from "node:fs";
 
+import { buildPluginEvalArgv } from "@/lib/agent/claude-runner";
 import { fakeHost, unavailableHost } from "@/lib/agent/fake-runner";
+import type { PluginEvalRequest, PluginEvalRunner } from "@/lib/agent/types";
 import { EXAMPLE_CONFIG, type SkillsConfig } from "@/lib/components/skills/config";
 import { skills } from "@/lib/components/skills";
 import type { EvalCtx, GenCtx } from "@/lib/components/types";
@@ -69,11 +71,19 @@ export function withCaseFailed(name: string): EvalDoc {
   return doc;
 }
 
-export type EvalCall = {
+export type ProcessCall = {
   cmd: string;
   args: string[];
   cwd: string | undefined;
   timeoutMs: number | undefined;
+};
+
+/** What the fake `claude plugin eval` does: the result text to write (or none) and how it ends. */
+export type ScriptedEval = {
+  exitCode: number | null;
+  stderr: string;
+  result: string | undefined;
+  timedOut?: boolean;
 };
 
 export type World = {
@@ -82,9 +92,11 @@ export type World = {
   /** The target repo, which no check may change. */
   target: Record<string, string>;
   written: Record<string, string>;
-  calls: EvalCall[];
-  /** What the fake `claude plugin eval` does: the result text to write (or none) and the exit. */
-  eval: { code: number; stderr: string; result: string | undefined };
+  /** Every command sent to the generic process runner. */
+  calls: ProcessCall[];
+  /** Every request sent to the agent boundary's plugin eval. */
+  evals: PluginEvalRequest[];
+  eval: ScriptedEval;
 };
 
 export function genCtx(files: Record<string, string>, cfg = cfgWith(SETTINGS)): GenCtx {
@@ -101,10 +113,16 @@ function runnerFor(world: World): Runner {
     if (cmd === "git" && args.includes("rev-parse")) {
       return { code: 0, stdout: `${SHA}\n`, stderr: "" };
     }
-    if (cmd !== "claude") return { code: 127, stdout: "", stderr: `unexpected command ${cmd}` };
-    const { result, code, stderr } = world.eval;
+    return { code: 127, stdout: "", stderr: `unexpected command ${cmd}` };
+  };
+}
+
+function pluginEvalFor(world: World): PluginEvalRunner {
+  return async (req) => {
+    world.evals.push(req);
+    const { result, exitCode, stderr, timedOut } = world.eval;
     if (result !== undefined) world.written["skills-eval/result.json"] = result;
-    return { code, stdout: "", stderr };
+    return { argv: buildPluginEvalArgv(req), exitCode, stderr, timedOut: timedOut ?? false };
   };
 }
 
@@ -124,7 +142,8 @@ export async function makeWorld(
     target: { "README.md": "# Target\n", "src/index.ts": "export {};\n" },
     written: {},
     calls: [],
-    eval: { code: 0, stderr: "", result: JSON.stringify(passDoc()) },
+    evals: [],
+    eval: { exitCode: 0, stderr: "", result: JSON.stringify(passDoc()) },
     ...overrides,
   };
 }
@@ -149,10 +168,12 @@ export function evalCtx(world: World, cfg = cfgWith(SETTINGS), available = true)
       return `${WORK_DIR}/${rel}`;
     },
     now: () => new Date("2026-10-27T12:00:00.000Z"),
-    agent: available ? fakeHost({}) : unavailableHost("claude is not installed in this test"),
+    agent: available
+      ? fakeHost({}, [], pluginEvalFor(world))
+      : unavailableHost("claude is not installed in this test"),
   };
 }
 
-export function evalCalls(world: World): EvalCall[] {
-  return world.calls.filter((c) => c.cmd === "claude");
+export function evalCalls(world: World): PluginEvalRequest[] {
+  return world.evals;
 }

@@ -98,7 +98,7 @@ export function TokenControl() {
         autoComplete="off"
         spellCheck={false}
       />
-      <button type="submit" className="button" disabled={!isTokenShaped(value)}>
+      <button type="submit" className="button button--quiet" disabled={!isTokenShaped(value)}>
         Use token
       </button>
     </form>

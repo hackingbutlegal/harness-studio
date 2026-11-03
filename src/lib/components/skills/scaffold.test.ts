@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { evalArgs, scaffoldFiles } from "@/lib/components/skills/scaffold";
+import { scaffoldFiles } from "@/lib/components/skills/scaffold";
 import type { Settings } from "@/lib/components/skills/settings";
 
 const SETTINGS: Settings = {
@@ -59,27 +59,5 @@ describe("scaffoldFiles", () => {
     expect(file("skill-unused.md")).toBe(
       "---\ntype: tool_used\ntool: Skill\nmin: 0\nmax: 0\n---\n",
     );
-  });
-});
-
-describe("evalArgs", () => {
-  test("is the documented command with ablation none and the cost ceiling", () => {
-    expect(evalArgs(SETTINGS, { plugin: "/p", result: "/r.json" }, "haiku")).toEqual([
-      "plugin",
-      "eval",
-      "/p",
-      "--json",
-      "/r.json",
-      "--trust-plugin",
-      "--no-publish",
-      "--runs",
-      "2",
-      "--max-cost-usd",
-      "0.5",
-      "--ablation",
-      "none",
-      "--model",
-      "haiku",
-    ]);
   });
 });

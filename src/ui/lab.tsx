@@ -55,7 +55,7 @@ export function LabControls({ targetId }: { targetId: string }) {
           <button
             key={action}
             type="button"
-            className={action === "status" ? "button" : "button button--quiet"}
+            className="button button--quiet"
             disabled={token === null || busy}
             onClick={() => void act(action)}
           >

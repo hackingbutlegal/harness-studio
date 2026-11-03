@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 import type { ModelAlias } from "@/lib/agent/types";
 import type { TargetView } from "@/lib/api/views";
 import type { BuildComponentView } from "@/lib/build/view";
+import { buttonClass } from "@/ui/accent";
 import { api, errorText } from "@/ui/api";
 import { JobPanel, Spinner } from "@/ui/job-log";
 import { stagesOf, type Stages, type Step, type StepState } from "@/ui/job-stages";
@@ -146,7 +147,7 @@ function Outcome({ stages, follow, id }: { stages: Stages; follow: JobFollow; id
         <span className="outcome__counts">{parts.join(", ")}.</span>
       </p>
       <div className="actions">
-        <Link href={`/targets/${id}`} className="button">
+        <Link href={`/targets/${id}`} className={buttonClass(follow.state === "done")}>
           Run the checks
         </Link>
         <Link href={`/targets/${id}/build`} className="button button--quiet">
@@ -193,6 +194,7 @@ function RunCard({
   setModel: (model: ModelAlias) => void;
 }) {
   const blocked = run.token === null || run.busy || !view.claude.available;
+  const built = run.follow.state === "done";
   return (
     <section className="sheet" aria-labelledby="auto-heading">
       <h2 id="auto-heading">Run</h2>
@@ -213,7 +215,7 @@ function RunCard({
         </select>
         <button
           type="button"
-          className="button"
+          className={buttonClass(!built)}
           disabled={blocked}
           onClick={() => run.start(model)}
         >

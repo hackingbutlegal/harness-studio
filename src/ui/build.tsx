@@ -9,6 +9,7 @@ import { agentProposal } from "@/lib/components/proposal";
 import { studioPathFor } from "@/lib/config/studio";
 import type { Proposal } from "@/lib/components/types";
 import type { EnvelopeNotes } from "@/lib/settings-proposal/envelope";
+import { buildAccent, buttonClass } from "@/ui/accent";
 import { api, errorText } from "@/ui/api";
 import { needsSettings, withProposals } from "@/ui/build-proposals";
 import { DecisionList } from "@/ui/decisions";
@@ -163,7 +164,7 @@ function SettingsEditor(args: EditorArgs) {
       <div className="actions">
         <button
           type="button"
-          className="button"
+          className="button button--quiet"
           onClick={editor.save}
           disabled={editor.token === null}
         >
@@ -361,26 +362,34 @@ function initialSelection(rows: readonly BuildComponentView[]): Set<string> {
 function BuildBar({
   pending,
   ordered,
+  previewed,
   onUseProposals,
   onPreview,
 }: {
   pending: number;
   ordered: number;
+  previewed: boolean;
   onUseProposals: () => void;
   onPreview: () => void;
 }) {
   const { token } = useToken();
+  const accent = buildAccent(pending, previewed);
   const plural = (n: number) => (n === 1 ? "component" : "components");
   return (
     <div className="actions build-bar">
       {pending > 0 && (
-        <button type="button" className="button" onClick={onUseProposals} disabled={token === null}>
+        <button
+          type="button"
+          className={buttonClass(accent === "proposals")}
+          onClick={onUseProposals}
+          disabled={token === null}
+        >
           Use the proposed settings for {pending} {plural(pending)}
         </button>
       )}
       <button
         type="button"
-        className="button"
+        className={buttonClass(accent === "preview")}
         onClick={onPreview}
         disabled={token === null || ordered === 0 || pending > 0}
       >
@@ -496,6 +505,7 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
         <BuildBar
           pending={pending.length}
           ordered={ordered.length}
+          previewed={actions.plan !== null}
           onUseProposals={() => void actions.useProposals(chosen)}
           onPreview={() => void actions.preview(ordered)}
         />

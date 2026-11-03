@@ -1,4 +1,3 @@
-import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { z } from "zod";
@@ -11,11 +10,16 @@ import {
   type StartResult,
   type StatusResult,
 } from "@/lib/adapters/types";
+import { ensureRepoDir, workRelPath, writeRepoFile } from "@/lib/api/repo-fs";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { RunResult, Runner } from "@/lib/evidence/git";
 
 export interface ComposeAdapterDeps {
-  writeFile: (path: string, content: string) => Promise<void>;
+  /**
+   * Writes `<studio>/.work/<rel>` and returns its absolute path. The studio folder is the
+   * only place the adapter writes; the repo is never touched.
+   */
+  writeWorkFile: (studioPath: string, rel: string, content: string) => Promise<string>;
 }
 
 const QUERY_TIMEOUT_MS = 60_000;
@@ -124,8 +128,11 @@ async function start(
     throw new Error(`compose adapter: config --services listed no services for "${cfg.id}"`);
   }
   await refuseExistingProject(cfg, base, run);
-  const overridePath = join(cfg.repoPath, ".work", `compose-override.${runId}.yml`);
-  await deps.writeFile(overridePath, overrideYaml(named, runId));
+  const overridePath = await deps.writeWorkFile(
+    cfg.studioPath,
+    `compose-override.${runId}.yml`,
+    overrideYaml(named, runId),
+  );
   const upArgs = [...base, "-f", overridePath, "up", "-d"];
   check("up -d", await run(engine, upArgs, { cwd, timeoutMs: UP_TIMEOUT_MS }));
   return { runId, label };
@@ -209,14 +216,14 @@ async function status(cfg: TargetConfig, run: Runner): Promise<StatusResult> {
 /**
  * Builds a Docker/Podman Compose adapter.
  *
- * `start` labels every service with `io.harness-studio.run=<runId>` through a
- * generated override file, and refuses to start a project that already has
- * containers (those must be adopted, not relabelled). `stop` only stops and
- * removes containers carrying the run label, so adopted or user-started
+ * `start` labels every service with `io.harness-studio.run=<runId>` through an
+ * override file generated under `<studio>/.work/`, and refuses to start a project
+ * that already has containers (those must be adopted, not relabelled). `stop` only
+ * stops and removes containers carrying the run label, so adopted or user-started
  * containers are never touched. `status` treats an `unhealthy` container as not running.
  *
  * Args:
- *   deps: The file-writing boundary used for the override file.
+ *   deps: The studio-folder write boundary used for the override file.
  *
  * Returns:
  *   An Adapter driven by `orchestration.handle.file` and `orchestration.handle.project`.
@@ -230,11 +237,18 @@ export function createComposeAdapter(deps: ComposeAdapterDeps): Adapter {
   };
 }
 
-async function writeFileCreatingParent(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, content, "utf8");
+/** Confined `<studio>/.work/` write: every path part is lstat-checked and no symlink is followed. */
+async function writeStudioWorkFile(
+  studioPath: string,
+  rel: string,
+  content: string,
+): Promise<string> {
+  const path = workRelPath(rel);
+  await ensureRepoDir(studioPath, dirname(path));
+  await writeRepoFile(studioPath, path, content);
+  return join(studioPath, path);
 }
 
 export const composeAdapter: Adapter = createComposeAdapter({
-  writeFile: writeFileCreatingParent,
+  writeWorkFile: writeStudioWorkFile,
 });

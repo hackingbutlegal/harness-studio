@@ -141,6 +141,41 @@ export interface AgentRunOptions {
 /** Runs one headless agent session; never throws for a run that started and ended. */
 export type AgentRunner = (req: AgentRunRequest, opts?: AgentRunOptions) => Promise<AgentRunResult>;
 
+/**
+ * One `claude plugin eval` over a plugin directory the app scaffolded. The tool runs each
+ * eval case itself and writes its `--json` document to `resultPath`; the caller reads that.
+ */
+export interface PluginEvalRequest {
+  /** The model-policy task type the eval is governed under, for example `harness-check`. */
+  taskType: string;
+  /** Absolute path of the plugin directory holding the skill, the prompts and the graders. */
+  pluginDir: string;
+  /** Absolute path the tool writes its result document to. */
+  resultPath: string;
+  /** Working directory for the eval. */
+  cwd: string;
+  /** Agent runs per case. */
+  runs: number;
+  /** Hard spend ceiling for the whole eval. */
+  maxCostUsd: number;
+  model: ModelAlias;
+  /** Hard wall-clock limit; the child is killed when it passes. */
+  timeoutMs: number;
+}
+
+export interface PluginEvalResult {
+  /** The arguments `claude` ran with, without the program name. */
+  argv: string[];
+  /** Exit code, or null when the process did not exit normally. */
+  exitCode: number | null;
+  stderr: string;
+  /** True when the timeout killed the process. */
+  timedOut: boolean;
+}
+
+/** Runs one `claude plugin eval`; resolves for every outcome of a process that was started. */
+export type PluginEvalRunner = (req: PluginEvalRequest) => Promise<PluginEvalResult>;
+
 export interface ClaudeAvailability {
   available: boolean;
   /** `claude --version` output, for example `2.1.312`, when available. */

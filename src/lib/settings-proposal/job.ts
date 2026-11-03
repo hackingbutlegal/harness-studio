@@ -60,16 +60,24 @@ export function interpretOutput(result: AgentRunResult): Interpreted {
   return { envelope: null, origin: "none", note: why };
 }
 
-/** A repo-confined existence test for cross-checks: a directory or a file. */
+/** True when a repo lookup returned something; a refused or failed lookup counts as absent. */
+async function found(lookup: Promise<unknown>): Promise<boolean> {
+  try {
+    return (await lookup) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A repo-confined existence test for cross-checks: a listable directory, else a readable
+ * file. A path that is neither (missing, outside the repo, under a regular file, or refused
+ * by the confinement) is absent, so a bad path is a finding on the record, not a failed job.
+ */
 function existsIn(deps: HandlerDeps, cfg: TargetConfig): CheckIo["exists"] {
-  return async (rel) => {
-    if ((await deps.listDir(cfg.repoPath, rel)) !== null) return true;
-    try {
-      return (await deps.readRepoFile(cfg.repoPath, rel)) !== null;
-    } catch {
-      return false;
-    }
-  };
+  return async (rel) =>
+    (await found(deps.listDir(cfg.repoPath, rel))) ||
+    (await found(deps.readRepoFile(cfg.repoPath, rel)));
 }
 
 async function writeProposalFile(

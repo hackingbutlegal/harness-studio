@@ -1,6 +1,10 @@
+import { mkdir, readFile, rm, stat, symlink } from "node:fs/promises";
+import { join } from "node:path";
+
 import { describe, expect, test } from "vitest";
 
 import { composeAdapter, createComposeAdapter } from "@/lib/adapters/compose-adapter";
+import { newWorldDirs, snapshotDir } from "@/lib/components/test-world-dirs";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { RunOptions, RunResult, Runner } from "@/lib/evidence/git";
 
@@ -40,15 +44,18 @@ function recordingRunner(calls: string[][]): Runner {
   return scriptedRunner(calls);
 }
 
+type WorkWrite = { studioPath: string; rel: string; content: string };
+
 function recordingWriter(): {
-  writes: { path: string; content: string }[];
-  writeFile: (path: string, content: string) => Promise<void>;
+  writes: WorkWrite[];
+  writeWorkFile: (studioPath: string, rel: string, content: string) => Promise<string>;
 } {
-  const writes: { path: string; content: string }[] = [];
+  const writes: WorkWrite[] = [];
   return {
     writes,
-    writeFile: async (path, content) => {
-      writes.push({ path, content });
+    writeWorkFile: async (studioPath, rel, content) => {
+      writes.push({ studioPath, rel, content });
+      return join(studioPath, ".work", rel);
     },
   };
 }
@@ -62,7 +69,7 @@ describe("compose start", () => {
     const calls: string[][] = [];
     const optsLog: (RunOptions | undefined)[] = [];
     const writer = recordingWriter();
-    const adapter = createComposeAdapter({ writeFile: writer.writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: writer.writeWorkFile });
     const run = scriptedRunner(
       calls,
       (argv) => (argv.includes("--services") ? { stdout: "web\nworker\n" } : undefined),
@@ -72,9 +79,12 @@ describe("compose start", () => {
     const result = await adapter.start(cfg, "RUN1", run);
 
     expect(result).toEqual({ runId: "RUN1", label: "io.harness-studio.run=RUN1" });
-    const overridePath = "/repo/.work/compose-override.RUN1.yml";
+    const overridePath = "/repo_studio/.work/compose-override.RUN1.yml";
     expect(writer.writes).toHaveLength(1);
-    expect(writer.writes[0]?.path).toBe(overridePath);
+    expect(writer.writes[0]).toMatchObject({
+      studioPath: "/repo_studio",
+      rel: "compose-override.RUN1.yml",
+    });
     const content = writer.writes[0]?.content ?? "";
     expect(content).toContain('"web":');
     expect(content).toContain('"worker":');
@@ -94,7 +104,7 @@ describe("compose start", () => {
   test("refuses a project that already has containers: no override write, no up", async () => {
     const calls: string[][] = [];
     const writer = recordingWriter();
-    const adapter = createComposeAdapter({ writeFile: writer.writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: writer.writeWorkFile });
     const run = scriptedRunner(calls, (argv) => {
       if (argv.includes("--services")) {
         return { stdout: "web\n" };
@@ -111,7 +121,7 @@ describe("compose start", () => {
 
   test("throws with stderr when the existing-project check fails", async () => {
     const writer = recordingWriter();
-    const adapter = createComposeAdapter({ writeFile: writer.writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: writer.writeWorkFile });
     const run = scriptedRunner([], (argv) =>
       argv.includes("--all") ? { code: 1, stderr: "daemon down" } : { stdout: "web\n" },
     );
@@ -122,7 +132,7 @@ describe("compose start", () => {
   test("a failing config --services throws with step, code and stderr; up never runs", async () => {
     const calls: string[][] = [];
     const writer = recordingWriter();
-    const adapter = createComposeAdapter({ writeFile: writer.writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: writer.writeWorkFile });
     const run = scriptedRunner(calls, () => ({ code: 15, stderr: "bad compose file" }));
 
     await expect(adapter.start(cfg, "RUN1", run)).rejects.toThrow(
@@ -134,7 +144,7 @@ describe("compose start", () => {
 
   test("throws with code and stderr when up -d fails", async () => {
     const calls: string[][] = [];
-    const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: recordingWriter().writeWorkFile });
     const run = scriptedRunner(calls, (argv) => {
       if (argv.includes("--services")) {
         return { stdout: "web\n" };
@@ -146,7 +156,7 @@ describe("compose start", () => {
   });
 
   test("throws when config --services lists no services", async () => {
-    const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: recordingWriter().writeWorkFile });
     await expect(adapter.start(cfg, "RUN1", recordingRunner([]))).rejects.toThrow(/no services/);
   });
 });
@@ -157,7 +167,7 @@ describe("compose start preconditions", () => {
     async (runId) => {
       const calls: string[][] = [];
       const writer = recordingWriter();
-      const adapter = createComposeAdapter({ writeFile: writer.writeFile });
+      const adapter = createComposeAdapter({ writeWorkFile: writer.writeWorkFile });
       await expect(adapter.start(cfg, runId, recordingRunner(calls))).rejects.toThrow(/runId/);
       expect(calls).toHaveLength(0);
       expect(writer.writes).toHaveLength(0);
@@ -167,7 +177,7 @@ describe("compose start preconditions", () => {
   test.each(["file", "project"])("throws naming the missing handle key %s", async (key) => {
     const handle = { file: "compose.yml", project: "demo", [key]: "" };
     const broken = { ...cfg, orchestration: { adapter: "compose" as const, handle } };
-    const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: recordingWriter().writeWorkFile });
     await expect(adapter.start(broken, "RUN1", recordingRunner([]))).rejects.toThrow(
       new RegExp(`"${key}".*"demo"`),
     );
@@ -185,13 +195,54 @@ describe("compose start preconditions", () => {
       seen.push({ cmd, cwd: opts?.cwd });
       return { ...OK, stdout: args.includes("--services") ? "web\n" : "" };
     };
-    const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: recordingWriter().writeWorkFile });
     await adapter.start({ ...cfg, containerEngine: "podman" }, "RUN1", run);
     expect(seen).toEqual([
       { cmd: "podman", cwd: "/repo" },
       { cmd: "podman", cwd: "/repo" },
       { cmd: "podman", cwd: "/repo" },
     ]);
+  });
+});
+
+describe("compose start on disk", () => {
+  const servicesRunner = (calls: string[][]): Runner =>
+    scriptedRunner(calls, (argv) =>
+      argv.includes("--services") ? { stdout: "web\n" } : undefined,
+    );
+
+  test("writes the override under <studio>/.work and leaves the repo byte-identical", async () => {
+    const world = await newWorldDirs("compose-start");
+    await mkdir(join(world.repo, "src"));
+    const before = await snapshotDir(world.repo);
+    const onDisk = { ...cfg, repoPath: world.repo, studioPath: world.studio };
+    const calls: string[][] = [];
+
+    await composeAdapter.start(onDisk, "RUN1", servicesRunner(calls));
+
+    const overridePath = join(world.studio, ".work", "compose-override.RUN1.yml");
+    expect(await readFile(overridePath, "utf8")).toContain('"io.harness-studio.run": "RUN1"');
+    expect(calls.at(-1)).toEqual([...COMPOSE, "-f", overridePath, "up", "-d"]);
+    expect(await snapshotDir(world.repo)).toEqual(before);
+    await expect(stat(join(world.repo, ".work"))).rejects.toThrow();
+    await rm(world.root, { recursive: true, force: true });
+  });
+
+  test("refuses a symlinked <studio>/.work before up and writes nothing through it", async () => {
+    const world = await newWorldDirs("compose-start");
+    const outside = join(world.root, "outside");
+    await mkdir(outside);
+    await symlink(outside, join(world.studio, ".work"));
+    const onDisk = { ...cfg, repoPath: world.repo, studioPath: world.studio };
+    const calls: string[][] = [];
+
+    await expect(composeAdapter.start(onDisk, "RUN1", servicesRunner(calls))).rejects.toThrow(
+      /symlink/,
+    );
+
+    expect(calls.some((argv) => argv.includes("up"))).toBe(false);
+    await expect(stat(join(outside, "compose-override.RUN1.yml"))).rejects.toThrow();
+    await rm(world.root, { recursive: true, force: true });
   });
 });
 
@@ -280,7 +331,7 @@ describe("compose stop", () => {
       }
       return undefined;
     });
-    const adapter = createComposeAdapter({ writeFile: recordingWriter().writeFile });
+    const adapter = createComposeAdapter({ writeWorkFile: recordingWriter().writeWorkFile });
 
     await adapter.stop(cfg, "RUN1", run);
     expect(containers.size).toBe(0);
