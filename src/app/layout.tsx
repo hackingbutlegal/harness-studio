@@ -1,4 +1,4 @@
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist_Mono, Hanken_Grotesk } from "next/font/google";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -6,7 +6,7 @@ import { TokenControl, TokenProvider } from "@/ui/token-context";
 
 import "@/app/globals.css";
 
-const sans = Geist({ subsets: ["latin"], variable: "--font-sans" });
+const sans = Hanken_Grotesk({ subsets: ["latin"], variable: "--font-sans" });
 const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
 export const metadata = {
