@@ -8,6 +8,7 @@ import type {
   EvaluateResult,
   LabResult,
   PlanResult,
+  RemoveResult,
   SettingsProposalResult,
 } from "@/lib/api/handlers";
 import type { EvaluateAllResult, FileView, TargetListItem, TargetView } from "@/lib/api/views";
@@ -76,6 +77,11 @@ async function post<T>(path: string, body: unknown, token: string | null): Promi
   return parse<T>(await fetch(path, { method: "POST", headers, body: JSON.stringify(body) }));
 }
 
+async function del<T>(path: string, token: string): Promise<T> {
+  const headers = { "content-type": "application/json", "x-harness-token": token };
+  return parse<T>(await fetch(path, { method: "DELETE", headers, body: "{}" }));
+}
+
 function targetPath(id: string): string {
   return `/api/targets/${encodeURIComponent(id)}`;
 }
@@ -121,6 +127,7 @@ export const api = {
     ),
   indexCodeGraph: (token: string, targetId: string) =>
     post<CodeGraphResult>("/api/code-graph", { targetId }, token),
+  removeTarget: (token: string, id: string) => del<RemoveResult>(targetPath(id), token),
 };
 
 /** Turns any thrown value into the message shown to the user. */

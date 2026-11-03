@@ -10,6 +10,7 @@ import {
   readResultHashes,
   readRunRecord,
   removeRunRecord,
+  removeTargetFiles,
   writeAuthoritativeConfig,
   writeResultHash,
   writeRunRecord,
@@ -164,5 +165,29 @@ describe("lab run record", () => {
 
   test("rejects a non-slug target id", async () => {
     await expect(readRunRecord("../x", root)).rejects.toThrow(/Invalid target id/);
+  });
+});
+
+describe("removeTargetFiles", () => {
+  const record = { runId: "r1", startedAt: "2026-10-27T12:00:00.000Z", jobId: "j1" };
+
+  test("removes the config, run record and result hashes and nothing else", async () => {
+    await writeAuthoritativeConfig(cfgFor(repo), root);
+    await writeRunRecord("t", record, root);
+    await writeResultHash("t", "hooks", "a".repeat(64), root);
+    await writeAuthoritativeConfig({ ...cfgFor(repo), id: "other" }, root);
+    await removeTargetFiles("t", root);
+    const dir = dirname(appStorePaths("t", root).configPath);
+    expect(await readdir(dir)).toEqual(["other.json"]);
+    expect(await readRunRecord("t", root)).toBeUndefined();
+    expect(await readResultHashes("t", root)).toEqual({});
+  });
+
+  test("is fine when nothing is stored", async () => {
+    await expect(removeTargetFiles("t", root)).resolves.toBeUndefined();
+  });
+
+  test("rejects a non-slug target id", async () => {
+    await expect(removeTargetFiles("../x", root)).rejects.toThrow(/Invalid target id/);
   });
 });

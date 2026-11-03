@@ -416,6 +416,40 @@ code {
   color: var(--ink);
 }
 
+/* The second click of a removal: quiet, in the failed-state colour, never pen-filled. */
+.button--danger {
+  background: transparent;
+  border-color: var(--st-failed);
+  color: var(--st-failed);
+}
+
+.button--danger:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--st-failed) 10%, transparent);
+  border-color: var(--st-failed);
+  color: var(--st-failed);
+}
+
+.register td.register__actions {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.register td.register__actions .field {
+  min-width: 22rem;
+  white-space: normal;
+  text-align: left;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .input,
 .textarea {
   font: inherit;

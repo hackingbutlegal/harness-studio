@@ -45,6 +45,7 @@ import {
   readResultHashes,
   readRunRecord,
   removeRunRecord,
+  removeTargetFiles,
   writeAuthoritativeConfig,
   writeResultHash,
   writeRunRecord,
@@ -102,6 +103,8 @@ export interface HandlerDeps {
   readRunRecord: (targetId: string) => Promise<RunRecord | undefined>;
   writeRunRecord: (targetId: string, record: RunRecord) => Promise<void>;
   removeRunRecord: (targetId: string) => Promise<void>;
+  /** Removes every app-owned file for the target; the studio folder and the repo stay. */
+  removeTarget: (targetId: string) => Promise<void>;
   jobs: { startJob: typeof startJob; getJob: typeof getJob };
   /** Runs the user's local Claude Code headlessly; tests inject a scripted double. */
   agentRunner: AgentRunner;
@@ -477,6 +480,40 @@ export async function configFor(deps: HandlerDeps, targetId: string): Promise<Ta
   return deps.readConfig(targetId);
 }
 
+export type RemoveResult = { removed: string; studioPath: string | null } | Refused;
+
+/**
+ * Forgets a stored target: removes its config, result hashes, allowlist and lab run record
+ * from the app store. The studio folder and the repo are left as they are, so the files
+ * already written can be read or thrown away by hand.
+ *
+ * Refuses while this app has a lab run recorded for the target, because the record is the
+ * only handle on the containers it started; stop the lab first.
+ *
+ * Throws:
+ *   NotFoundError when no target has that id. A config that cannot be read is still removed,
+ *   since removing it is the way out of that state.
+ */
+export async function removeTarget(deps: HandlerDeps, targetId: string): Promise<RemoveResult> {
+  if (!TARGET_ID_PATTERN.test(targetId) || !(await deps.listTargetIds()).includes(targetId)) {
+    throw new NotFoundError(`unknown target ${JSON.stringify(targetId)}; nothing to remove`);
+  }
+  if ((await deps.readRunRecord(targetId)) !== undefined) {
+    return {
+      refused: targetId,
+      reason: `target ${targetId} has a lab run this app started; stop the lab before removing it`,
+    };
+  }
+  let studioPath: string | null = null;
+  try {
+    studioPath = (await deps.readConfig(targetId)).studioPath;
+  } catch {
+    studioPath = null;
+  }
+  await deps.removeTarget(targetId);
+  return { removed: targetId, studioPath };
+}
+
 async function takenRefusal(deps: HandlerDeps, id: string): Promise<Refused | undefined> {
   if (!(await deps.listTargetIds()).includes(id)) return undefined;
   const { repoPath } = await deps.readConfig(id);
@@ -547,6 +584,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     readRunRecord: (targetId) => readRunRecord(targetId, storeRoot),
     writeRunRecord: (targetId, record) => writeRunRecord(targetId, record, storeRoot),
     removeRunRecord: (targetId) => removeRunRecord(targetId, storeRoot),
+    removeTarget: (targetId) => removeTargetFiles(targetId, storeRoot),
     jobs: { startJob, getJob },
     agentRunner: claudeRunner,
     pluginEval: claudePluginEval,
