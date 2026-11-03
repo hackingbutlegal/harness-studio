@@ -184,6 +184,17 @@ export async function removeRunRecord(targetId: string, root: string = homedir()
   await rm(labRunPath, { force: true });
 }
 
+/**
+ * Removes every app-owned file for a target: config, allowlist, lab run record and result
+ * hashes. Missing files are fine. Nothing under the repo or the studio folder is touched.
+ */
+export async function removeTargetFiles(targetId: string, root: string = homedir()): Promise<void> {
+  const paths = appStorePaths(targetId, root);
+  for (const path of Object.values(paths)) {
+    await rm(path, { force: true });
+  }
+}
+
 const resultHashesSchema = z.record(
   z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
   z.string().regex(/^[0-9a-f]{64}$/),

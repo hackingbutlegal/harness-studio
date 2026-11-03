@@ -59,5 +59,6 @@ Nothing was written under `/tmp/hs-demo`. The full record is in
 `/tmp/hs-demo_studio/.work/setup-record.md`, and the generated check runs by hand with
 `bash /tmp/hs-demo_studio/scripts/readiness.sh`.
 
-To clean up, stop the file server, then remove `/tmp/hs-demo`, `/tmp/hs-demo_studio` and the
-target's files `~/.harness-studio/targets/demo.json` and `demo.results.json`.
+To clean up, stop the file server, press Remove next to `demo` on the Targets page (or send
+`DELETE /api/targets/demo` with the token), then remove `/tmp/hs-demo` and `/tmp/hs-demo_studio`
+by hand: the app forgets the target but never deletes a studio folder.

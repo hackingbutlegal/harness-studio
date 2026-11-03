@@ -4,27 +4,28 @@ Part of the [Harness Studio](../README.md) documentation.
 
 ## Routes
 
-| Route                                                      | Tier       | Body or query                                 | Returns                                                           |
-| ---------------------------------------------------------- | ---------- | --------------------------------------------- | ----------------------------------------------------------------- |
-| `POST /api/onboard`                                        | read       | `{ repoPath }`                                | The detected draft config                                         |
-| `POST /api/onboard`                                        | write      | `{ confirm, replace? }`                       | `{ stored, notes }`, or a refusal when the id is stored           |
-| `POST /api/plan`                                           | write      | `{ targetId, component }`                     | The plan with a unified diff per changed path                     |
-| `POST /api/apply`                                          | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal                                        |
-| `POST /api/build/plan`                                     | write      | `{ targetId, components }`                    | One plan for those components, with a diff per changed path       |
-| `POST /api/build/apply`                                    | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal for the whole build                    |
-| `POST /api/lab`                                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`                     |
-| `POST /api/evaluate`                                       | run        | `{ targetId, component }`                     | The result record                                                 |
-| `POST /api/evaluate-all`                                   | run        | `{ targetId }`                                | The summary, `ranAt`, `targetRevision` and `reportPath`           |
-| `POST /api/baseline`                                       | run        | `{ targetId, action, model?, maxBudgetUsd? }` | `{ jobId, detail }` or a refusal                                  |
-| `POST /api/code-graph`                                     | run        | `{ targetId }`                                | `{ jobId, detail }` or a refusal                                  |
-| `POST /api/settings-proposal`                              | run        | `{ targetId, component }`                     | `{ jobId, detail }` or a refusal                                  |
-| `POST /api/auto-build`                                     | run        | `{ targetId, model? }`                        | `{ jobId, detail }` or a refusal                                  |
-| `GET /api/jobs/:id`, `POST /api/jobs/:id`                  | read / run | `{ action: "cancel" }` for POST               | Server-sent events; cancel result                                 |
-| `GET /api/targets`                                         | read       |                                               | `[{ id, label, repoPath, studioPath, task }]`, or `{ id, error }` |
-| `GET /api/targets/:id`                                     | read       |                                               | `{ config, components, summary, baseline, claude, codeGraph }`    |
-| `GET /api/targets/:id/file?path=.work/...`                 | read       | `path` must start with `.work/`               | `{ path, content, truncated }`, at most 256 KiB of text           |
-| `GET /api/targets/:id/build`                               | read       |                                               | `{ targetId, repoPath, label, task, facts, components }`          |
-| `GET /api/targets/:id/settings-proposal-prompt?component=` | read       |                                               | `{ component, prompt, codeGraph: { available, reason } }`         |
+| Route                                                      | Tier       | Body or query                                 | Returns                                                             |
+| ---------------------------------------------------------- | ---------- | --------------------------------------------- | ------------------------------------------------------------------- |
+| `POST /api/onboard`                                        | read       | `{ repoPath }`                                | The detected draft config                                           |
+| `POST /api/onboard`                                        | write      | `{ confirm, replace? }`                       | `{ stored, notes }`, or a refusal when the id is stored             |
+| `POST /api/plan`                                           | write      | `{ targetId, component }`                     | The plan with a unified diff per changed path                       |
+| `POST /api/apply`                                          | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal                                          |
+| `POST /api/build/plan`                                     | write      | `{ targetId, components }`                    | One plan for those components, with a diff per changed path         |
+| `POST /api/build/apply`                                    | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal for the whole build                      |
+| `POST /api/lab`                                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`                       |
+| `POST /api/evaluate`                                       | run        | `{ targetId, component }`                     | The result record                                                   |
+| `POST /api/evaluate-all`                                   | run        | `{ targetId }`                                | The summary, `ranAt`, `targetRevision` and `reportPath`             |
+| `POST /api/baseline`                                       | run        | `{ targetId, action, model?, maxBudgetUsd? }` | `{ jobId, detail }` or a refusal                                    |
+| `POST /api/code-graph`                                     | run        | `{ targetId }`                                | `{ jobId, detail }` or a refusal                                    |
+| `POST /api/settings-proposal`                              | run        | `{ targetId, component }`                     | `{ jobId, detail }` or a refusal                                    |
+| `POST /api/auto-build`                                     | run        | `{ targetId, model? }`                        | `{ jobId, detail }` or a refusal                                    |
+| `GET /api/jobs/:id`, `POST /api/jobs/:id`                  | read / run | `{ action: "cancel" }` for POST               | Server-sent events; cancel result                                   |
+| `GET /api/targets`                                         | read       |                                               | `[{ id, label, repoPath, studioPath, task }]`, or `{ id, error }`   |
+| `GET /api/targets/:id`                                     | read       |                                               | `{ config, components, summary, baseline, claude, codeGraph }`      |
+| `DELETE /api/targets/:id`                                  | write      | `{}`                                          | `{ removed, studioPath }`, or a refusal while a lab run is recorded |
+| `GET /api/targets/:id/file?path=.work/...`                 | read       | `path` must start with `.work/`               | `{ path, content, truncated }`, at most 256 KiB of text             |
+| `GET /api/targets/:id/build`                               | read       |                                               | `{ targetId, repoPath, label, task, facts, components }`            |
+| `GET /api/targets/:id/settings-proposal-prompt?component=` | read       |                                               | `{ component, prompt, codeGraph: { available, reason } }`           |
 
 `component` is one of `local-validation`, `external-integrations`, `operational-interfaces`,
 `context-management`, `deterministic-tools`, `memory`, `hooks`, `telemetry`, `skills`,

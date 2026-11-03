@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { noPluginEval } from "@/lib/agent/fake-runner";
 import { BadRequestError, NotFoundError } from "@/lib/api/errors";
-import { createHandlers, createProductionDeps, type HandlerDeps } from "@/lib/api/handlers";
+import {
+  createHandlers,
+  createProductionDeps,
+  removeTarget,
+  type HandlerDeps,
+} from "@/lib/api/handlers";
 import { assertNoSymlinkParts, ensureRepoDir } from "@/lib/api/repo-fs";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import { EXAMPLE_CONFIG as HOOKS_EXAMPLE } from "@/lib/components/hooks/config";
@@ -112,6 +117,15 @@ function fakeRunRecords(): Pick<
   };
 }
 
+function fakeRemoveTarget(): Pick<HandlerDeps, "removeTarget"> {
+  return {
+    removeTarget: async (targetId) => {
+      calls.push({ method: "removeTarget", args: [targetId] });
+      configs.delete(targetId);
+    },
+  };
+}
+
 function fakeDeps(): HandlerDeps {
   const adapter = fakeAdapter();
   return {
@@ -137,6 +151,7 @@ function fakeDeps(): HandlerDeps {
     },
     ...fakeRepoFs(),
     ...fakeRunRecords(),
+    ...fakeRemoveTarget(),
     writeResult: async (workDir, record) => {
       calls.push({ method: "writeResult", args: [workDir, record] });
       return join(workDir, "results", `${record.component}.json`);
@@ -785,5 +800,38 @@ describe("handleBuildPlan and handleBuildApply", () => {
   test("a component without saved settings is a bad request naming it", async () => {
     configs.set("t", cfgFor("t"));
     await expect(h().handleBuildPlan(buildBody, OK)).rejects.toThrow(/hooks/);
+  });
+});
+
+describe("removeTarget", () => {
+  test("removes a stored target and reports its studio folder", async () => {
+    const deps = fakeDeps();
+    const result = await removeTarget(deps, "t");
+    expect(result).toEqual({ removed: "t", studioPath: join(workRoot, "t_studio") });
+    expect(calls).toEqual([{ method: "removeTarget", args: ["t"] }]);
+    expect(await deps.listTargetIds()).toEqual(["other"]);
+  });
+
+  test("removes a target whose config cannot be read, without a studio path", async () => {
+    const deps = { ...fakeDeps(), listTargetIds: async () => ["broken"] };
+    const result = await removeTarget(deps, "broken");
+    expect(result).toEqual({ removed: "broken", studioPath: null });
+    expect(calls).toEqual([{ method: "removeTarget", args: ["broken"] }]);
+  });
+
+  test("throws NotFoundError for an unknown or malformed id and removes nothing", async () => {
+    await expect(removeTarget(fakeDeps(), "nope")).rejects.toBeInstanceOf(NotFoundError);
+    await expect(removeTarget(fakeDeps(), "../t")).rejects.toBeInstanceOf(NotFoundError);
+    expect(calls).toEqual([]);
+  });
+
+  test("refuses while a lab run is recorded and keeps every file", async () => {
+    runRecords.set("t", { runId: "r1", startedAt: "2026-10-27T12:00:00.000Z", jobId: "j1" });
+    const result = await removeTarget(fakeDeps(), "t");
+    expect(result).toEqual({
+      refused: "t",
+      reason: "target t has a lab run this app started; stop the lab before removing it",
+    });
+    expect(calls).toEqual([]);
   });
 });

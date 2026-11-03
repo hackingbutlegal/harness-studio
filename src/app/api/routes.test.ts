@@ -20,7 +20,7 @@ import { POST as settingsProposalPost } from "@/app/api/settings-proposal/route"
 import { GET as proposalPromptGet } from "@/app/api/targets/[id]/settings-proposal-prompt/route";
 import { GET as buildGet } from "@/app/api/targets/[id]/build/route";
 import { GET as fileGet } from "@/app/api/targets/[id]/file/route";
-import { GET as targetGet } from "@/app/api/targets/[id]/route";
+import { DELETE as targetDelete, GET as targetGet } from "@/app/api/targets/[id]/route";
 import { GET as targetsGet } from "@/app/api/targets/route";
 import { startJob, waitForJob } from "@/lib/jobs/job-runner";
 import { getSessionToken } from "@/lib/safety/auth";
@@ -33,6 +33,10 @@ function post(body: unknown, headers: Record<string, string> = LOOPBACK): Reques
     headers,
     body: JSON.stringify(body),
   });
+}
+
+function del(headers: Record<string, string> = LOOPBACK): Request {
+  return new Request("http://127.0.0.1:3000/api/x", { method: "DELETE", headers, body: "{}" });
 }
 
 function ctx(id: string): { params: Promise<{ id: string }> } {
@@ -64,6 +68,7 @@ describe("write and run routes without the token", () => {
     ["code-graph", () => codeGraphPost(post({ targetId: "t" }))],
     ["jobs cancel", () => jobPost(post({ action: "cancel" }), ctx("j"))],
     ["onboard confirm", () => onboardPost(post({ confirm: {} }))],
+    ["target delete", () => targetDelete(del(), ctx("t"))],
   ];
 
   test.each(cases)("%s is 401", async (_name, call) => {
