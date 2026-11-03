@@ -53,12 +53,19 @@ async function readDirOrReport(
   }
 }
 
+/** A directory below the root that holds its own `.git` is another checkout, not this repo. */
+function isNestedCheckout(entries: Dirent[], depth: number): boolean {
+  return depth > 0 && entries.some((entry) => entry.name === ".git");
+}
+
 /**
  * Lists regular files under `root`, descending into directories up to depth 4.
  *
  * Root is depth 0, so `a/b/c/d/file` is found and `a/b/c/d/e/file` is not.
  * Symlinks are neither followed nor listed. A directory that cannot be read is
- * skipped and reported rather than aborting the walk.
+ * skipped and reported rather than aborting the walk. A directory with its own
+ * `.git` entry (a git worktree such as Claude Code's `.claude/worktrees/*`, a
+ * submodule or a vendored clone) is another checkout and is skipped whole.
  *
  * Args:
  *   root: Absolute repo directory.
@@ -72,6 +79,7 @@ export async function walkRepo(root: string): Promise<{ files: string[]; problem
   const problems: string[] = [];
   async function visit(relDir: string, depth: number): Promise<void> {
     const entries = await readDirOrReport(root, relDir, problems);
+    if (isNestedCheckout(entries, depth)) return;
     for (const entry of entries) {
       const rel = relDir === "" ? entry.name : `${relDir}/${entry.name}`;
       if (entry.isFile()) {
