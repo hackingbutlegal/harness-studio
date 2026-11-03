@@ -6,7 +6,6 @@ import { useCallback, useEffect, useState } from "react";
 import type { BuildPlanResult } from "@/lib/api/handlers";
 import type { BuildComponentView, BuildView } from "@/lib/build/view";
 import { agentProposal } from "@/lib/components/proposal";
-import { studioPathFor } from "@/lib/config/studio";
 import type { Proposal } from "@/lib/components/types";
 import type { EnvelopeNotes } from "@/lib/settings-proposal/envelope";
 import { buildAccent, buttonClass } from "@/ui/accent";
@@ -473,8 +472,8 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
       <section className="field hero">
         <h1>Build the harness for {view.label}</h1>
         <p className="hint">
-          Files are written to <code className="mono">{studioPathFor(view.repoPath)}</code>; the
-          repo is never changed.
+          Files are written to <code className="mono">{view.studioPath}</code>; the repo is never
+          changed.
         </p>
         <p>{view.task}</p>
         <p className="hint">Detected: {view.facts}</p>
@@ -514,7 +513,7 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
       {actions.plan !== null && (
         <PlanReview
           targetId={view.targetId}
-          studioPath={studioPathFor(view.repoPath)}
+          studioPath={view.studioPath}
           plan={actions.plan}
           titles={titles}
           onWritten={reloadView}

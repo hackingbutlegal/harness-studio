@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { createHandlers, createProductionDeps } from "@/lib/api/handlers";
 import type { Adapter, ProbeResult } from "@/lib/adapters/types";
+import { writeAuthoritativeConfig } from "@/lib/config/app-store";
 import { studioPathFor } from "@/lib/config/studio";
 import type { TargetConfig } from "@/lib/config/target-config";
 import { defaultRunner, type Runner } from "@/lib/evidence/git";
@@ -148,7 +149,8 @@ describe("production handlers against a hostile target repo", () => {
       getAdapter: () => fakeAdapter,
     });
     const cfg = confirmedConfig(await handlers.handleOnboard({ repoPath: repo }));
-    await expect(handlers.handleConfirm({ confirm: cfg }, OK)).rejects.toThrow(
+    await writeAuthoritativeConfig(cfg, store);
+    await expect(handlers.handleConfirm({ confirm: cfg, replace: true }, OK)).rejects.toThrow(
       ".work/harness-studio.json",
     );
     expect(await readFile(victim, "utf8")).toBe("precious\n");

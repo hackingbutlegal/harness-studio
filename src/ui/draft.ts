@@ -60,15 +60,20 @@ export function draftToConfig(draft: DraftConfig, repoPath: string): Record<stri
 
 /**
  * Lays the studio folder and the chosen usage mode over the edited config. The studio path is
- * always the sibling `<repo-dir>_studio`, which confirm enforces, so the form shows it and
- * never asks for it.
+ * the one detection chose, the first free sibling `<repo-dir>_studio`, `_studio_2` and so on,
+ * which confirm enforces, so the form shows it and never asks for it.
  */
 export function withStudio(
   config: Record<string, unknown>,
-  repoPath: string,
+  studioPath: string,
   usage: UsageMode,
 ): Record<string, unknown> {
-  return { ...config, studioPath: studioPathFor(repoPath), usage };
+  return { ...config, studioPath, usage };
+}
+
+/** The studio folder detection chose for the draft, or the plain sibling when it said nothing. */
+export function studioPathOf(draft: DraftConfig, repoPath: string): string {
+  return draft.studioPath ?? studioPathFor(repoPath);
 }
 
 /**

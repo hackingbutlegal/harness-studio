@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { studioDirProblem } from "@/lib/api/studio-dir";
+import { freeStudioPath, studioDirProblem } from "@/lib/api/studio-dir";
 
 let root: string;
 
@@ -55,6 +55,26 @@ describe("studioDirProblem on the studio path", () => {
       expect(result).toMatch(problem);
       expect(result).toContain(studio);
     }
+  });
+});
+
+describe("freeStudioPath", () => {
+  test("is the plain sibling when nothing is there", async () => {
+    expect(await freeStudioPath(join(root, "repo"))).toBe(join(root, "repo_studio"));
+  });
+
+  test("skips an existing directory, then the numbered ones in order", async () => {
+    await mkdir(join(root, "repo_studio"));
+    expect(await freeStudioPath(join(root, "repo"))).toBe(join(root, "repo_studio_2"));
+    await mkdir(join(root, "repo_studio_2"));
+    await mkdir(join(root, "repo_studio_3"));
+    expect(await freeStudioPath(join(root, "repo"))).toBe(join(root, "repo_studio_4"));
+  });
+
+  test("treats a file or a symlink at a sibling as taken", async () => {
+    await writeFile(join(root, "repo_studio"), "x");
+    await symlink(join(root, "nowhere"), join(root, "repo_studio_2"));
+    expect(await freeStudioPath(join(root, "repo"))).toBe(join(root, "repo_studio_3"));
   });
 });
 

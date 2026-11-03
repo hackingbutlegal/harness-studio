@@ -5,12 +5,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { decisions as localValidationDecisions } from "@/lib/components/local-validation/guide";
-import { studioPathFor, type UsageMode } from "@/lib/config/studio";
+import type { UsageMode } from "@/lib/config/studio";
 import type { DraftConfig } from "@/lib/onboarding/detect";
 import { buttonClass } from "@/ui/accent";
 import { api, errorText } from "@/ui/api";
 import { DecisionList } from "@/ui/decisions";
-import { draftToConfig, readinessExample, storedIdIn, withStudio } from "@/ui/draft";
+import { draftToConfig, readinessExample, storedIdIn, studioPathOf, withStudio } from "@/ui/draft";
 import {
   composeFile,
   initialRunForm,
@@ -260,7 +260,7 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
     setError(null);
     try {
       const edited = mergeRunForm(JSON.parse(text) as Record<string, unknown>, form);
-      const config = withStudio(edited, repoPath, usage);
+      const config = withStudio(edited, studioPathOf(draft, repoPath), usage);
       const taken = await takenIdMessage(config);
       if (taken !== null) return setError(taken);
       const result = await api.confirm(token ?? "", config);
@@ -277,7 +277,7 @@ function SaveDraft({ draft, repoPath }: { draft: DraftConfig; repoPath: string }
     <div className="field">
       <DraftNotes draft={draft} storedId={storedId} />
       <RunMethodFields draft={draft} form={form} onChange={setForm} />
-      <UsageChoice studioPath={studioPathFor(repoPath)} usage={usage} onChange={setUsage} />
+      <UsageChoice studioPath={studioPathOf(draft, repoPath)} usage={usage} onChange={setUsage} />
       <OtherSettings
         text={text}
         problem={jsonProblem}

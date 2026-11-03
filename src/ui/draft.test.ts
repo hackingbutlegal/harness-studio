@@ -6,6 +6,7 @@ import {
   idFromRepoPath,
   readinessExample,
   storedIdIn,
+  studioPathOf,
   withStudio,
 } from "@/ui/draft";
 
@@ -80,14 +81,22 @@ describe("draftToConfig", () => {
 });
 
 describe("withStudio", () => {
-  test("adds the sibling studio folder and the chosen mode, replacing edited values", () => {
+  test("adds the chosen studio folder and mode, replacing edited values", () => {
     const edited = { id: "app", repoPath: "/work/app", studioPath: "/elsewhere", usage: "x" };
-    expect(withStudio(edited, "/work/app", "copy-into-repo")).toEqual({
+    expect(withStudio(edited, "/work/app_studio_2", "copy-into-repo")).toEqual({
       id: "app",
       repoPath: "/work/app",
-      studioPath: "/work/app_studio",
+      studioPath: "/work/app_studio_2",
       usage: "copy-into-repo",
     });
+  });
+});
+
+describe("studioPathOf", () => {
+  test("is the folder detection chose, else the plain sibling", () => {
+    const chosen: DraftConfig = { candidates: [], ambiguities: [], studioPath: "/w/app_studio_3" };
+    expect(studioPathOf(chosen, "/w/app")).toBe("/w/app_studio_3");
+    expect(studioPathOf({ candidates: [], ambiguities: [] }, "/w/app")).toBe("/w/app_studio");
   });
 });
 

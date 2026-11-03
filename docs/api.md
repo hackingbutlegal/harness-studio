@@ -107,8 +107,10 @@ stages: `{ kind: "step", component, title, index, total, state, detail?, costUsd
 
 **Confirm** stores the config under `~/.harness-studio/targets/<id>.json`. Two fields name
 where the app writes and how the result is used: `studioPath`, the absolute path of the
-sibling folder `<repo-dir>_studio`, which confirm refuses when it is any other value, inside
-the repo, or an existing non-directory; and `usage`, `run-from-studio` (start Claude Code in
+sibling folder `<repo-dir>_studio`, or `<repo-dir>_studio_2`, `_3` and so on when the earlier
+ones already exist (detection proposes the first free one; a new target naming a folder that
+exists is refused with the free one, and a replaced target keeps the folder it has), which
+confirm refuses in any other form or inside the repo; and `usage`, `run-from-studio` (start Claude Code in
 the studio folder with `--add-dir <repo>`) or `copy-into-repo` (the user copies approved files
 into the repo; checks prove the studio copy only). Confirm creates the studio folder and its
 `.work/`, writes the authoritative copy, then the mirror `<studio>/.work/harness-studio.json`,
@@ -160,7 +162,8 @@ Details:
   Onboard detection refuses a relative `repoPath` and asks for an absolute one, and refuses a
   `repoPath` that does not exist or is not a directory. A validation failure names the route
   and each failing field. Confirm also returns 400 for a missing `repoPath` directory, a
-  `studioPath` that is not the sibling `<repo-dir>_studio` or exists as a file, or a compose
+  `studioPath` that is not the sibling `<repo-dir>_studio` or a numbered `<repo-dir>_studio_n`,
+  a replaced target's `studioPath` that differs from the stored one, or a compose
   `handle` missing `file` or `project`.
 - **401.** Missing or wrong token, a non-loopback `Host`, a missing `Host` on a write or run
   call, or a non-loopback `Origin`.

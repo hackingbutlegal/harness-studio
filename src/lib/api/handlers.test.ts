@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,7 +17,8 @@ import type { Adapter, ProbeResult } from "@/lib/adapters/types";
 import { EXAMPLE_CONFIG as HOOKS_EXAMPLE } from "@/lib/components/hooks/config";
 import { localValidation } from "@/lib/components/local-validation";
 import { EXAMPLE_CONFIG as TELEMETRY_EXAMPLE } from "@/lib/components/telemetry/config";
-import type { RunRecord } from "@/lib/config/app-store";
+import { writeAuthoritativeConfig, type RunRecord } from "@/lib/config/app-store";
+import { studioPathFor } from "@/lib/config/studio";
 import type { TargetConfig } from "@/lib/config/target-config";
 import type { Runner } from "@/lib/evidence/git";
 import type { ResultRecord } from "@/lib/evidence/record";
@@ -34,6 +35,8 @@ let calls: Call[];
 let files: Map<string, string>;
 let configs: Map<string, TargetConfig>;
 let runRecords: Map<string, RunRecord>;
+/** Repo path to the studio path a fake filesystem reports as the first free one. */
+let takenStudios: Map<string, string>;
 let startGate: Promise<void>;
 let releaseStart: () => void;
 
@@ -117,12 +120,13 @@ function fakeRunRecords(): Pick<
   };
 }
 
-function fakeRemoveTarget(): Pick<HandlerDeps, "removeTarget"> {
+function fakeRemoveTarget(): Pick<HandlerDeps, "removeTarget" | "freeStudioPath"> {
   return {
     removeTarget: async (targetId) => {
       calls.push({ method: "removeTarget", args: [targetId] });
       configs.delete(targetId);
     },
+    freeStudioPath: async (repoPath) => takenStudios.get(repoPath) ?? studioPathFor(repoPath),
   };
 }
 
@@ -222,6 +226,7 @@ beforeEach(async () => {
     ["other", cfgFor("other")],
   ]);
   runRecords = new Map();
+  takenStudios = new Map();
   startGate = Promise.resolve();
   releaseStart = () => {};
 });
@@ -283,6 +288,41 @@ describe("handleConfirm", () => {
     expect(calls).toEqual([{ method: "writeConfig", args: [cfgFor("t")] }]);
   });
 
+  test("a new target whose studio folder is taken is refused with the free one", async () => {
+    const cfg = cfgFor("new");
+    takenStudios.set(cfg.repoPath, `${cfg.studioPath}_2`);
+    const res = await h().handleConfirm({ confirm: cfg }, OK);
+    expect(res).toEqual({
+      refused: "new",
+      reason:
+        `studio folder ${cfg.studioPath} already exists; a new target takes ` +
+        `${cfg.studioPath}_2. Detect the repo again to pick it up`,
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("a new target takes the numbered folder detection chose", async () => {
+    const cfg = { ...cfgFor("new"), studioPath: `${cfgFor("new").studioPath}_2` };
+    takenStudios.set(cfg.repoPath, cfg.studioPath);
+    const res = await h().handleConfirm({ confirm: cfg }, OK);
+    expect(res).toEqual({ stored: cfg, notes: [] });
+  });
+
+  test("a replaced target keeps its studio folder even when the plain one is free", async () => {
+    const stored = { ...cfgFor("t"), studioPath: `${cfgFor("t").studioPath}_2` };
+    configs.set("t", stored);
+    const res = await h().handleConfirm({ confirm: stored, replace: true }, OK);
+    expect(res).toEqual({ stored, notes: [] });
+  });
+
+  test("a replaced target cannot move to another studio folder", async () => {
+    const moved = { ...cfgFor("t"), studioPath: `${cfgFor("t").studioPath}_2` };
+    const res = h().handleConfirm({ confirm: moved, replace: true }, OK);
+    await expect(res).rejects.toThrow(BadRequestError);
+    await expect(res).rejects.toThrow(/cannot change from .*t_studio;/);
+    expect(calls).toEqual([]);
+  });
+
   test("throws on an invalid config", async () => {
     await expect(h().handleConfirm({ confirm: { id: "x" } }, OK)).rejects.toThrow(BadRequestError);
     expect(calls).toEqual([]);
@@ -302,11 +342,13 @@ describe("handleConfirm", () => {
 
 describe("production writeConfig: repoPath", () => {
   const store = () => join(workRoot, "store");
-  const confirm = (cfg: TargetConfig) =>
+  const confirm = (cfg: TargetConfig, replace = false) =>
     createHandlers({ ...createProductionDeps(store()), run: fakeRunner }).handleConfirm(
-      { confirm: cfg },
+      { confirm: cfg, replace },
       OK,
     );
+  /** Stores the config as an earlier confirm would have, so a later one is a replace. */
+  const prestore = (cfg: TargetConfig) => writeAuthoritativeConfig(cfg, store());
 
   test("a missing repoPath is a bad request naming it, and nothing is stored", async () => {
     const cfg = { ...cfgFor("t"), repoPath: join(workRoot, "missing") };
@@ -330,10 +372,30 @@ describe("production writeConfig: repoPath", () => {
     await expect(stat(join(store(), ".harness-studio"))).rejects.toThrow();
   });
 
-  test("a file at the studio path is a bad request naming it", async () => {
+  test("a new target whose plain sibling exists is refused naming the numbered one", async () => {
+    const res = await confirm(cfgFor("t"));
+    expect(res).toEqual({
+      refused: "t",
+      reason:
+        `studio folder ${join(workRoot, "t_studio")} already exists; a new target takes ` +
+        `${join(workRoot, "t_studio_2")}. Detect the repo again to pick it up`,
+    });
+    await expect(stat(join(store(), ".harness-studio"))).rejects.toThrow();
+    await expect(stat(join(workRoot, "t_studio_2"))).rejects.toThrow();
+  });
+
+  test("a new target takes the numbered sibling and creates it", async () => {
+    const cfg = { ...cfgFor("t"), studioPath: join(workRoot, "t_studio_2") };
+    expect(await confirm(cfg)).toEqual({ stored: cfg, notes: [] });
+    expect((await stat(join(workRoot, "t_studio_2", ".work"))).isDirectory()).toBe(true);
+    await expect(stat(join(workRoot, "t_studio", ".work"))).rejects.toThrow();
+  });
+
+  test("a replaced target with a file at its studio path is a bad request naming it", async () => {
+    await prestore(cfgFor("t"));
     await rm(join(workRoot, "t_studio"), { recursive: true });
     await writeFile(join(workRoot, "t_studio"), "x", "utf8");
-    const res = confirm(cfgFor("t"));
+    const res = confirm(cfgFor("t"), true);
     await expect(res).rejects.toThrow(BadRequestError);
     await expect(res).rejects.toThrow("move it aside");
   });
@@ -342,17 +404,18 @@ describe("production writeConfig: repoPath", () => {
     { name: "a symlink to a directory", target: "outside" },
     { name: "a dangling symlink", target: "nowhere" },
   ])(
-    "$name at the studio path is a bad request; nothing lands at its target",
+    "$name at a replaced target's studio path is a bad request; nothing lands at its target",
     async ({ target }) => {
+      await prestore(cfgFor("t"));
       const linkTarget = join(workRoot, target);
       await mkdir(join(workRoot, "outside"));
       await rm(join(workRoot, "t_studio"), { recursive: true });
       await symlink(linkTarget, join(workRoot, "t_studio"));
-      const res = confirm(cfgFor("t"));
+      const res = confirm(cfgFor("t"), true);
       await expect(res).rejects.toThrow(BadRequestError);
       await expect(res).rejects.toThrow(/t_studio.*symlink/);
       await expect(stat(join(linkTarget, ".work"))).rejects.toThrow();
-      await expect(stat(join(store(), ".harness-studio"))).rejects.toThrow();
+      expect((await lstat(join(workRoot, "t_studio"))).isSymbolicLink()).toBe(true);
     },
   );
 
@@ -724,14 +787,16 @@ describe("production writeConfig: mirror", () => {
     victim = join(workRoot, "victim.txt");
     await writeFile(victim, "precious\n", "utf8");
     await mkdir(join(studio, ".work"));
+    await writeAuthoritativeConfig(cfgFor("t"), store);
   });
 
   const prod = (run: Runner = fakeRunner) =>
     createHandlers({ ...createProductionDeps(store), run });
+  const replace = (cfg: TargetConfig) => prod().handleConfirm({ confirm: cfg, replace: true }, OK);
 
   test("a planted .work/harness-studio.json.tmp symlink is never written through", async () => {
     await symlink(victim, join(studio, ".work", "harness-studio.json.tmp"));
-    const res = await prod().handleConfirm({ confirm: cfgFor("t") }, OK);
+    const res = await replace(cfgFor("t"));
     expect(res).toMatchObject({ stored: cfgFor("t") });
     expect(await readFile(victim, "utf8")).toBe("precious\n");
     const mirror = await readFile(join(studio, ".work", "harness-studio.json"), "utf8");
@@ -741,9 +806,7 @@ describe("production writeConfig: mirror", () => {
   test("a symlinked mirror is refused naming the path, and its target is unchanged", async () => {
     await symlink(victim, join(studio, ".work", "harness-studio.json.tmp"));
     await symlink(victim, join(studio, ".work", "harness-studio.json"));
-    await expect(prod().handleConfirm({ confirm: cfgFor("t") }, OK)).rejects.toThrow(
-      ".work/harness-studio.json",
-    );
+    await expect(replace(cfgFor("t"))).rejects.toThrow(".work/harness-studio.json");
     expect(await readFile(victim, "utf8")).toBe("precious\n");
   });
 });

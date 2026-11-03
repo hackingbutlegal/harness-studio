@@ -105,7 +105,7 @@ export type DetectedFacts = z.infer<typeof detectedSchema>;
 export const targetConfigSchema = z.object({
   id: z.string().regex(TARGET_ID_PATTERN, "id must be a slug: letters, digits, _ or -"),
   repoPath: z.string().refine(isAbsolute, "repoPath must be an absolute path"),
-  /** The sibling folder `<repo-dir>_studio` that receives everything the app writes. */
+  /** The sibling folder `<repo-dir>_studio` (or `_studio_n`) that receives everything the app writes. */
   studioPath: z.string().refine(isAbsolute, "studioPath must be an absolute path"),
   /** How the harness in the studio folder is used; see `USAGE_SUMMARY`. */
   usage: z.enum(USAGE_MODES),

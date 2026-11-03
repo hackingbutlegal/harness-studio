@@ -8,8 +8,9 @@ UI:
 - **The target repo is read only.** The app reads the repo (detection, facts, `git rev-parse`,
   the baseline survey, settings proposals, the code graph's shared clone) and writes nothing
   under it: no generated file, no `.work/`, no `.git/info/exclude` entry. Everything it writes
-  goes to the sibling studio folder `<repo-dir>_studio`, whose path confirm derives from
-  `repoPath` and refuses in any other form. Live checks start in the studio folder with the
+  goes to the sibling studio folder `<repo-dir>_studio` (or `<repo-dir>_studio_2`, `_3` and so
+  on when the earlier ones exist, so one import never writes into another's folder), whose
+  path confirm derives from `repoPath` and refuses in any other form. Live checks start in the studio folder with the
   repo passed as `--add-dir`, which is the setup the `run-from-studio` mode asks the user to
   run; in `copy-into-repo` mode the user copies approved files into the repo by hand, and every
   result's `limit` says that copy is unverified. Every record's `limit` ends with the sentence

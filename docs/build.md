@@ -16,7 +16,8 @@ component. These places link to it:
 On the page you read the facts detection found, see each component with its recommendation
 and reason, answer its decisions in a form, then preview the chosen components together and
 write them. It uses the routes under [The combined plan](#the-combined-plan). A line under the
-title names where the files go: the studio folder `<repo-dir>_studio` next to the repo; the
+title names where the files go: the target's studio folder (`<repo-dir>_studio`, or the numbered
+`<repo-dir>_studio_n` it was onboarded into) next to the repo; the
 repo is never changed. The dashboard's **How to use this harness** sheet says how to run what
 was written (see [generated files](generated-files.md#two-ways-to-use-the-folder)).
 

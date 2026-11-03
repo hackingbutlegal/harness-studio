@@ -30,6 +30,8 @@ export interface BuildComponentView {
 export interface BuildView {
   targetId: string;
   repoPath: string;
+  /** Where every file the Build page writes lands. */
+  studioPath: string;
   label: string;
   task: string;
   facts: string;
@@ -102,6 +104,7 @@ export async function buildView(deps: HandlerDeps, targetId: string): Promise<Bu
   return {
     targetId,
     repoPath: cfg.repoPath,
+    studioPath: cfg.studioPath,
     label: cfg.label,
     task: cfg.task,
     facts: factsSentence(cfg.detected, cfg.orchestration.adapter),
