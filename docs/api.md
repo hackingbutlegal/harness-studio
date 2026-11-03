@@ -14,11 +14,11 @@ Part of the [Harness Studio](../README.md) documentation.
 | `POST /api/build/apply`                                    | write      | `{ targetId, planId }`                        | `{ applied }` or a refusal for the whole build                      |
 | `POST /api/lab`                                            | run        | `{ targetId, action }`                        | Status, plus a `jobId` for `start` and `stop`                       |
 | `POST /api/evaluate`                                       | run        | `{ targetId, component }`                     | The result record                                                   |
-| `POST /api/evaluate-all`                                   | run        | `{ targetId }`                                | The summary, `ranAt`, `targetRevision` and `reportPath`             |
+| `POST /api/evaluate-all`                                   | run        | `{ targetId, only? }`                         | The summary, `ranAt`, `targetRevision`, `reportPath` and `skipped`  |
 | `POST /api/baseline`                                       | run        | `{ targetId, action, model?, maxBudgetUsd? }` | `{ jobId, detail }` or a refusal                                    |
 | `POST /api/code-graph`                                     | run        | `{ targetId }`                                | `{ jobId, detail }` or a refusal                                    |
 | `POST /api/settings-proposal`                              | run        | `{ targetId, component }`                     | `{ jobId, detail }` or a refusal                                    |
-| `POST /api/auto-build`                                     | run        | `{ targetId, model? }`                        | `{ jobId, detail }` or a refusal                                    |
+| `POST /api/auto-build`                                     | run        | `{ targetId, model?, components? }`           | `{ jobId, detail }` or a refusal                                    |
 | `GET /api/jobs/:id`, `POST /api/jobs/:id`                  | read / run | `{ action: "cancel" }` for POST               | Server-sent events; cancel result                                   |
 | `GET /api/targets`                                         | read       |                                               | `[{ id, label, repoPath, studioPath, task }]`, or `{ id, error }`   |
 | `GET /api/targets/:id`                                     | read       |                                               | `{ config, components, summary, baseline, claude, codeGraph }`      |
@@ -53,7 +53,12 @@ is not built without running it, records a component whose evaluation throws as
 `not-established` with the error, and writes `.work/evaluation-YYYY-MM-DD.md` (UTC date; a
 later run that day replaces it). The summary holds one row per component, the count per state,
 the top gap (the gap on the component with the most dependents, then the most severe state)
-and the baseline lines, which say "not measured" until a baseline is captured.
+and the baseline lines, which say "not measured" until a baseline is captured. With
+`only: "unresolved"` (the one accepted value; anything else is a 400) it runs only the built
+components whose verified stored state is not `established` or `not-needed`, still in
+dependency order, and also runs a component whose dependency ran in the same pass; the others
+keep their stored result, are listed in `skipped` (always present, empty without `only`), and
+the report names them on a `not_rerun:` line with when each last ran.
 
 **Baseline** `action` is `capture` or `compare`; `model` is a model alias and `maxBudgetUsd` a
 positive number, both for capture only. Each starts a job (`baseline-capture` or
@@ -97,7 +102,10 @@ the log). `model` must sit in the `settings-proposal` band; the default is opus,
 per-component budget of $1 (sonnet: $0.50). Refusals: another automated build, proposal or
 index job on the target, a model outside the band, Claude Code unavailable. Cancelling stops
 before the next component and skips the file write. The target view's `autoBuild` field
-lists the models in the band and the default.
+lists the models in the band and the default. `components`, a non-empty list of component
+names, limits the job to those components in build order with the same model and budget per
+component; a name that is not a component, or one whose `include` is `no` for the target, is
+refused, and `detail` and the job's first log line name the components.
 
 Its events carry an optional `meta` object beside `message`, so the page can show the run as
 stages: `{ kind: "step", component, title, index, total, state, detail?, costUsd? }` with

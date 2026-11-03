@@ -143,6 +143,19 @@ describe("renderReportMarkdown", () => {
     );
     expect(md).toContain("None: every component is established or not needed.");
   });
+
+  test("names the rows kept from an earlier run with when they last ran, and only then", () => {
+    const s = summarize([
+      entry(LV, result("lv", "established", null)),
+      entry(OI, result("oi", "failed", "x")),
+    ]);
+    const header = { targetId: "t", label: "Demo", ranAt: "r", targetRevision: "abc" };
+    const kept = renderReportMarkdown({ ...header, skipped: ["lv"] }, s);
+    expect(kept).toContain("not_rerun: lv (last ran 2026-10-27T12:00:00.000Z)\n");
+    expect(kept).not.toContain("oi (last ran");
+    expect(renderReportMarkdown({ ...header, skipped: [] }, s)).not.toContain("not_rerun");
+    expect(renderReportMarkdown(header, s)).not.toContain("not_rerun");
+  });
 });
 
 const inventory = {

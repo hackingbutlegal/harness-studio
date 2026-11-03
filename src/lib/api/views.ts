@@ -21,7 +21,7 @@ import { listComponents, type ComponentName } from "@/lib/components/registry";
 import type { Component, Decision, GenCtx, Proposal } from "@/lib/components/types";
 import { TARGET_ID_PATTERN, type TargetConfig } from "@/lib/config/target-config";
 import { targetRevision } from "@/lib/evidence/git";
-import { parseResultRecord, type ResultRecord } from "@/lib/evidence/record";
+import { parseResultRecord, type ComponentState, type ResultRecord } from "@/lib/evidence/record";
 import { sha256 } from "@/lib/generation/apply";
 import { renderReportMarkdown } from "@/lib/report/render";
 import {
@@ -103,6 +103,8 @@ export interface EvaluateAllResult extends Summary {
   ranAt: string;
   targetRevision: string;
   reportPath: string;
+  /** Built components not run because `only` kept their stored result; empty without `only`. */
+  skipped: string[];
 }
 
 export interface FileView {
@@ -113,7 +115,19 @@ export interface FileView {
 
 const evaluateAllBody = z.object({
   targetId: z.string().regex(TARGET_ID_PATTERN, "targetId must be a slug"),
+  only: z.literal("unresolved").optional(),
 });
+
+/** States `only: "unresolved"` leaves alone: the stored result needs no retry. */
+const RESOLVED_STATES: readonly ComponentState[] = ["established", "not-needed"];
+
+/** One evaluate-all run: what it may skip, and what it has run and skipped so far. */
+type EvaluatePass = {
+  only: "unresolved" | undefined;
+  hashes: Record<string, string>;
+  ran: Set<string>;
+  skipped: string[];
+};
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -312,13 +326,37 @@ export async function targetView(deps: HandlerDeps, targetId: string): Promise<T
   };
 }
 
+/**
+ * The stored result an `only: "unresolved"` pass keeps for a built component, or null when the
+ * component must run: no `only`, a dependency that ran in this pass, no verified stored
+ * result, or a stored state other than established or not-needed.
+ */
+async function keptResult(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  component: Component,
+  pass: EvaluatePass,
+): Promise<ResultRecord | null> {
+  if (pass.only === undefined) return null;
+  if (component.dependsOn.some((dep) => pass.ran.has(dep))) return null;
+  const { result } = await storedResult(deps, cfg, component.name, pass.hashes);
+  return result !== null && RESOLVED_STATES.includes(result.state) ? result : null;
+}
+
 async function evaluateEntry(
   deps: HandlerDeps,
   cfg: TargetConfig,
   component: Component,
+  pass: EvaluatePass,
 ): Promise<SummaryEntry> {
   const missing = await missingOf(component, genContext(deps, cfg));
   if (missing.length > 0) return { node: component, missing, result: null };
+  const kept = await keptResult(deps, cfg, component, pass);
+  if (kept !== null) {
+    pass.skipped.push(component.name);
+    return { node: component, missing, result: kept };
+  }
+  pass.ran.add(component.name);
   try {
     return { node: component, missing, result: await evaluateAndRecord(deps, cfg, component) };
   } catch (error) {
@@ -335,25 +373,38 @@ async function evaluateEntry(
  * evaluation throws is recorded as `not-established` with the error; one whose record
  * cannot be written is listed with that error. The others still run.
  *
+ * Args:
+ *   body: `{ targetId, only? }`. With `only: "unresolved"`, a built component whose verified
+ *     stored result is established or not-needed keeps that result and is not run, unless a
+ *     component it depends on ran in this pass; its row shows the stored result.
+ *
+ * Returns:
+ *   The summary, `ranAt`, `targetRevision`, `reportPath` and `skipped`: the built components
+ *   not run because `only` kept their stored result (empty without `only`).
+ *
  * Throws:
  *   BadRequestError for an invalid body; NotFoundError for an unknown target.
  */
 export async function evaluateAll(deps: HandlerDeps, body: unknown): Promise<EvaluateAllResult> {
-  const { targetId } = parseBody(evaluateAllBody, body, "evaluate-all");
+  const { targetId, only } = parseBody(evaluateAllBody, body, "evaluate-all");
   const cfg = await configFor(deps, targetId);
+  const hashes = only === undefined ? {} : await deps.readResultHashes(targetId);
+  const pass: EvaluatePass = { only, hashes, ran: new Set(), skipped: [] };
   const entries: SummaryEntry[] = [];
   for (const component of orderByDependencies(listComponents())) {
-    entries.push(await evaluateEntry(deps, cfg, component));
+    entries.push(await evaluateEntry(deps, cfg, component, pass));
   }
   const ranAt = deps.now().toISOString();
   const revision = await targetRevision(cfg.repoPath, deps.run);
   const stored = await readStoredBaseline(deps, cfg);
   const summary = summarize(entries, { ...stored, currentRevision: revision });
   const rel = `.work/evaluation-${ranAt.slice(0, 10)}.md`;
-  const header = { targetId, label: cfg.label, ranAt, targetRevision: revision };
+  const { skipped } = pass;
+  const header = { targetId, label: cfg.label, ranAt, targetRevision: revision, skipped };
   await deps.ensureRepoDir(cfg.studioPath, ".work");
   await deps.writeRepoFile(cfg.studioPath, rel, renderReportMarkdown(header, summary));
-  return { ...summary, ranAt, targetRevision: revision, reportPath: join(cfg.studioPath, rel) };
+  const reportPath = join(cfg.studioPath, rel);
+  return { ...summary, ranAt, targetRevision: revision, reportPath, skipped };
 }
 
 function workRel(path: string): string {

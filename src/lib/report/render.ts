@@ -6,6 +6,8 @@ export interface ReportHeader {
   label: string;
   ranAt: string;
   targetRevision: string;
+  /** Components this run did not re-run; their rows come from an earlier run. */
+  skipped?: readonly string[];
 }
 
 function cell(text: string): string {
@@ -30,6 +32,16 @@ function recordLines(summary: Summary): string[] {
   const evaluated = summary.rows.filter((row) => row.ranAt !== null);
   if (evaluated.length === 0) return ["- (none: no component was evaluated)"];
   return evaluated.map((row) => `- ${row.component}: .work/results/${row.component}.json`);
+}
+
+/** The `not_rerun:` line naming each kept row and when it last ran; none when nothing was kept. */
+function notRerunLines(header: ReportHeader, summary: Summary): string[] {
+  const skipped = header.skipped ?? [];
+  if (skipped.length === 0) return [];
+  const kept = summary.rows
+    .filter((row) => skipped.includes(row.component))
+    .map((row) => `${row.component} (last ran ${row.ranAt ?? "unknown"})`);
+  return [`not_rerun: ${oneLine(kept.join(", "))}`];
 }
 
 /** Returns the `1 established · 2 blocked · ...` line for a state tuple. */
@@ -57,6 +69,7 @@ export function renderReportMarkdown(header: ReportHeader, summary: Summary): st
     "",
     `ran_at: ${oneLine(header.ranAt)}`,
     `target_revision: ${oneLine(header.targetRevision)}`,
+    ...notRerunLines(header, summary),
     "",
     "## State",
     "",
