@@ -140,19 +140,33 @@ function ModeSwitch({ config, onSaved }: { config: TargetConfig; onSaved: () => 
 /** The dashboard sheet: where the harness lives, how it is used, and the exact next step. */
 export function StudioUsageSheet({
   config,
+  folded,
   onSaved,
 }: {
   config: TargetConfig;
+  folded: boolean;
   onSaved: () => void;
 }) {
   const step = nextStep(config.usage, config.studioPath, config.repoPath);
-  return (
-    <section className="sheet" aria-labelledby="studio-usage-heading">
-      <h2 id="studio-usage-heading">How to use this harness</h2>
+  const body = (
+    <>
       <p>{step.lead}</p>
       <CommandLine command={step.command} label="Next step command" />
       {step.warning !== null && <p className="notice">{step.warning}</p>}
       <ModeSwitch key={config.usage} config={config} onSaved={onSaved} />
+    </>
+  );
+  return (
+    <section className="sheet" aria-labelledby="studio-usage-heading">
+      <h2 id="studio-usage-heading">How to use this harness</h2>
+      {folded ? (
+        <details className="fold">
+          <summary>Nothing is built yet. Show the run instructions</summary>
+          {body}
+        </details>
+      ) : (
+        body
+      )}
     </section>
   );
 }
