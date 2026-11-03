@@ -29,7 +29,27 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
-const TIMEOUT_CODE = 124;
+/** The exit code a run resolves with when the runner killed it at `timeoutMs`. */
+export const TIMEOUT_CODE = 124;
+type Env = Record<string, string | undefined>;
+const APP_ENV_NAMES = new Set(["NODE_ENV", "PORT", "INIT_CWD"]);
+const APP_ENV_PREFIXES = ["NEXT_", "__NEXT_", "npm_", "PNPM_"];
+
+/**
+ * The environment a target command runs with: this process's, minus what Next.js and pnpm
+ * set for the app itself. `NODE_ENV=production` from `next start` would otherwise reach the
+ * target's own test runner and change what it does.
+ */
+export function targetEnv(source: Env = process.env): NodeJS.ProcessEnv {
+  const env: Env = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (APP_ENV_NAMES.has(name)) continue;
+    if (APP_ENV_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+    env[name] = value;
+  }
+  // Next.js declares NODE_ENV as required on ProcessEnv; leaving it out is the point here.
+  return env as NodeJS.ProcessEnv;
+}
 const MAXBUFFER_ERROR = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
 
 function withNote(stderr: string, note: string): string {
@@ -57,7 +77,7 @@ function settle(
 }
 
 /**
- * Runs `cmd` with `args` via execFile (no shell).
+ * Runs `cmd` with `args` via execFile (no shell) in the environment `targetEnv` gives.
  *
  * Resolves with the exit code instead of throwing. A timeout hard-kills the child
  * and always resolves with code 124, whatever the child's own exit status. A spawn
@@ -70,7 +90,7 @@ export const defaultRunner: Runner = (cmd, args, opts = {}) =>
     const child = execFile(
       cmd,
       args,
-      { cwd: opts.cwd, maxBuffer: MAX_BUFFER_BYTES, encoding: "utf8" },
+      { cwd: opts.cwd, env: targetEnv(), maxBuffer: MAX_BUFFER_BYTES, encoding: "utf8" },
       (error, stdout, stderr) => {
         clearTimeout(timer);
         resolve(settle(error, { stdout, stderr }, timeoutNote));

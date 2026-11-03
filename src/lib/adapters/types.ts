@@ -25,6 +25,8 @@ export interface ProbeResult {
   kind: string;
   ok: boolean;
   output: string;
+  /** Set when the runner killed the command at its time limit, so `output` is partial. */
+  timedOut?: true;
 }
 
 /** Starts, stops and probes a target's runtime. */

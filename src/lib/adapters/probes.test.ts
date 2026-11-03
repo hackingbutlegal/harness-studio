@@ -87,10 +87,38 @@ describe("runProbes command probes", () => {
     expect(results).toEqual([{ kind: "normal-operation", ok: false, output: "nope" }]);
   });
 
-  test("truncates output to 4000 chars", async () => {
+  test("truncates output to 4000 chars, keeping the head and the last 1000", async () => {
     const cfg = cfgWith([{ kind: "tool", run: { command: "big" } }]);
-    const results = await runProbes(cfg, scriptedRunner([], { stdout: "y".repeat(5000) }));
-    expect(results[0]?.output).toHaveLength(4000);
+    const stdout = `${"y".repeat(5000)}\nfinal line`;
+    const results = await runProbes(cfg, scriptedRunner([], { stdout }));
+    const output = results[0]?.output ?? "";
+    expect(output).toHaveLength(4000);
+    expect(output.startsWith("yyyy")).toBe(true);
+    expect(output).toContain("[… output cut …]");
+    expect(output.endsWith("final line")).toBe(true);
+    expect(output.slice(-1000)).toBe(stdout.slice(-1000));
+  });
+
+  test("a command the runner killed at its time limit is marked timedOut", async () => {
+    const cfg = cfgWith([{ kind: "normal-operation", run: { command: "slow" } }]);
+    const results = await runProbes(
+      cfg,
+      scriptedRunner([], { code: 124, stdout: "building…\n", stderr: "[runner] timed out\n" }),
+    );
+    expect(results).toEqual([
+      {
+        kind: "normal-operation",
+        ok: false,
+        output: "building…\n[runner] timed out",
+        timedOut: true,
+      },
+    ]);
+  });
+
+  test("a non-zero exit that is not the timeout code carries no timedOut flag", async () => {
+    const cfg = cfgWith([{ kind: "tool", run: { command: "false" } }]);
+    const results = await runProbes(cfg, scriptedRunner([], { code: 1, stderr: "x" }));
+    expect(results[0]).not.toHaveProperty("timedOut");
   });
 });
 

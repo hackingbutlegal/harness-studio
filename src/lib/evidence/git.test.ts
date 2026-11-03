@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
-import { defaultRunner, targetRevision, type Runner } from "@/lib/evidence/git";
+import { defaultRunner, targetEnv, targetRevision, type Runner } from "@/lib/evidence/git";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 
@@ -69,6 +69,44 @@ describe("defaultRunner", () => {
       timeoutMs: 200,
     });
     expect(result.code).not.toBe(0);
+  });
+});
+
+describe("targetEnv", () => {
+  test("drops what Next.js and pnpm set for the app and keeps the rest", () => {
+    const env = targetEnv({
+      NODE_ENV: "production",
+      PORT: "3000",
+      INIT_CWD: "/app",
+      NEXT_RUNTIME: "nodejs",
+      __NEXT_PRIVATE_ORIGIN: "x",
+      npm_config_user_agent: "pnpm",
+      PNPM_SCRIPT_SRC_DIR: "/app",
+      PATH: "/usr/bin",
+      HOME: "/home/me",
+      NODE_OPTIONS: "--max-old-space-size=4096",
+    });
+    expect(env).toEqual({
+      PATH: "/usr/bin",
+      HOME: "/home/me",
+      NODE_OPTIONS: "--max-old-space-size=4096",
+    });
+  });
+});
+
+describe("defaultRunner environment", () => {
+  test("a target command does not see the app's NODE_ENV", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    const before = env["NODE_ENV"];
+    env["NODE_ENV"] = "production";
+    try {
+      const script = "process.stdout.write(String(process.env.NODE_ENV) + ':' + process.env.PATH)";
+      const result = await defaultRunner(process.execPath, ["-e", script]);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toBe(`undefined:${process.env["PATH"]}`);
+    } finally {
+      env["NODE_ENV"] = before;
+    }
   });
 });
 

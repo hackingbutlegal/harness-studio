@@ -42,7 +42,9 @@ plus a marker block in the agent instruction file. Each is described in
 ## Live check
 
 Evaluate runs every configured probe in order through the app's process runner (no shell) and
-records each probe's output and exit code.
+records each probe's output and exit code. The command sees the app's environment without the
+variables Next.js and pnpm set for the app process (`NODE_ENV`, `PORT`, `INIT_CWD`, `NEXT_*`,
+`npm_*`, `PNPM_*`), so a target's test runner behaves as it does from a shell.
 
 | State             | Condition                                                                                    |
 | ----------------- | -------------------------------------------------------------------------------------------- |
@@ -64,3 +66,7 @@ in this version.
 - Only the `compose` and `no-runtime` adapters exist. Other run methods are detected and
   reported but cannot be selected.
 - A `blocked` record does not capture a container log tail.
+- A command probe is killed after 30 seconds. The record then says `TIMED OUT`, the gap leads
+  with the time limit, and the next action is a shorter normal-operation command; a full build
+  and test run rarely fits. Output is capped at 4,000 characters, keeping the head and the
+  last 1,000, and the record keeps 500 with the last 200, so the command's final lines survive.

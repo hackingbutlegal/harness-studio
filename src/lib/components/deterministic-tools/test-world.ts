@@ -101,7 +101,8 @@ export type World = {
   head: string;
   semgrepInstalled: boolean;
   regression: (world: World) => RunResult;
-  scan: (world: World) => RunResult;
+  /** Answers a scan over the repo; `args` is Semgrep's argv, whose tail names the targets. */
+  scan: (world: World, args: string[]) => RunResult;
   written: Record<string, string>;
   calls: { cmd: string; args: string[]; cwd: string | undefined; timeoutMs: number | undefined }[];
 };
@@ -157,7 +158,7 @@ function runnerFor(world: World): Runner {
         : { code: 1, stdout: "", stderr: "spawn semgrep ENOENT" };
     }
     if (cmd === "env" && args.includes("semgrep")) {
-      return args.includes(PATHS.shouldMatch) ? world.regression(world) : world.scan(world);
+      return args.includes(PATHS.shouldMatch) ? world.regression(world) : world.scan(world, args);
     }
     return { code: 127, stdout: "", stderr: `unexpected command ${cmd}` };
   };

@@ -31,6 +31,8 @@ const MAX_LISTED_MATCHES = 20;
 const VERSION_TIMEOUT_MS = 30_000;
 const REGRESSION_TIMEOUT_MS = 120_000;
 const SCAN_TIMEOUT_MS = 600_000;
+/** Above this many skipped files the second pass is not attempted (argument length). */
+const MAX_NAMED_TARGETS = 500;
 const NOT_A_FINDING = "a match is not a finding";
 
 /** The saved comparison, `.work/scans/<id>.json`. */
@@ -313,6 +315,53 @@ async function checkRegression(run: CheckRun): Promise<Outcome | null> {
   return regressionVerdict(run, parsed.output);
 }
 
+/**
+ * Scans by name the expected files the first pass did not reach. Semgrep's default ignore
+ * list skips directories such as tests/ and mocks/, but a file named on the command line is
+ * scanned whatever the ignore rules say, so the merged output covers both passes. A file the
+ * second pass still misses (a size limit, an unmapped extension) stays a coverage blocker.
+ */
+async function rescanSkipped(
+  run: CheckRun,
+  scan: ScanRun,
+  expected: Iterable<string>,
+): Promise<Outcome | ScanRun> {
+  const scanned = new Set(scan.output.scanned);
+  const skipped = [...expected].filter((path) => !scanned.has(path)).sort();
+  if (skipped.length === 0 || skipped.length > MAX_NAMED_TARGETS) return scan;
+  const rawWork = run.paths.namedRawWork;
+  const res = await scanOnce(run, {
+    targets: skipped,
+    cwd: run.ctx.cfg.repoPath,
+    timeoutMs: SCAN_TIMEOUT_MS,
+    rawWork,
+  });
+  if ("state" in res) return res;
+  const parsed = parseSemgrepJson(res.stdout);
+  if (!parsed.ok) {
+    return blockedNoInventory(
+      `the named-file scan's output could not be read: ${parsed.problem} ` +
+        `(exit ${res.code}: ${processDetail(res)})`,
+      `Next permitted action: read .work/${rawWork} and the error above, then re-run.`,
+      "did semgrep time out, run out of memory, or reject a named file?",
+    );
+  }
+  const { output } = parsed;
+  run.observed.push(
+    `second pass: ${skipped.length} expected files the first scan skipped (ignore rules) ` +
+      `were scanned by name; semgrep exited ${res.code}; ${output.results.length} matches, ` +
+      `${output.errors.length} errors, ${output.scanned.length} files scanned`,
+  );
+  const merged: SemgrepOutput = {
+    version: scan.output.version,
+    results: [...scan.output.results, ...output.results],
+    errors: [...scan.output.errors, ...output.errors],
+    scanned: [...scan.output.scanned, ...output.scanned],
+  };
+  const code = Math.max(scan.code, res.code);
+  return { code, output: merged, results: [...scan.results, ...output.results] };
+}
+
 /** Scans the configured roots in the repo, which the check reads and never writes. */
 async function runScan(run: CheckRun): Promise<Outcome | ScanRun> {
   const { paths, settings } = run;
@@ -525,7 +574,9 @@ async function scanAndClassify(run: CheckRun): Promise<Outcome> {
   }
   const regression = await checkRegression(run);
   if (regression !== null) return regression;
-  const scan = await runScan(run);
+  const first = await runScan(run);
+  if ("state" in first) return first;
+  const scan = await rescanSkipped(run, first, before.state.files.keys());
   if ("state" in scan) return scan;
   const inventory = await buildInventory(ctx, scan.results, before.state.files);
   const after = await captureSourceState(ctx, settings, own);

@@ -588,11 +588,32 @@ describe("localValidation.evaluate", () => {
     expect(r.interpreted.join(" ")).toMatch(/normal-operation/);
   });
 
-  test("evaluate truncates long probe output to 500 characters", async () => {
-    const long = "x".repeat(800);
+  test("evaluate truncates long probe output to 500 characters, keeping the tail", async () => {
+    const long = `${"x".repeat(800)}\nError: the reason`;
     const r = await localValidation.evaluate(evalCtx([{ kind: "reach", ok: false, output: long }]));
-    expect(r.observed[0]).toBe(`reach probe FAILED: ${"x".repeat(500)}`);
-    expect(r.gap).toBe("x".repeat(500));
+    expect(r.observed[0]?.startsWith("reach probe FAILED: xxxx")).toBe(true);
+    expect(r.observed[0]).toHaveLength("reach probe FAILED: ".length + 500);
+    expect(r.gap).toHaveLength(500);
+    expect(r.gap?.endsWith("Error: the reason")).toBe(true);
+    expect(r.gap).toContain("[… output cut …]");
+  });
+
+  test("a normal-operation probe the runner killed is reported as a time limit, not a dependency", async () => {
+    const probes: ProbeResult[] = [
+      { kind: "reach", ok: true, output: "12.6.0" },
+      { kind: "tool", ok: true, output: "v22" },
+      { kind: "normal-operation", ok: false, output: "build…\n[runner] timed out", timedOut: true },
+    ];
+    const r = await localValidation.evaluate(evalCtx(probes));
+    expect(r.state).toBe("blocked");
+    expect(r.observed[2]).toBe("normal-operation probe TIMED OUT: build…\n[runner] timed out");
+    expect(r.gap).toBe("probe killed at its time limit; output: build…\n[runner] timed out");
+    expect(r.interpreted[0]).toMatch(/did not finish within the probe's time limit/);
+    expect(r.interpreted[0]).not.toMatch(/dependency in the chain is down/);
+    expect(r.interpreted.join(" ")).toMatch(
+      /set the normal-operation probe in the app-owned config to a command that finishes within the limit/,
+    );
+    expect(r.openQuestions).toEqual(["which shorter command exercises the same dependency chain?"]);
   });
 });
 

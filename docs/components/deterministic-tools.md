@@ -79,6 +79,12 @@ skips, so a normal scan does not pick them up; the check names them explicitly, 
 scans files named on the command line whatever the ignore rules say. They are also excluded
 from the expected files and from the inventory when a scan root covers them.
 
+The same ignore list hides expected files under directories such as `test/`, `tests/` or
+`mocks/` in the target. When the first scan leaves expected files unscanned, the check runs a
+second pass that names those files (up to 500 of them) and merges the two outputs; the raw
+JSON of the second pass goes to `.work/scans/<id>.named.raw.json`, and the observed lines say
+how many files it covered. A file the second pass still misses stays in `not_scanned`.
+
 The instruction block names the question and the rule, says to answer the question with the
 scan rather than by reading files, says a match is not a finding, says `analysis_status` and
 `needs_review` are separate (skip review only when the analysis is `complete` and
@@ -203,9 +209,9 @@ outlives the run that replaced it; when that write fails the result is `not-esta
 - `matches` are keyed on (path, API, complete matched expression), sorted by path and offset,
   with duplicates kept. `positions[i]` is where `matches[i]` starts, kept apart so a moved
   line does not change the key.
-- `not_scanned` lists the expected files Semgrep did not scan, such as a `testutil` file a
-  default `tests/` or `*_test.go` ignore entry hides, or a tracked file missing from the
-  working tree. Either makes `coverage_complete` false and the analysis `blocked`.
+- `not_scanned` lists the expected files Semgrep did not scan even when named in the second
+  pass (a size limit, an extension its languages do not cover), or tracked files missing from
+  the working tree. Either makes `coverage_complete` false and the analysis `blocked`.
 
 ## Limits
 
