@@ -49,6 +49,10 @@ A target's page opens with **How to use this harness** (the mode and the exact c
 step) and the single gap to fix first, then every component's state, its gap and its last
 check.
 
+- **Retry unresolved** appears once a check has run and something is failed, blocked or not
+  established: it re-runs only those checks, plus whatever depends on them, and keeps the
+  established results (the report lists them as not re-run). Beside it, a link rebuilds only
+  those components with Claude, at the usual per-component cost.
 - **Evaluate all** runs the live check of every built component in dependency order and
   writes `<studio>/.work/evaluation-YYYY-MM-DD.md`.
 - **Baseline** shows whether Claude Code is available, captures the baseline survey (pick a

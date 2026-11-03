@@ -12,7 +12,7 @@ import { BaselineSheet } from "@/ui/baseline";
 import { CodeGraphControls, CodeGraphMeta } from "@/ui/code-graph";
 import { LabControls } from "@/ui/lab";
 import { shortGap } from "@/ui/gap-text";
-import { nextAction } from "@/ui/next-action";
+import { nextAction, unresolvedComponents } from "@/ui/next-action";
 import { shortTime } from "@/ui/settings";
 import { Skeleton } from "@/ui/skeleton";
 import { StateMark, stateLabel } from "@/ui/state-mark";
@@ -211,52 +211,123 @@ function Register({
   );
 }
 
+function RebuildLink({ targetId, unresolved }: { targetId: string; unresolved: string[] }) {
+  const query = encodeURIComponent(unresolved.join(","));
+  return (
+    <span className="hint">
+      Or{" "}
+      <Link href={`/targets/${encodeURIComponent(targetId)}/auto?components=${query}`}>
+        rebuild {unresolved.length === 1 ? "it" : "them"} with Claude
+      </Link>
+      : new settings and files for only {unresolved.length === 1 ? "that" : "those"}, at the usual
+      per-component cost.
+    </span>
+  );
+}
+
+function Outcome({ outcome }: { outcome: EvaluateAllResult | string }) {
+  if (typeof outcome === "string") return <p className="notice notice--error">{outcome}</p>;
+  const kept = outcome.skipped.length;
+  return (
+    <p className="hint">
+      Report written to <code>{outcome.reportPath}</code> at revision{" "}
+      <code>{outcome.targetRevision}</code>
+      {kept > 0 && `; ${kept} established ${kept === 1 ? "component" : "components"} kept`}.
+    </p>
+  );
+}
+
+function RunButtons({
+  retry,
+  evaluateNext,
+  running,
+  disabled,
+  count,
+  onRun,
+}: {
+  retry: boolean;
+  evaluateNext: boolean;
+  running: "all" | "unresolved" | null;
+  disabled: boolean;
+  count: number;
+  onRun: (only?: "unresolved") => void;
+}) {
+  return (
+    <div className="actions">
+      {retry && (
+        <button
+          type="button"
+          className={buttonClass(true)}
+          disabled={disabled}
+          onClick={() => onRun("unresolved")}
+        >
+          {running === "unresolved"
+            ? "Re-running the unresolved checks"
+            : `Retry ${count} unresolved`}
+        </button>
+      )}
+      <button
+        type="button"
+        className={buttonClass(evaluateNext)}
+        disabled={disabled}
+        onClick={() => onRun()}
+      >
+        {running === "all" ? "Running every built check" : "Evaluate all"}
+      </button>
+      <span className="hint">
+        {retry
+          ? "Retry re-runs the checks that did not report established, and anything that depends on them."
+          : "Runs the live check of every built component, in dependency order."}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The run controls under the register. With unresolved components the pen-filled action is
+ * Retry unresolved, which re-runs only the checks that did not report established (and what
+ * depends on them); Evaluate all stays beside it, quiet. Before the first check, Evaluate all
+ * is the action.
+ */
 function EvaluateAll({
   targetId,
-  next,
+  action,
+  unresolved,
   onDone,
 }: {
   targetId: string;
-  next: boolean;
+  action: ReturnType<typeof nextAction>;
+  unresolved: string[];
   onDone: () => void;
 }) {
   const { token } = useToken();
-  const [running, setRunning] = useState(false);
+  const [running, setRunning] = useState<"all" | "unresolved" | null>(null);
   const [outcome, setOutcome] = useState<EvaluateAllResult | string | null>(null);
-  const run = async () => {
+  const run = async (only?: "unresolved") => {
     if (token === null) return;
-    setRunning(true);
+    setRunning(only ?? "all");
     try {
-      setOutcome(await api.evaluateAll(token, targetId));
+      setOutcome(await api.evaluateAll(token, targetId, only));
     } catch (error) {
       setOutcome(errorText(error));
     } finally {
-      setRunning(false);
+      setRunning(null);
       onDone();
     }
   };
+  const retry = action === "fix" && unresolved.length > 0;
   return (
     <div className="field">
-      <div className="actions">
-        <button
-          type="button"
-          className={buttonClass(next)}
-          disabled={token === null || running}
-          onClick={run}
-        >
-          {running ? "Running every built check" : "Evaluate all"}
-        </button>
-        <span className="hint">
-          Runs the live check of every built component, in dependency order.
-        </span>
-      </div>
-      {typeof outcome === "string" && <p className="notice notice--error">{outcome}</p>}
-      {outcome !== null && typeof outcome !== "string" && (
-        <p className="hint">
-          Report written to <code>{outcome.reportPath}</code> at revision{" "}
-          <code>{outcome.targetRevision}</code>.
-        </p>
-      )}
+      <RunButtons
+        retry={retry}
+        evaluateNext={action === "evaluate"}
+        running={running}
+        disabled={token === null || running !== null}
+        count={unresolved.length}
+        onRun={(only) => void run(only)}
+      />
+      {retry && <RebuildLink targetId={targetId} unresolved={unresolved} />}
+      {outcome !== null && <Outcome outcome={outcome} />}
     </div>
   );
 }
@@ -314,7 +385,8 @@ export function Dashboard({ targetId }: { targetId: string }) {
         <Register summary={summary} view={view.data} targetId={targetId} />
         <EvaluateAll
           targetId={targetId}
-          next={nextAction(summary) === "evaluate"}
+          action={nextAction(summary)}
+          unresolved={unresolvedComponents(summary.rows)}
           onDone={reload}
         />
       </section>
