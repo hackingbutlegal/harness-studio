@@ -203,6 +203,8 @@ function RowBody({
 }) {
   return (
     <div className="build-row__body">
+      <p className="hint">{row.recommendation.because}</p>
+      <p>{row.recommendation.gives}</p>
       {row.decisions.length > 0 && (
         <div className="field">
           <p className="eyebrow">What these settings decide</p>
@@ -238,7 +240,7 @@ function BuildRow({
   onCheck: (next: boolean) => void;
   onSaved: () => void;
 }) {
-  const { component, title, gives, because } = row.recommendation;
+  const { component, title } = row.recommendation;
   const [open, setOpen] = useState(
     () => typeof window !== "undefined" && window.location.hash === `#${component}`,
   );
@@ -254,10 +256,8 @@ function BuildRow({
         <span className="build-row__number">{index + 1}.</span>
         <div className="build-row__summary">
           <strong>{title}</strong>
-          <p>{gives}</p>
-          <p className="hint">{because}</p>
         </div>
-        <span className="chip">{chipOf(row)}</span>
+        <span className="chip build-row__chip">{chipOf(row)}</span>
         <button
           type="button"
           className="button button--quiet"
@@ -475,8 +475,6 @@ function BuildBody({ view, reloadView }: { view: BuildView; reloadView: () => vo
           Files are written to <code className="mono">{view.studioPath}</code>; the repo is never
           changed.
         </p>
-        <p>{view.task}</p>
-        <p className="hint">Detected: {view.facts}</p>
         <p className="hint">
           Prefer one run?{" "}
           <Link href={`/targets/${encodeURIComponent(view.targetId)}/auto`}>

@@ -153,9 +153,8 @@ export function Home() {
       <section className="field hero">
         <h1>Targets</h1>
         <p className="lead">
-          Generate harness files for a target repo into a studio folder next to it, review every
-          change as a diff before it is written, then run live checks that report what they
-          observed. The repo itself is only read.
+          Generate harness files into a studio folder beside the repo, review every diff before it
+          is written, then run live checks that report what they saw.
         </p>
       </section>
       <section className="sheet" aria-label="Stored targets">
