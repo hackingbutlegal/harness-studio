@@ -1,3 +1,4 @@
+import { keepEnds } from "@/lib/adapters/probes";
 import type { ProbeResult } from "@/lib/adapters/types";
 import { decisions, proposeSettings } from "@/lib/components/local-validation/guide";
 import { propose } from "@/lib/components/local-validation/propose";
@@ -24,6 +25,7 @@ import { hasMarkerBlock, upsertMarkerBlock } from "@/lib/generation/markers";
 const NAME = "local-validation";
 const SETUP_RECORD = ".work/setup-record.md";
 const MAX_OUTPUT_CHARS = 500;
+const TAIL_CHARS = 200;
 const LIMIT = "probes observe only what their commands returned at run time; no claim beyond that";
 const BLOCKED_LIMIT = `${LIMIT}; no log tail is captured in this version`;
 const SCRIPTS: [string, (cfg: TargetConfig) => string][] = [
@@ -55,11 +57,22 @@ async function plan(ctx: GenCtx): Promise<GenerationPlan> {
 }
 
 function truncate(output: string): string {
-  return output.slice(0, MAX_OUTPUT_CHARS);
+  return keepEnds(output, MAX_OUTPUT_CHARS, TAIL_CHARS);
+}
+
+function verdict(probe: ProbeResult): string {
+  if (probe.timedOut === true) return "TIMED OUT";
+  return probe.ok ? "ok" : "FAILED";
 }
 
 function observedLine(probe: ProbeResult): string {
-  return `${probe.kind} probe ${probe.ok ? "ok" : "FAILED"}: ${truncate(probe.output)}`;
+  return `${probe.kind} probe ${verdict(probe)}: ${truncate(probe.output)}`;
+}
+
+/** The gap column text: the probe's output, led by the fact that it was killed when it was. */
+function gapText(gap: ProbeResult): string {
+  const output = truncate(gap.output);
+  return gap.timedOut === true ? `probe killed at its time limit; output: ${output}` : output;
 }
 
 function notEstablishedReasons(probes: ProbeResult[]): string[] {
@@ -88,11 +101,14 @@ function interpretation(
 ): string[] {
   if (state === "blocked") {
     const others = probes.filter((p) => !p.ok && p !== gap);
-    return [
-      "app answers (reach ok) while the normal-operation probe fails: a dependency in the " +
-        "chain is down; this is a preserved blocker, not a failure of the harness",
-      ...others.map((p) => `the ${p.kind} probe also failed`),
-    ];
+    const why =
+      gap?.timedOut === true
+        ? "app answers (reach ok) but the normal-operation probe did not finish within the " +
+          "probe's time limit, so nothing is known about the dependency chain; this is a " +
+          "preserved blocker, not a failure of the harness"
+        : "app answers (reach ok) while the normal-operation probe fails: a dependency in the " +
+          "chain is down; this is a preserved blocker, not a failure of the harness";
+    return [why, ...others.map((p) => `the ${p.kind} probe also failed`)];
   }
   if (state === "established") {
     return ["all three probes passed"];
@@ -100,7 +116,10 @@ function interpretation(
   return notEstablishedReasons(probes);
 }
 
-function openQuestions(state: ComponentState, cfg: TargetConfig): string[] {
+function openQuestions(state: ComponentState, cfg: TargetConfig, timedOut: boolean): string[] {
+  if (state === "blocked" && timedOut) {
+    return ["which shorter command exercises the same dependency chain?"];
+  }
   if (state === "blocked") {
     const where =
       cfg.orchestration.adapter === "compose"
@@ -155,7 +174,14 @@ async function statusLine(ctx: EvalCtx): Promise<string> {
   }
 }
 
-function nextAction(cfg: TargetConfig): string {
+function nextAction(cfg: TargetConfig, timedOut: boolean): string {
+  if (timedOut) {
+    return (
+      "Next permitted action: set the normal-operation probe in the app-owned config to a " +
+      "command that finishes within the limit (the current one was killed before it ended), " +
+      "then re-run readiness; do not modify the target."
+    );
+  }
   const logs =
     cfg.orchestration.adapter === "compose"
       ? `${cfg.containerEngine} compose logs <service>`
@@ -175,19 +201,20 @@ async function evaluate(ctx: EvalCtx): Promise<ResultRecord> {
   const blocked = state === "blocked";
   const observed = probes.map(observedLine);
   const interpreted = interpretation(state, probes, gap);
+  const timedOut = gap?.timedOut === true;
   if (blocked) {
     observed.push(await statusLine(ctx));
-    interpreted.push(nextAction(ctx.cfg));
+    interpreted.push(nextAction(ctx.cfg, timedOut));
   }
   return {
     component: NAME,
     state,
     observed,
     interpreted,
-    openQuestions: openQuestions(state, ctx.cfg),
+    openQuestions: openQuestions(state, ctx.cfg, timedOut),
     limit: limitFrom(ctx.cfg, blocked ? BLOCKED_LIMIT : LIMIT),
     evidencePaths: [],
-    gap: gap === undefined ? null : truncate(gap.output),
+    gap: gap === undefined ? null : gapText(gap),
     ranAt: ctx.now().toISOString(),
     targetRevision: await targetRevision(ctx.cfg.repoPath, ctx.run),
   };

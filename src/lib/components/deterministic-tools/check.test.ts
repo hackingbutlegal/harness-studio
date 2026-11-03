@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { deterministicTools } from "@/lib/components/deterministic-tools";
+import type { RunResult } from "@/lib/evidence/git";
 import {
   cfgWith,
   evalCtx,
@@ -149,16 +150,60 @@ function withoutFile(world: World, path: string): string[] {
   return world.tracked.filter((p) => p.endsWith(".cs") && p !== path);
 }
 
-describe("deterministicTools.evaluate on an incomplete scan", () => {
-  test("an expected file Semgrep skipped blocks the result and is listed", async () => {
-    const gapFile = "src/Testing/tests/TestUtil.cs";
+const gapFile = "src/Testing/tests/TestUtil.cs";
+const gapSource = 'class TestUtil { void R() { Process.Start("sh"); } }\n';
+
+/** A first scan that skips `gapFile` as Semgrep's tests/ ignore entry would. */
+function firstPassSkipping(w: World): RunResult {
+  const out = JSON.parse(fullScan(w).stdout) as { results: Hit[] };
+  return semgrepOut(out.results, withoutFile(w, gapFile));
+}
+
+describe("deterministicTools.evaluate second pass over skipped files", () => {
+  test("a file the first scan skipped is scanned by name in a second pass", async () => {
     const world = await makeWorld();
     world.tracked.push(gapFile);
-    world.files[gapFile] = 'class TestUtil { void R() { Process.Start("sh"); } }\n';
-    world.scan = (w) => {
-      const out = JSON.parse(fullScan(w).stdout) as { results: Hit[] };
-      return semgrepOut(out.results, withoutFile(w, gapFile));
-    };
+    world.files[gapFile] = gapSource;
+    world.scan = (w, args) =>
+      args.includes(gapFile)
+        ? semgrepOut([hit(gapFile, gapSource, 'Process.Start("sh")')], [gapFile])
+        : firstPassSkipping(w);
+    const r = await deterministicTools.evaluate(evalCtx(world));
+    expect(r.state).toBe("established");
+    expect(r.observed).toContain(
+      "second pass: 1 expected files the first scan skipped (ignore rules) were scanned by " +
+        "name; semgrep exited 0; 1 matches, 0 errors, 1 files scanned",
+    );
+    const named = world.calls.filter((c) => c.cmd === "env" && c.args.includes(gapFile));
+    expect(named).toHaveLength(1);
+    expect(named[0]?.args.slice(-1)).toEqual([gapFile]);
+    expect(named[0]?.cwd).toBe("/repo");
+    expect(world.written[PATHS.namedRawWork]).toBeDefined();
+    expect(r.evidencePaths).toContain(`/repo_studio/.work/${PATHS.namedRawWork}`);
+    expect(scanRecord(world)).toMatchObject({
+      analysis_status: "complete",
+      coverage_complete: true,
+    });
+    expect((scanRecord(world)["matches"] as unknown[]).length).toBe(4);
+  });
+
+  test("no second pass runs when the first scan covered every expected file", async () => {
+    const world = await makeWorld();
+    await deterministicTools.evaluate(evalCtx(world));
+    expect(world.calls.filter((c) => c.cmd === "env").map((c) => c.args.at(-1))).toEqual([
+      PATHS.shouldNotMatch,
+      "src",
+    ]);
+    expect(world.written[PATHS.namedRawWork]).toBeUndefined();
+  });
+});
+
+describe("deterministicTools.evaluate on an incomplete scan", () => {
+  test("an expected file Semgrep skips even when named blocks the result and is listed", async () => {
+    const world = await makeWorld();
+    world.tracked.push(gapFile);
+    world.files[gapFile] = gapSource;
+    world.scan = (w, args) => (args.includes(gapFile) ? semgrepOut([], []) : firstPassSkipping(w));
     const r = await deterministicTools.evaluate(evalCtx(world));
     expect(r.state).toBe("blocked");
     expect(r.gap).toBe(`1 expected files were not scanned: ${gapFile}`);

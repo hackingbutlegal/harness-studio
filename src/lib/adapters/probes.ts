@@ -1,10 +1,12 @@
 import type { ProbeResult } from "@/lib/adapters/types";
 import type { ReadinessProbe, TargetConfig } from "@/lib/config/target-config";
-import type { Runner } from "@/lib/evidence/git";
+import { TIMEOUT_CODE, type Runner } from "@/lib/evidence/git";
 
 const COMMAND_TIMEOUT_MS = 30_000;
 const CURL_MAX_TIME_SECONDS = "15";
 const MAX_OUTPUT_CHARS = 4000;
+const TAIL_CHARS = 1000;
+const CUT_MARKER = "\n[… output cut …]\n";
 const ASCII_WHITESPACE = new Set([" ", "\t", "\r", "\n"]);
 const ALLOWED_URL_PREFIXES = ["http://", "https://"];
 const STATUS_WRITE_OUT = "\n%{http_code}";
@@ -75,8 +77,19 @@ export function tokenizeCommand(command: string): string[] {
   return state.tokens;
 }
 
-function truncate(text: string): string {
-  return text.slice(0, MAX_OUTPUT_CHARS);
+/**
+ * Caps output at `MAX_OUTPUT_CHARS`, keeping the head and the tail: a failing command
+ * says why at the end, and so does the runner's own note when it killed the command.
+ */
+export function truncate(text: string): string {
+  return keepEnds(text, MAX_OUTPUT_CHARS, TAIL_CHARS);
+}
+
+/** `text` when it fits in `max`; otherwise `max` chars: the head, a cut marker and `tail` chars. */
+export function keepEnds(text: string, max: number, tail: number): string {
+  if (text.length <= max) return text;
+  const head = max - tail - CUT_MARKER.length;
+  return `${text.slice(0, head)}${CUT_MARKER}${text.slice(-tail)}`;
 }
 
 function lookupPath(value: unknown, dottedPath: string): unknown {
@@ -106,7 +119,8 @@ async function commandProbe(
   const [program = "", ...args] = tokenizeCommand(command);
   const result = await run(program, args, { cwd: cfg.repoPath, timeoutMs: COMMAND_TIMEOUT_MS });
   const output = `${result.stdout}${result.stderr}`.trim();
-  return { ok: result.code === 0, output: truncate(output) };
+  const timedOut = result.code === TIMEOUT_CODE;
+  return { ok: result.code === 0, output: truncate(output), ...(timedOut ? { timedOut } : {}) };
 }
 
 /**

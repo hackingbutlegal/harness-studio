@@ -45,12 +45,14 @@ async function put(files: Record<string, string>): Promise<void> {
 
 /**
  * Fakes only semgrep: the regression cases pass and the scan reports every candidate file
- * present on disk, except the `skipped` ones.
+ * present on disk, except the `skipped` ones, which stay unscanned even when named in the
+ * second pass (as a file over Semgrep's size limit would).
  */
 const fakeSemgrep: Runner = async (cmd, args, opts) => {
   if (cmd === "git") return defaultRunner(cmd, args, opts);
   if (cmd === "semgrep") return { code: 0, stdout: "1.140.0\n", stderr: "" };
   const read = async (p: string) => (await readRepoFile(repo, p)) ?? "";
+  if (skipped.some((p) => args.includes(p))) return semgrepOut([], []);
   if (args.includes(PATHS.shouldMatch)) {
     const content = await read(PATHS.shouldMatch);
     const result = hit(PATHS.shouldMatch, content, 'Process.Start("ls")');

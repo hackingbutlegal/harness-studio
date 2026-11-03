@@ -22,6 +22,8 @@ export type ArtifactPaths = {
   script: string;
   /** Relative to `.work/`, as `writeWorkFile` takes it. */
   rawWork: string;
+  /** The second pass over expected files the first scan skipped, when one was needed. */
+  namedRawWork: string;
   regressionRawWork: string;
   recordWork: string;
 };
@@ -36,6 +38,7 @@ export function artifactPaths(settings: DeterministicToolsConfig): ArtifactPaths
     shouldNotMatch: `.semgrep/tests/${id}/should-not-match${ext}`,
     script: `scripts/scan-${id}.sh`,
     rawWork: `scans/${id}.raw.json`,
+    namedRawWork: `scans/${id}.named.raw.json`,
     regressionRawWork: `scans/${id}.regression.raw.json`,
     recordWork: `scans/${id}.json`,
   };
