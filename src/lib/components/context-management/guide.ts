@@ -33,21 +33,26 @@ export function decisions(): readonly Decision[] {
   ];
 }
 
+/**
+ * Both filters must cut something on every repo, or the check reports `failed` for a clean
+ * checkout: the v2 status always carries a `# branch.oid` line the filter drops, and the
+ * long log format always carries author, date and blank lines the filter drops.
+ */
 const GIT_FILTERS: ContextManagementConfig = {
   filters: [
     {
       name: "changed-files",
       question: "Which branch is checked out and which tracked files changed?",
-      command: "git status --porcelain --branch",
-      filter: { kind: "grep", pattern: "^## |^.[MADR]" },
-      predicate: { kind: "contains", text: "## " },
+      command: "git status --porcelain=v2 --branch",
+      filter: { kind: "grep", pattern: "^# branch.head |^[12u] " },
+      predicate: { kind: "contains", text: "# branch.head " },
     },
     {
       name: "recent-commits",
       question: "What were the last 20 commits?",
-      command: "git log --oneline -20",
-      filter: { kind: "grep", pattern: "." },
-      predicate: { kind: "contains", text: " " },
+      command: "git log -20",
+      filter: { kind: "grep", pattern: "^commit |^    " },
+      predicate: { kind: "contains", text: "commit " },
     },
   ],
 };

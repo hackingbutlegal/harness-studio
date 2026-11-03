@@ -35,10 +35,22 @@ describe("context management proposeSettings", () => {
   test("no-runtime filters git output, not containers", () => {
     const example = settingsFor("no-runtime");
     expect(example.filters.map((f) => f.command)).toEqual([
-      "git status --porcelain --branch",
-      "git log --oneline -20",
+      "git status --porcelain=v2 --branch",
+      "git log -20",
     ]);
     expect(JSON.stringify(example)).not.toMatch(/compose/);
+  });
+
+  test("the git filters cut a clean checkout's output and keep the answer", () => {
+    const patterns = settingsFor("no-runtime").filters.map((f) =>
+      f.filter.kind === "grep" ? f.filter.pattern : "",
+    );
+    const keep = (pattern: string, text: string) =>
+      text.split("\n").filter((line) => new RegExp(pattern).test(line));
+    const cleanStatus = "# branch.oid 0123abc\n# branch.head main\n";
+    expect(keep(patterns[0] ?? "", cleanStatus)).toEqual(["# branch.head main"]);
+    const oneCommit = "commit 0123abc\nAuthor: A <a@b>\nDate:   Mon\n\n    init\n";
+    expect(keep(patterns[1] ?? "", oneCommit)).toEqual(["commit 0123abc", "    init"]);
   });
 
   test.each(["compose", "no-runtime"] as const)("%s example passes the schema", (adapter) => {

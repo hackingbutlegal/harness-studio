@@ -20,6 +20,10 @@ function draftOf(candidates: Candidate[], extra: Partial<DraftConfig> = {}): Dra
 
 const NONE = draftOf([]);
 const PACKAGE_ONLY = draftOf([candidate("package-task", "package.json")]);
+const DOCKERFILE_AND_SCRIPT = draftOf([
+  candidate("dockerfile", "Dockerfile"),
+  candidate("dev-script", "scripts/dev.sh"),
+]);
 const TWO_COMPOSE = draftOf([
   candidate("compose", "docker-compose.yml"),
   candidate("compose", "deploy/compose.yml"),
@@ -93,12 +97,21 @@ describe("unsupportedLines", () => {
 });
 
 describe("initialRunForm", () => {
+  test("several compose files: nothing is chosen and the fields are empty", () => {
+    expect(initialRunForm(TWO_COMPOSE)).toEqual({ task: "", method: null, project: "" });
+  });
+
   test.each([
     ["no candidates", NONE],
     ["a package task only", PACKAGE_ONLY],
-    ["several compose files", TWO_COMPOSE],
-  ])("%s: nothing is chosen and the fields are empty", (_name, draft) => {
-    expect(initialRunForm(draft)).toEqual({ task: "", method: null, project: "" });
+    ["a Dockerfile and a dev script only", DOCKERFILE_AND_SCRIPT],
+  ])("%s: the only option, no managed runtime, is preselected", (_name, draft) => {
+    expect(initialRunForm(draft)).toEqual({ task: "", method: "no-runtime", project: "" });
+  });
+
+  test("one compose file without a proposal leaves two options and nothing chosen", () => {
+    const draft = draftOf([candidate("compose", "compose.yml")]);
+    expect(initialRunForm(draft).method).toBeNull();
   });
 
   test("preselects the proposed compose file with its project name", () => {

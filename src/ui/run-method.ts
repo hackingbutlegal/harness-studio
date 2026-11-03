@@ -65,15 +65,21 @@ function proposedProject(draft: DraftConfig, key: string | null): string {
   return proposal.handle["file"] === file ? (proposal.handle["project"] ?? "") : "";
 }
 
+/**
+ * The method the form starts with: detection's proposal when it is among the options, else
+ * the only option when there is just one (no compose file means only no managed runtime, and
+ * a question with one answer should not block the save), else nothing.
+ */
 function proposedMethod(draft: DraftConfig): string | null {
+  const options = runMethodOptions(draft);
   const proposal = draft.orchestration;
-  if (proposal === undefined) return null;
+  if (proposal === undefined) return options.length === 1 ? (options[0]?.key ?? null) : null;
   const key =
     proposal.adapter === "compose" ? composeKey(proposal.handle["file"] ?? "") : NO_RUNTIME_KEY;
-  return runMethodOptions(draft).some((option) => option.key === key) ? key : null;
+  return options.some((option) => option.key === key) ? key : null;
 }
 
-/** The form as first shown: detection's proposal preselected, nothing guessed beyond it. */
+/** The form as first shown: detection's proposal, or the only option, preselected. */
 export function initialRunForm(draft: DraftConfig): RunForm {
   const method = proposedMethod(draft);
   return { task: draft.task ?? "", method, project: proposedProject(draft, method) };
