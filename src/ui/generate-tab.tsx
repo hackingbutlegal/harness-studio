@@ -9,26 +9,12 @@ import { api, errorText } from "@/ui/api";
 import type { EnvelopeNotes } from "@/lib/settings-proposal/envelope";
 import { proposalStatus, proposalText } from "@/ui/proposal-text";
 import { hasSavedSettings, settingsOf, withSettings } from "@/lib/config/component-settings";
-import { diffLineKind, editorText, parsePastedSettings, startsFromExample } from "@/ui/settings";
+import { PlanManifest } from "@/ui/plan-preview";
+import { editorText, parsePastedSettings, startsFromExample } from "@/ui/settings";
 import { ProposalActions, ProposalRecordBlock } from "@/ui/settings-proposal";
 import { useToken } from "@/ui/token-context";
 
 type Plan = Exclude<PlanResult, { refused: string }>;
-
-function DiffBlock({ path, diff }: { path: string; diff: string }) {
-  return (
-    <div className="field">
-      <h3 className="mono">{path}</h3>
-      <pre className="diff" aria-label={`Changes to ${path}`}>
-        {diff.split("\n").map((line, index) => (
-          <span key={index} className={`diff__line diff__line--${diffLineKind(line)}`}>
-            {line === "" ? " " : line}
-          </span>
-        ))}
-      </pre>
-    </div>
-  );
-}
 
 type EditorProps = {
   view: TargetView;
@@ -169,11 +155,15 @@ function PlanReview({
   return (
     <div className="field">
       {paths.length === 0 ? (
-        <p>Nothing to change: the studio folder already matches.</p>
+        <p>
+          Nothing to change: the studio folder already matches.
+          {plan.unchanged.length > 0 && (
+            <span className="hint"> Unchanged: {plan.unchanged.join(", ")}</span>
+          )}
+        </p>
       ) : (
-        paths.map((path) => <DiffBlock key={path} path={path} diff={plan.diffs[path] ?? ""} />)
+        <PlanManifest plan={plan} groups={[{ key: "plan", paths }]} />
       )}
-      {plan.unchanged.length > 0 && <p className="hint">Unchanged: {plan.unchanged.join(", ")}</p>}
       {paths.length > 0 && (
         <div className="actions">
           <button type="button" className="button" onClick={apply} disabled={token === null}>

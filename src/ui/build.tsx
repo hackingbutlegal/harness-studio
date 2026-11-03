@@ -16,7 +16,8 @@ import { messageErrors, type JsonSchema } from "@/ui/schema-form";
 import { SchemaForm } from "@/ui/schema-form-fields";
 import { Skeleton } from "@/ui/skeleton";
 import { hasSavedSettings, withSettings } from "@/lib/config/component-settings";
-import { diffLineKind, parsePastedSettings } from "@/ui/settings";
+import { PlanManifest } from "@/ui/plan-preview";
+import { parsePastedSettings } from "@/ui/settings";
 import { proposalText } from "@/ui/proposal-text";
 import { ProposalActions, ProposalRecordBlock } from "@/ui/settings-proposal";
 import { useToken } from "@/ui/token-context";
@@ -32,21 +33,6 @@ function chipOf(row: BuildComponentView): string {
 /** Drops keys left undefined by the form, so blank optional fields are not saved. */
 function cleaned(value: unknown): unknown {
   return value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as unknown);
-}
-
-function DiffBlock({ path, diff }: { path: string; diff: string }) {
-  return (
-    <div className="field">
-      <h4 className="mono">{path}</h4>
-      <pre className="diff" aria-label={`Changes to ${path}`}>
-        {diff.split("\n").map((line, index) => (
-          <span key={index} className={`diff__line diff__line--${diffLineKind(line)}`}>
-            {line === "" ? " " : line}
-          </span>
-        ))}
-      </pre>
-    </div>
-  );
 }
 
 type SaveState = { errors: Record<string, string>; message: string | null; note: string | null };
@@ -288,7 +274,13 @@ function PlanReview({
   const { token } = useToken();
   const [result, setResult] = useState<string[] | null>(null);
   const changed = Object.keys(plan.diffs);
-  const groups = plan.components.filter((group) => group.paths.some((p) => p in plan.diffs));
+  const groups = plan.components
+    .map((group) => ({
+      key: group.component,
+      title: titles[group.component] ?? group.component,
+      paths: group.paths.filter((path) => path in plan.diffs),
+    }))
+    .filter((group) => group.paths.length > 0);
   const write = async () => {
     try {
       const applied = await api.buildApply(token ?? "", targetId, plan.id);
@@ -298,30 +290,19 @@ function PlanReview({
       setResult([errorText(error)]);
     }
   };
-  const shown = new Set<string>();
   return (
     <section className="sheet" aria-label="Preview">
       <h2>Preview</h2>
-      {changed.length === 0 && <p>Nothing to change: the studio folder already matches.</p>}
-      {groups.map((group) => (
-        <div key={group.component} className="field">
-          <h3>{titles[group.component] ?? group.component}</h3>
-          {group.paths
-            .filter((path) => path in plan.diffs)
-            .map((path) => {
-              const again = shown.has(path);
-              shown.add(path);
-              return again ? (
-                <p key={path} className="hint mono">
-                  {path} (also changed above; the diff shows the combined result)
-                </p>
-              ) : (
-                <DiffBlock key={path} path={path} diff={plan.diffs[path] ?? ""} />
-              );
-            })}
-        </div>
-      ))}
-      {plan.unchanged.length > 0 && <p className="hint">Unchanged: {plan.unchanged.join(", ")}</p>}
+      {changed.length === 0 ? (
+        <p>
+          Nothing to change: the studio folder already matches.
+          {plan.unchanged.length > 0 && (
+            <span className="hint"> Unchanged: {plan.unchanged.join(", ")}</span>
+          )}
+        </p>
+      ) : (
+        <PlanManifest plan={plan} groups={groups} />
+      )}
       {changed.length > 0 && result === null && (
         <div className="actions">
           <button type="button" className="button" onClick={write} disabled={token === null}>
