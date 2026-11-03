@@ -1,6 +1,28 @@
 /** Filesystem checks for the studio folder; kept out of `config/studio.ts`, which the UI imports. */
 import { lstat, stat } from "node:fs/promises";
 
+import { studioPathFor } from "@/lib/config/studio";
+
+const MAX_STUDIO_ORDINAL = 1000;
+
+/**
+ * The first studio path for `repoPath` with nothing at it: `<repo-dir>_studio`, else
+ * `<repo-dir>_studio_2`, `_3` and so on. Anything already there, a directory, a file or a
+ * symlink, is skipped, so a new target never shares or reuses an existing folder.
+ *
+ * Throws:
+ *   Error after 1000 taken siblings, naming the repo.
+ */
+export async function freeStudioPath(repoPath: string): Promise<string> {
+  for (let ordinal = 1; ordinal <= MAX_STUDIO_ORDINAL; ordinal += 1) {
+    const candidate = studioPathFor(repoPath, ordinal);
+    if ((await kindOf(candidate)) === "missing") return candidate;
+  }
+  throw new Error(
+    `no free studio folder next to ${repoPath}: ${MAX_STUDIO_ORDINAL} numbered siblings exist`,
+  );
+}
+
 async function isDirectory(path: string): Promise<boolean> {
   try {
     return (await stat(path)).isDirectory();

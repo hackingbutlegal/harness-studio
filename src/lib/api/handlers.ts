@@ -56,7 +56,7 @@ import {
   targetConfigSchema,
   type TargetConfig,
 } from "@/lib/config/target-config";
-import { studioDirProblem } from "@/lib/api/studio-dir";
+import { freeStudioPath, studioDirProblem } from "@/lib/api/studio-dir";
 import { studioPathProblem } from "@/lib/config/studio";
 import { defaultRunner, targetRevision, type Runner } from "@/lib/evidence/git";
 import {
@@ -105,6 +105,8 @@ export interface HandlerDeps {
   removeRunRecord: (targetId: string) => Promise<void>;
   /** Removes every app-owned file for the target; the studio folder and the repo stay. */
   removeTarget: (targetId: string) => Promise<void>;
+  /** The first sibling studio path with nothing at it: `_studio`, else `_studio_2`, `_3`... */
+  freeStudioPath: (repoPath: string) => Promise<string>;
   jobs: { startJob: typeof startJob; getJob: typeof getJob };
   /** Runs the user's local Claude Code headlessly; tests inject a scripted double. */
   agentRunner: AgentRunner;
@@ -177,8 +179,7 @@ function diffsOf(plan: GenerationPlan): { diffs: Record<string, string>; unchang
   return { diffs, unchanged };
 }
 
-/** Refuses at confirm a config whose adapter is unknown or whose handle that adapter rejects. */
-/** Refuses a config whose studio folder is not the sibling `<repo-dir>_studio`. */
+/** Refuses a config whose studio folder is not a sibling `<repo-dir>_studio[_n]`. */
 function checkStudioPath(cfg: TargetConfig): void {
   const problem = studioPathProblem(cfg.repoPath, cfg.studioPath);
   if (problem !== undefined) {
@@ -186,6 +187,46 @@ function checkStudioPath(cfg: TargetConfig): void {
   }
 }
 
+/** The stored config for `id`, or undefined when none is stored or it cannot be read. */
+async function storedConfig(deps: HandlerDeps, id: string): Promise<TargetConfig | undefined> {
+  if (!(await deps.listTargetIds()).includes(id)) return undefined;
+  try {
+    return await deps.readConfig(id);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Settles which studio folder a confirm may use. A replaced target keeps the folder it has:
+ * moving it would strand the files already written. A new target takes the first free sibling,
+ * `_studio`, else `_studio_2`, `_3` and so on, so an earlier import's folder is never shared or
+ * overwritten; a config naming a taken folder is refused with the free one, and detecting
+ * again proposes it.
+ */
+async function studioPathRefusal(
+  deps: HandlerDeps,
+  cfg: TargetConfig,
+  stored: TargetConfig | undefined,
+): Promise<Refused | undefined> {
+  if (stored !== undefined) {
+    if (cfg.studioPath === stored.studioPath) return undefined;
+    throw new BadRequestError(
+      `Invalid onboard confirm config: studioPath cannot change from ${stored.studioPath}; ` +
+        "remove the target and onboard it again to start in a new folder",
+    );
+  }
+  const free = await deps.freeStudioPath(cfg.repoPath);
+  if (cfg.studioPath === free) return undefined;
+  return {
+    refused: cfg.id,
+    reason:
+      `studio folder ${cfg.studioPath} already exists; a new target takes ${free}. ` +
+      "Detect the repo again to pick it up",
+  };
+}
+
+/** Refuses at confirm a config whose adapter is unknown or whose handle that adapter rejects. */
 function checkOrchestration(deps: HandlerDeps, cfg: TargetConfig): void {
   try {
     deps.getAdapter(cfg.orchestration.adapter);
@@ -393,6 +434,8 @@ export function createHandlers(deps: HandlerDeps) {
         const taken = await takenRefusal(deps, cfg.id);
         if (taken !== undefined) return taken;
       }
+      const studio = await studioPathRefusal(deps, cfg, await storedConfig(deps, cfg.id));
+      if (studio !== undefined) return studio;
       const notes = await deps.writeConfig(cfg);
       return { stored: cfg, notes };
     },
@@ -585,6 +628,7 @@ export function createProductionDeps(storeRoot: string = homedir()): HandlerDeps
     writeRunRecord: (targetId, record) => writeRunRecord(targetId, record, storeRoot),
     removeRunRecord: (targetId) => removeRunRecord(targetId, storeRoot),
     removeTarget: (targetId) => removeTargetFiles(targetId, storeRoot),
+    freeStudioPath,
     jobs: { startJob, getJob },
     agentRunner: claudeRunner,
     pluginEval: claudePluginEval,

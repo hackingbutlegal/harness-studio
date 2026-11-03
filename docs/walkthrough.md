@@ -173,8 +173,11 @@ Config rules enforced by the schema:
 - `id` starts with a letter or digit, followed by up to 63 letters, digits, `_` or `-`
   (`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`). `-x` and `_x` are rejected.
 - `repoPath` must be an absolute path to an existing directory (a missing one is a 400).
-- `studioPath` must be the absolute path of the sibling `<repo-dir>_studio`; anything else, a
-  path inside the repo, or an existing file at that path is a 400.
+- `studioPath` must be the absolute path of the sibling `<repo-dir>_studio`, or of
+  `<repo-dir>_studio_2`, `_3` and so on; anything else or a path inside the repo is a 400. A new
+  target must name the first free one, which detection proposes: when `<repo-dir>_studio` already
+  exists, the draft says `<repo-dir>_studio_2`, and confirm refuses a taken folder naming the free
+  one. A replaced target keeps the folder it has.
 - `usage` is `run-from-studio` or `copy-into-repo`.
 - `orchestration.adapter` is `compose` or `no-runtime`. For `compose`, `handle.file` and
   `handle.project` are required, and a missing one is a 400 at confirm.
@@ -198,7 +201,8 @@ Response:
 { "stored": { "id": "example-app", "...": "..." }, "notes": [] }
 ```
 
-Confirm creates the studio folder `<repo>_studio` and `.work/` inside it, writes the
+Confirm creates the studio folder (`<repo>_studio`, or the numbered one the draft named) and
+`.work/` inside it, writes the
 authoritative config to `~/.harness-studio/targets/<id>.json`, and writes the mirror to
 `<studio>/.work/harness-studio.json`. Nothing under the repo is written, and the repo need not
 be a git repository.

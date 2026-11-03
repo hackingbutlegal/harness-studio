@@ -14,8 +14,9 @@ workshop by Graham Helton and Ryan Basden (see [Acknowledgments](#acknowledgment
   telemetry, and which model handles which task. If you are not the model, you are the harness.
 - **Component.** One part of a harness that solves one problem, such as "deny dangerous
   commands" or "remember what was tested". Harness Studio has eleven.
-- **Studio folder.** `<repo>_studio`, next to the repo. Every generated file goes there. The
-  repo itself is only read, never written.
+- **Studio folder.** `<repo>_studio`, next to the repo (`<repo>_studio_2` and up when that
+  folder already exists). Every generated file goes there. The repo itself is only read, never
+  written.
 - **Live check.** A short, bounded run of your own Claude Code that tries to use the component
   and records what happened. Under a cent on haiku.
 - **Result.** `established` (observed working), `blocked` (a named obstacle, with the next
