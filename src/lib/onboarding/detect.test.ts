@@ -251,6 +251,19 @@ describe("detectTarget: repo walk", () => {
     expect(d.candidates.map((c) => c.kind)).toEqual(["no-runtime"]);
   });
 
+  test("skips nested checkouts: worktrees, submodules and vendored clones", async () => {
+    const repo = await tempRepo({
+      "package.json": '{"scripts":{"dev":"next dev"}}\n',
+      ".claude/worktrees/task-1/.git": "gitdir: /elsewhere\n",
+      ".claude/worktrees/task-1/package.json": '{"scripts":{"dev":"next dev"}}\n',
+      ".claude/worktrees/task-1/compose.yml": "# in a worktree\n",
+      "vendor/lib/.git/HEAD": "ref: refs/heads/main\n",
+      "vendor/lib/compose.yml": "# vendored clone\n",
+    });
+    const d = await detectTemp(repo);
+    expect(d.candidates.map((c) => c.path)).toEqual(["package.json"]);
+  });
+
   test("finds compose files at depth 4 but not depth 5", async () => {
     const repo = await tempRepo({
       "a/b/c/d/compose.yml": "# depth 4\n",
@@ -311,6 +324,33 @@ describe("detectTarget: instruction file", () => {
     const d = await detectTarget(fixture("claude-dir"), fakeGitRunner);
     expect(d.instructionImports).toEqual(["README.md"]);
     expect(d.ambiguities).toContain("unresolved @import: @missing/file.md");
+  });
+
+  test("drops sentence punctuation after an @import and names a package-like one", async () => {
+    const repo = await tempRepo({
+      "CLAUDE.md": "Read @docs/a.md, then @docs/b.md.\nDeps: @solana/kit, @stellar/stellar-sdk.\n",
+      "docs/a.md": "# a\n",
+      "docs/b.md": "# b\n",
+    });
+    const d = await detectTemp(repo);
+    expect(d.instructionImports).toEqual(["docs/a.md", "docs/b.md"]);
+    expect(d.ambiguities.filter((a) => a.startsWith("unresolved"))).toEqual([
+      "unresolved @import: @solana/kit (looks like a package name; Claude Code reads an " +
+        "@path in prose as an import, so write it in backticks)",
+      "unresolved @import: @stellar/stellar-sdk (looks like a package name; Claude Code reads " +
+        "an @path in prose as an import, so write it in backticks)",
+    ]);
+  });
+
+  test("ignores @ tokens inside code spans and fenced blocks", async () => {
+    const repo = await tempRepo({
+      "CLAUDE.md":
+        "Use `@solana/kit` here.\n```\n@fenced/one\nnpm i @fenced/two\n```\n@docs/real.md\n",
+      "docs/real.md": "# r\n",
+    });
+    const d = await detectTemp(repo);
+    expect(d.instructionImports).toEqual(["docs/real.md"]);
+    expect(d.ambiguities.filter((a) => a.startsWith("unresolved"))).toEqual([]);
   });
 
   test("keeps the first instruction file and lists the others", async () => {

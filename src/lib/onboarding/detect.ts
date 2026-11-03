@@ -49,6 +49,11 @@ const INSTRUCTION_FILES = [".claude/CLAUDE.md", "CLAUDE.md", "AGENTS.md", ".curs
 const NEW_INSTRUCTION_FILE = "CLAUDE.md";
 const HOOKS_FILE = ".claude/settings.local.json";
 const IMPORT_TOKEN = /(?:^|\s)@(\S+)/g;
+/** Fenced blocks and code spans, where Claude Code does not evaluate `@path` imports. */
+const CODE = /```[\s\S]*?```|`[^`\n]*`/g;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]'"]+$/;
+/** `scope/name` with nothing after the name: an npm package, not a file. */
+const PACKAGE_LIKE = /^[^/]+\/[^/.]+$/;
 const LS_FILES_ARGS = ["-c", "core.fsmonitor=false", "ls-files", "-z"];
 const PLURAL: Record<Exclude<CandidateKind, "compose" | "no-runtime">, string> = {
   dockerfile: "Dockerfiles",
@@ -209,6 +214,29 @@ async function resolveImport(
   return check.ok ? relative(repo.real, check.real).split(sep).join("/") : undefined;
 }
 
+/**
+ * The `@path` tokens Claude Code would try to import from an instruction file: every
+ * whitespace-led `@word` outside code spans and fenced blocks, with sentence punctuation
+ * after it dropped, each once.
+ */
+export function importTargets(text: string): string[] {
+  const targets: string[] = [];
+  for (const match of text.replaceAll(CODE, " ").matchAll(IMPORT_TOKEN)) {
+    const target = (match[1] ?? "").replace(TRAILING_PUNCTUATION, "");
+    if (target !== "" && !targets.includes(target)) targets.push(target);
+  }
+  return targets;
+}
+
+function unresolvedLine(target: string): string {
+  const line = `unresolved @import: @${target}`;
+  if (!PACKAGE_LIKE.test(target)) return line;
+  return (
+    `${line} (looks like a package name; Claude Code reads an @path in prose as an import, ` +
+    "so write it in backticks)"
+  );
+}
+
 async function instructionImports(
   repo: RepoRoot,
   file: string,
@@ -218,11 +246,10 @@ async function instructionImports(
   const fromDir = dirname(join(repo.path, file));
   const imports: string[] = [];
   const unresolved: string[] = [];
-  for (const match of text.matchAll(IMPORT_TOKEN)) {
-    const target = match[1] ?? "";
+  for (const target of importTargets(text)) {
     const resolved = await resolveImport(repo, fromDir, target);
     if (resolved === undefined) {
-      unresolved.push(`unresolved @import: @${target}`);
+      unresolved.push(unresolvedLine(target));
     } else if (!imports.includes(resolved)) {
       imports.push(resolved);
     }
