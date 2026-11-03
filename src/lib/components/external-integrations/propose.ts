@@ -21,6 +21,8 @@ export const propose: ProposeSpec = {
       "to require default_branch and pushed_at.",
     "staleAfterHours: a positive number of hours after which a saved record is stale; 24 " +
       "when omitted.",
+    'auth: omit it for a public repo; set "gh" only when the repo is private, so the fetch ' +
+      "runs through the gh CLI's login on this machine.",
   ],
   capsSentence:
     "question at most 120 characters; slug at most 60; at most 6 requiredFields of 30 " +

@@ -1,7 +1,9 @@
 import { BadRequestError } from "@/lib/api/errors";
 import {
+  DEFAULT_AUTH,
   DEFAULT_REQUIRED_FIELDS,
   DEFAULT_STALE_AFTER_HOURS,
+  type Auth,
 } from "@/lib/components/external-integrations/config";
 import type { TargetConfig } from "@/lib/config/target-config";
 
@@ -13,6 +15,7 @@ export type Settings = {
   slug: string | undefined;
   requiredFields: string[];
   staleAfterHours: number;
+  auth: Auth;
 };
 
 const EXAMPLE = JSON.stringify({
@@ -42,6 +45,7 @@ export function readSettings(cfg: TargetConfig): Settings | undefined {
     slug: entry.slug,
     requiredFields: [...new Set(fields)].filter((field) => field !== "full_name"),
     staleAfterHours: entry.staleAfterHours ?? DEFAULT_STALE_AFTER_HOURS,
+    auth: entry.auth ?? DEFAULT_AUTH,
   };
 }
 

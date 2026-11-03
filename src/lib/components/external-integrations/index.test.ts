@@ -5,7 +5,7 @@ import type { Adapter } from "@/lib/adapters/types";
 import { BadRequestError } from "@/lib/api/errors";
 import { externalIntegrations } from "@/lib/components/external-integrations";
 import type { ExternalIntegrationsConfig } from "@/lib/components/external-integrations/config";
-import { fetchArgs } from "@/lib/components/external-integrations/github";
+import { fetchArgs, ghFetchArgs } from "@/lib/components/external-integrations/github";
 import { getComponent } from "@/lib/components/registry";
 import type { EvalCtx, GenCtx } from "@/lib/components/types";
 import type { TargetConfig } from "@/lib/config/target-config";
@@ -40,6 +40,7 @@ function cfgWith(entry: ExternalIntegrationsConfig | undefined): TargetConfig {
 
 const DERIVED = cfgWith({ question: QUESTION });
 const PINNED = cfgWith({ question: QUESTION, slug: "octo/hello", staleAfterHours: 6 });
+const THROUGH_GH = cfgWith({ question: QUESTION, slug: "octo/hello", auth: "gh" });
 
 function genCtx(files: Record<string, string>, cfg: TargetConfig = DERIVED): GenCtx {
   return {
@@ -72,9 +73,18 @@ function http(body: unknown, status = 200): RunResult {
   return ok(`${typeof body === "string" ? body : JSON.stringify(body)}\n${status}`);
 }
 
+/** What `gh api --include` returns: the status line, CRLF headers, the body; exit 1 off 2xx. */
+function included(body: unknown, status = 200): RunResult {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  const stdout = `HTTP/2.0 ${status} X\nContent-Type: application/json\r\n\r\n${text}`;
+  const code = status >= 200 && status < 300 ? 0 : 1;
+  return { code, stdout, stderr: code === 0 ? "" : `gh: X (HTTP ${status})\n` };
+}
+
 type Scripted = {
   remote?: RunResult;
   curlVersion?: RunResult;
+  ghVersion?: RunResult;
   fetch?: RunResult;
   revParse?: RunResult;
 };
@@ -84,19 +94,20 @@ function same(a: string[], b: string[]): boolean {
   return a.join("\0") === b.join("\0");
 }
 
-/** Answers git and curl by exact argv; the fetch is any other curl call. */
+/** Answers git, curl and gh by exact argv; the fetch is any other curl or gh call. */
 function fakeRunner(scripted: Scripted, calls: Call[]): Runner {
   const answers: [string, string[], RunResult][] = [
     ["git", REV_PARSE, scripted.revParse ?? ok(`${SHA}\n`)],
     ["git", GET_URL, scripted.remote ?? fail(2, "error: No such remote 'origin'")],
     ["curl", ["--version"], scripted.curlVersion ?? ok("curl 8.7.1 (aarch64-apple-darwin)\n")],
+    ["gh", ["--version"], scripted.ghVersion ?? ok("gh version 2.103.3 (2026-10-26)\n")],
   ];
   const fetch = scripted.fetch ?? fail(7, "curl: (7) Failed to connect");
   return async (cmd, args, opts) => {
     calls.push({ cmd, args, opts });
     const answer = answers.find(([c, a]) => c === cmd && same(a, args));
     if (answer !== undefined) return answer[2];
-    return cmd === "curl" ? fetch : fail(127, `unexpected command ${cmd}`);
+    return cmd === "curl" || cmd === "gh" ? fetch : fail(127, `unexpected command ${cmd}`);
   };
 }
 
@@ -349,6 +360,7 @@ describe("externalIntegrations.evaluate established", () => {
     expect(r.gap).toBeNull();
     expect(r.observed).toEqual([
       "slug: octo/hello (derived from the origin remote)",
+      "auth: none",
       "curl: curl 8.7.1 (aarch64-apple-darwin)",
       `no previous record at ${RECORD}`,
       "GET https://api.github.com/repos/octo/hello at 2026-10-27T12:00:00.000Z: HTTP 200",
@@ -396,6 +408,84 @@ describe("externalIntegrations.evaluate established", () => {
   });
 });
 
+describe("externalIntegrations.evaluate through gh", () => {
+  test("the plan puts gh api in the script and the gh credential rule in the block", async () => {
+    const { changes } = await externalIntegrations.plan(genCtx({}, THROUGH_GH));
+    const script = changeFor(changes, SCRIPT);
+    expect(script).toContain(
+      'gh api --hostname github.com --method GET --include -- "repos/$slug"',
+    );
+    expect(script).not.toMatch(/^[^#].*\bcurl\b/m);
+    const body = changeFor(changes, "CLAUDE.md");
+    expect(body).toContain("Credentials stay inside gh");
+    expect(body).toContain("The studio runs the same gh request itself");
+    expect(body).not.toContain("Never send credentials");
+    const long = body.split("\n").filter((l) => l.length > 100 && !l.startsWith("- question:"));
+    expect(long).toEqual([]);
+  });
+
+  test("a 2xx through gh is established, fetched with gh's argv and never curl", async () => {
+    const { r, calls, written } = await evaluateWith(THROUGH_GH, { fetch: included(REPO) });
+    expect(r.state).toBe("established");
+    expect(r.observed.slice(0, 3)).toEqual([
+      "slug: octo/hello (set in the config)",
+      "auth: the gh CLI's login",
+      "gh: gh version 2.103.3 (2026-10-26)",
+    ]);
+    expect(r.observed).toContain(
+      "GET https://api.github.com/repos/octo/hello at 2026-10-27T12:00:00.000Z: HTTP 200",
+    );
+    expect(r.limit).toMatch(/^one GET to api\.github\.com through the gh CLI's login/);
+    expect(calls.some((c) => c.cmd === "curl")).toBe(false);
+    const fetch = calls.find((c) => c.cmd === "gh" && c.args[0] === "api");
+    expect(fetch?.args).toEqual(ghFetchArgs("octo/hello"));
+    expect(fetch?.opts).toEqual({ cwd: "/repo", timeoutMs: 30_000 });
+    expect(written["integrations/github-repo.response.txt"]).toBe(JSON.stringify(REPO));
+  });
+
+  test("a 404 through gh (exit 1) is blocked by the included status, naming the login", async () => {
+    const fetch = included({ message: "Not Found" }, 404);
+    const { r, written } = await evaluateWith(THROUGH_GH, { fetch });
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe("GitHub answered HTTP 404, not a success status");
+    expect(r.interpreted[1]).toMatch(/account gh is logged in to cannot read it/);
+    expect(JSON.parse(written["integrations/github-repo.json"] ?? "").http_status).toBe(404);
+  });
+
+  test("no gh login (exit 4) is not-established, with nothing fetched or written", async () => {
+    const fetch = fail(4, "To get started with GitHub CLI, please run:  gh auth login\n");
+    const { r, written } = await evaluateWith(THROUGH_GH, { fetch });
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(/^gh has no login for github\.com.*run gh auth login/);
+    expect(r.observed).toContain(
+      "GET https://api.github.com/repos/octo/hello at 2026-10-27T12:00:00.000Z: gh exited 4 " +
+        "before any request: To get started with GitHub CLI, please run:  gh auth login",
+    );
+    expect(r.limit).toMatch(/^nothing was fetched/);
+    expect(written).toEqual({});
+  });
+
+  test("gh output without a status line is a transport failure naming gh", async () => {
+    const fetch = fail(1, "error connecting to api.github.com\n");
+    const { r } = await evaluateWith(THROUGH_GH, { fetch });
+    expect(r.state).toBe("blocked");
+    expect(r.gap).toBe(
+      "transport failure: gh exited 1 with no HTTP response: error connecting to api.github.com",
+    );
+  });
+
+  test("gh not installed: not-established without fetching", async () => {
+    const ghVersion = fail(1, "spawn gh ENOENT");
+    const { r, calls } = await evaluateWith(THROUGH_GH, { ghVersion });
+    expect(r.state).toBe("not-established");
+    expect(r.gap).toMatch(
+      /^gh is not installed.*install the GitHub CLI \(gh\) and run gh auth login/,
+    );
+    expect(r.observed).toContain("gh --version exited 1: spawn gh ENOENT");
+    expect(calls.filter((c) => c.cmd === "gh")).toHaveLength(1);
+  });
+});
+
 describe("externalIntegrations.evaluate blocked", () => {
   test("a transport failure is blocked with curl's output and writes no record", async () => {
     const fetch = fail(28, "curl: (28) Operation timed out after 15000 milliseconds\n");
@@ -422,7 +512,7 @@ describe("externalIntegrations.evaluate blocked", () => {
     expect(r.state).toBe("blocked");
     expect(r.gap).toBe("GitHub answered HTTP 404, not a success status");
     expect(r.observed).toContain('response body: {"message":"Not Found"}');
-    expect(r.interpreted[1]).toMatch(/private.*never add a token/);
+    expect(r.interpreted[1]).toMatch(/private.*set auth to "gh".*never add a token by hand/);
     const record = JSON.parse(written["integrations/github-repo.json"] ?? "");
     expect(record.http_status).toBe(404);
     expect(record.blocker).toBe("GitHub answered HTTP 404, not a success status");
@@ -470,7 +560,7 @@ describe("externalIntegrations.evaluate blocked", () => {
 describe("externalIntegrations.evaluate previous record", () => {
   async function previousLine(content: string): Promise<string | undefined> {
     const { r } = await evaluateWith(PINNED, { fetch: http(REPO) }, { [RECORD]: content });
-    return r.observed[2];
+    return r.observed[3];
   }
 
   test("a record older than staleAfterHours is marked stale, not current", async () => {
@@ -505,7 +595,7 @@ describe("externalIntegrations.evaluate previous record", () => {
     };
     const r = await externalIntegrations.evaluate(h.ctx);
     expect(r.state).toBe("established");
-    expect(r.observed[2]).toMatch(/could not be read: it resolves outside the repo/);
+    expect(r.observed[3]).toMatch(/could not be read: it resolves outside the repo/);
   });
 
   test("the fresh fetch decides the state even with a stale previous record", async () => {
@@ -519,7 +609,7 @@ describe("externalIntegrations.evaluate previous record", () => {
     );
     await externalIntegrations.evaluate(second.ctx);
     const again = await externalIntegrations.evaluate(second.ctx);
-    expect(again.observed[2]).toMatch(/0\.0 h old: within 6 h/);
+    expect(again.observed[3]).toMatch(/0\.0 h old: within 6 h/);
   });
 });
 
